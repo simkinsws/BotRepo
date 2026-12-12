@@ -28,7 +28,7 @@
    "passive": "skill_4000001",
    "band_px": {"value": 40, "source": "built-in: the bot's built-in basic attack", "note": "the basic attack's height band, unchanged"},
    "interval_s": {"value": 0.85, "source": "estimate: a measured throw cycle plus a margin", "provisional": true, "note": "the measured throw cycle (0.80-0.83 s) plus a provisional margin"},
-   "close_strike_px": {"value": 60, "source": "estimate: derived from a reported in-game observation; the distance is not measured", "provisional": true, "note": "a placeholder: reported, not verified - with a monster this close the key may give a close-range strike that uses no MP"},
+   "close_strike_px": {"value": 60, "source": "estimate: derived from a reported in-game mechanic; the 60 px value is a placeholder, not measured", "provisional": true, "note": "a placeholder: reported, not verified - with a monster this close the key may give a close-range strike that uses no MP"},
    "mp_cost": {
     "per_level": {"1": {"value": 8, "source": "data: game skill data"}, "20": {"value": 16, "source": "data: game skill data"}},
     "gap": "levels 2-19: no value is known yet (only levels 1 and 20 are)"

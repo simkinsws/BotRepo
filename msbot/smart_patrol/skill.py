@@ -42,11 +42,17 @@ M6.2, SkillAttack (one per session; only when a skill resolved): per decision ti
     - a monster on the player's level lies within close_px on either side (the decided target's dx and the planner's
       own monster list of that decision, when available) - "close (N px), not counted"; or
     - being hit (the detector misses overlapping monsters and monsters on top of the character): the use tick's fresh
-      HP reading is below the highest fresh HP reading of the previous CONTACT_S - "contact (HP falling), not counted".
+      HP reading is below the highest fresh HP reading of the previous CONTACT_S - "contact (HP a -> b %), not
+      counted".
   A fall after such a use still counts as "MP use seen" (MP is evidence either way). Without monster or HP evidence a
   use counts. Existing readings only: no new perception. Skills without close_px are unchanged.
+  Row note (diagnostics, no log line per tick): every skill use with its MP reading ("use at MP 97.2 %"), "MP use seen
+  (ref -> reading)" every time, uncounted uses with their evidence, discards, and the open window's state.
   Known limits: an MP drop from another cause (the double-tap movement skill, an MP-draining monster) reads as "seen";
   regeneration between widely spaced uses can hide a real one (then a rest of RETRY_S: the safe direction, bounded).
+  A one-step jitter of the MP bar also reads as "seen", so a skill that never fires may rarely rest on a noisy bar;
+  HP jitter can mark uses of a close_px skill as "contact". Both follow the owner's choice never to disable the skill
+  on an inconclusive reading.
   A skill whose data range is below MIN_RANGE_PX or whose cycle is shorter than the basic attack's burst +
   MIN_CYCLE_MARGIN_S is not used at all (unusable(); safety review m3; the session gets a note).
 M6.3: the MP potion key (combat_config.mp_potion_lookup: exactly one key whose item is an MP potion) goes into the farm
@@ -86,7 +92,7 @@ CLOSE_FIELD = "close_strike_px"   # the combat profile's optional field: an owne
 CONTACT_S = 1.0             # PROVISIONAL (owner 2026-12-12): a close_px skill's use is not counted when the use tick's HP
                             # is below the highest fresh HP reading of the previous CONTACT_S (being hit = touching)
 REST_TEXT = ("{name}: no MP use seen in its last {n} uses - basic attack for {s:.0f} s, then {name} again. Check its key "
-             "in the game, MP and throwing stars.")
+             "in the game, MP and any item it uses.")
 SAVING_TEXT = "Saving MP: basic attack"                                                            # revision 1, 3.6
 
 
@@ -286,6 +292,7 @@ class SkillAttack:
             return
         if self.win is None:
             self.win = _Window(mp, now)            # the reference: this use's reading (taken before the press)
+        self.events.append(f"use at MP {mp:.1f} %")
         why = self._uncounted(obs, now, decision, seen) if self.spec.close_px is not None else None
         if why is not None:                        # may be the close strike: no MP - never counted
             self.win.close += 1; self.close_uses += 1
@@ -301,7 +308,7 @@ class SkillAttack:
         now_hp = self.hps[-1][1] if self.hps and self.hps[-1][0] == now else None    # this tick's fresh HP
         before = [h for t, h in self.hps if t < now]
         if now_hp is not None and before and now_hp < max(before):
-            return "contact (HP falling), not counted"
+            return f"contact (HP {max(before):.1f} -> {now_hp:.1f} %), not counted"
         return None
 
     def _nearest(self, obs, decision, seen):
@@ -346,7 +353,7 @@ class SkillAttack:
         w.read_t = now
         if mp <= w.ref - FALL_PCT:                 # MP use seen (also after a close use: MP is evidence either way)
             self.win = None; self.seen += 1
-            self.events.append("MP use seen")
+            self.events.append(f"MP use seen ({w.ref:.1f} % -> {mp:.1f} %)")
             if self.seen == 1:
                 log.info("combat skill %s: MP use seen (%.1f %% -> %.1f %% after %d uses, %d close)", self.spec.name,
                          w.ref, mp, len(w.uses), w.close)

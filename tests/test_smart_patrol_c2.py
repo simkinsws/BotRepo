@@ -699,10 +699,12 @@ class TestSkillAttack(unittest.TestCase):
             self.assertTrue(s.choose(mpo(t + 0.3 * (k + 1), mp), t + 0.3 * (k + 1)))
         self.assertEqual((s.win.ref, s.win.low), (82.8, 80.0))
         note = s.note()
-        self.assertTrue(note.startswith("Lucky Seven (key a, about 290 px (estimate)) | MP check: 1 uses"), note)
+        self.assertTrue(note.startswith("Lucky Seven (key a, about 290 px (estimate)) | use at MP 80.0 % | MP check: "
+                                        "1 uses"), note)                       # M6: the use's own MP reading
         self.assertIn("ref 83 %, low 80 %", note)
         self.assertTrue(s.choose(mpo(t + 1.3, 82.4), t + 1.3)); self.assertIsNotNone(s.win)   # < FALL_PCT: no
         self.assertTrue(s.choose(mpo(t + 1.6, 82.3), t + 1.6)); self.assertEqual(s.seen, 1)   # 0.5 below: seen
+        self.assertIn("MP use seen (82.8 % -> 82.3 %)", s.note())             # M6: ref -> reading, every time
         self.use(s, t + 2.0, 82.3)
         self.assertEqual((s.win.first, len(s.win.uses)), (82.3, 1))           # the next use opens a new window
 
@@ -810,7 +812,7 @@ class TestSkillAttack(unittest.TestCase):
             hp -= 2.0                                                          # ... then hit before the use
             self.assertTrue(s.choose(ob(t, hp=hp, mp=80), t), s.why)
             s.sent(ob(t, hp=hp, mp=80), t, decision=types.SimpleNamespace(dx=200.0))   # no detected monster near
-            self.assertIn("contact (HP falling), not counted", s.note())
+            self.assertIn(f"use at MP 80.0 % | contact (HP {hp + 2:.1f} -> {hp:.1f} %), not counted", s.note())   # M6
             t += 0.9
         self.assertEqual((len(s.win.uses), s.win.close, s.close_uses), (0, 10, 10))
         for dt in (SKILL.SETTLE_S, 20.0):
@@ -839,7 +841,7 @@ class TestSkillAttack(unittest.TestCase):
         warn = [r for r in cm.records if r.levelname == "WARNING"]
         self.assertEqual(len(warn), 1)
         self.assertIn("Lucky Seven: no MP use seen in its last 10 uses - basic attack for 60 s, then Lucky Seven again. "
-                      "Check its key in the game, MP and throwing stars.", warn[0].getMessage())
+                      "Check its key in the game, MP and any item it uses.", warn[0].getMessage())
         self.assertIn("MP 76.0 % at the first use, highest 76.0 %, now 76.0 %", warn[0].getMessage())
         self.assertEqual(sum(r.getMessage().startswith("combat skill Lucky Seven: MP use seen") for r in cm.records), 1)
         sm = s.summary()
@@ -1000,7 +1002,8 @@ class TestSessionScripted(unittest.TestCase):
         self.assertIn("attack interval (0.85s)", r["sent"]); self.assertEqual(self.downs(kb), ["a"])
         r = self.tick(ses, clk, dt=0.2)
         self.assertIn("attack burst 2", r["sent"]); self.assertEqual(self.downs(kb), ["a", "a"])
-        self.assertEqual(r["skill"], "Lucky Seven (key a, about 290 px (estimate)) | MP check: 2 uses, ref 80 %, low 80 %")
+        self.assertEqual(r["skill"], "Lucky Seven (key a, about 290 px (estimate)) | use at MP 80.0 % | MP check: "
+                                     "2 uses, ref 80 %, low 80 %")
 
     def test_unread_or_low_mp_presses_the_basic_key_with_the_basic_range(self):
         from test_smart_patrol_c1 import attack
@@ -1033,6 +1036,47 @@ class TestSessionScripted(unittest.TestCase):
         self.assertTrue(all(c is self.cfgs[0] for c in self.cfgs))             # the same object, never replaced
         self.assertTrue(all("skill" not in r for r in rows))
         self.assertEqual(set(self.downs(kb)), {"ctrl"})
+
+    def test_m5_the_close_strike_reads_this_ticks_planner_list_and_the_potion_step_discards(self):
+        """review M5 (session level, close_px spec): a close monster in THIS tick's planner observation -> the use is
+        not counted; the same monster only in an OLDER planner_obs -> counted; the session's potion step calls
+        skill.mp_potion(), which discards the open window."""
+        from test_smart_patrol_c1 import attack
+        close = replace(SPEC, close_px=60.0)
+        po = types.SimpleNamespace(monsters=(mon(370.0),), monsters_fresh=True, monster_bars=())   # 30 px behind
+        target = attack(480.0, "right")                                       # the decided target: 80 px (counted)
+        for lag, counted in ((0.0, False), (0.1, True)):
+            with self.subTest(planner_obs_lag=lag):
+                kb, clk, ses = self.make([target] * 3, spec=close)
+                real = ses.ctl.tick
+
+                def tick_with_po(*a, real=real, lag=lag, ctl=ses.ctl, **k):  # what _farm records on that tick
+                    ctl.planner_obs = (round(a[3] - lag, 3), po)
+                    return real(*a, **k)
+                ses.ctl.tick = tick_with_po
+                r = self.tick(ses, clk)
+                self.assertIn("attack burst 1", r["sent"]); self.assertEqual(self.downs(kb), ["a"])
+                w = ses.skill.win
+                self.assertEqual((len(w.uses), w.close), (1, 0) if counted else (0, 1))
+                self.assertEqual("close (30 px), not counted" in r["skill"], not counted, r["skill"])
+        pot = replace(FarmConfig(), hp_potion_key="delete", hp_potion_pct=50.0, mp_potion_key="end", mp_potion_pct=50.0)
+        kb, clk, ses = self.make([target] * 3, spec=close, keys=SES_KEYS + ("delete", "end"), farm_cfg=pot)
+        from msbot.smart_patrol.localize import Loc
+        real = ses.ctl.tick
+
+        def on_platform(*a, real=real, ctl=ses.ctl, **k):                    # the read position, as the potion Rig
+            ctl.mode, ctl.last_loc = "FARM", Loc("PLATFORM", platform=3, x=50.0)
+            return real(*a, **k)
+        ses.ctl.tick = on_platform
+        clk.t = round(clk.t + 0.1, 3)                                         # HP and MP below their levels: the HP
+        from test_smart_patrol_c1 import BLANK, good_mv                       # potion first (one key per frame) ...
+        r = ses.tick(ob(clk.t, hp=40.0, mp=40.0), (2, 1, 0.9), good_mv(clk.t), image=BLANK)
+        self.assertEqual(self.downs(kb), ["delete", "a"]); self.assertEqual(len(ses.skill.win.uses), 1)
+        clk.t = round(clk.t + 0.1, 3)                                         # ... then the MP potion: discarded
+        r = ses.tick(ob(clk.t, hp=40.0, mp=40.0), (2, 1, 0.9), good_mv(clk.t), image=BLANK)
+        self.assertEqual(self.downs(kb), ["delete", "a", "end"])
+        self.assertIsNone(ses.skill.win); self.assertEqual(ses.skill.discarded, 1)
+        self.assertIn("window discarded: MP potion", r["skill"])
 
     def test_m6_the_executor_builds_the_skill_only_when_live_with_a_session_key_and_usable(self):
         """defence in depth: a skill handed to the executor is NOT used when the live constant is False, its key is not
