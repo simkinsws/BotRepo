@@ -215,7 +215,7 @@ class SmartPatrolSession:
                 self.skill_refused = SKILL.unusable(exec_cfg.skill, gate_cfg.attack_burst_s)
             if self.skill_refused is None:
                 self.skill = SKILL.SkillAttack(exec_cfg.skill, fc.attack_range_px, fc.attack_interval_s,
-                                               limits.stale_s)
+                                               limits.stale_s, band_px=fc.attack_dy_px)
         self.jump_refused = None         # 0.1.6 C3: why requested jump attacks are not set up (the end record)
         if exec_cfg.jump_attack:
             self.jump_refused = JA.refusal(exec_cfg, self.attack_gate)
@@ -457,7 +457,7 @@ class SmartPatrolSession:
                 else:
                     self.potion_gate._potions(obs, mode, now)
                 if self.skill is not None and self.potion_gate.status.mp_potions > mp0:
-                    self.skill.mp_potion(now)                    # the cast check never judges across an MP potion
+                    self.skill.mp_potion(now)                    # the MP check never judges across an MP potion
                 if self.potion_gate.status.stopped_reason:
                     return self._w(now, it, self._stop(self.potion_gate.status.stopped_reason))
             jat = it.action == JA.ACTION                 # 0.1.6 C3: a jump attack - the attack row AND its own row,
@@ -481,8 +481,9 @@ class SmartPatrolSession:
                 sent += seq.note
                 if self.attack_gate.status.attacks == bursts:          # C1: S7 counts from a SENT burst only
                     self.ctl.no_burst()
-                elif self.skill is not None:
-                    self.skill.sent(obs, now)
+                elif self.skill is not None:                       # the decision and the planner's own monster
+                    seen = getattr(self.ctl, "planner_obs", None)      # list of THIS tick (the close strike's evidence)
+                    self.skill.sent(obs, now, it.decision, seen[1] if seen is not None and seen[0] == now else None)
                 if self.attack_gate.status.stopped_reason:
                     return self._w(now, it, self._stop(self.attack_gate.status.stopped_reason))
             elif jat:                                    # C3: a refused jump attack sends NOTHING (never the jump or
