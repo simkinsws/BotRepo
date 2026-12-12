@@ -37,6 +37,10 @@ ALL_ON = dict(DOC, jump_attack=list(JA.KINDS), mp_potions=True)
 CAPS = ("skill", "mp_potions", "jump_attack")
 
 
+# the shipped catalog's Lucky Seven (0.1.6 C2 fixes): its close_strike_px placeholder (60, unmeasured) is
+# part of the spec resolve() gives
+SHIPPED = replace(SPEC, close_px=60.0)
+
 class TestConstants(unittest.TestCase):
     def test_the_three_live_constants_and_the_marker(self):
         self.assertIs(SKILL.SKILL_ATTACK_LIVE_APPROVED, True)
@@ -75,7 +79,7 @@ class TestResolve(_Store):
         self.write_combat(ALL_ON)
         r = self.resolve()
         self.assertIsNone(r.refusal, r.refusal)
-        self.assertEqual(r.skill, SPEC)
+        self.assertEqual(r.skill, SHIPPED)
         self.assertEqual((r.farm_cfg.mp_potion_key, r.jump_attack), ("end", JA.KINDS))
         self.assertTrue({"a", "end"} <= set(r.session_keys) <= set(r.release_keys), r.session_keys)
         self.assertEqual(r.notes[0], TB)
@@ -93,11 +97,13 @@ class TestResolve(_Store):
         for name, doc, skill, mp, jump in (("skill switched off", dict(ALL_ON, enabled=False), False, True, True),
                                            ("no skill chosen", dict(ALL_ON, skill=None, enabled=False,
                                                                     passive_level=None), False, True, True),
-                                           ("no jump kind saved", no_jump, True, True, False),
+                                           ("no jump field saved: on by default", no_jump, True, True, True),
+                                           ("jump attacks switched off", dict(ALL_ON, jump_attack=[]), True, True,
+                                            False),
                                            ("MP switch off", no_mp, True, False, True),
                                            ("MP switch saved off", dict(ALL_ON, mp_potions=False), True, False, True),
-                                           ("only the skill (C1 / C2 file)", DOC, True, False, False),
-                                           ("no combat.json", None, False, False, False)):
+                                           ("only the skill (C1 / C2 file)", DOC, True, False, True),
+                                           ("no combat.json", None, False, False, True)):
             with self.subTest(name):
                 if doc is None:
                     self.no_combat()
@@ -165,7 +171,7 @@ class TestStartConfirmation(_Store):
         self.assertIn(f"Combat skill: ON - Lucky Seven on key 'a', range {SPEC.range_text}; the attack key when MP is "
                       f"low or unread.", lines)
         self.assertIn("MP potions: ON - key 'end' below 20 % MP.", lines)
-        self.assertIn("Jump attacks: ON - in place, toward the monster, away from the monster (jump key Alt).", lines)
+        self.assertIn("Jump attacks: ON (jump key Alt).", lines)                       # one switch: no kind names
         off = [ln for ln in lines if ": off" in ln or re.match(r"[A-Z][^:]* off \(", ln)]
         self.assertEqual(off, [], lines)                                                    # no capability is off
         move = next(ln for ln in lines if ln.startswith("Movement keys: "))[len("Movement keys: "):-1].split(", ")
@@ -189,7 +195,7 @@ class TestAppRun(_Store):
                     rb8=FakeRb8())
         self.addCleanup(run.stop, "test end")
         cfg = run.session.ex.cfg
-        self.assertEqual((cfg.skill, cfg.jump_attack), (SPEC, JA.KINDS))
+        self.assertEqual((cfg.skill, cfg.jump_attack), (SHIPPED, JA.KINDS))
         self.assertIs(cfg.authorize, AR._app_authorize)
         self.assertEqual(cfg.session_keys, res.session_keys)
         self.assertEqual(AR._app_authorize(JA.CAPABILITY)[0], True)                     # asked at execution: granted

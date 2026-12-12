@@ -483,6 +483,12 @@ class TestCheckArgs(unittest.TestCase):
 
 # ------------------------------------------------------------------------------------------ readiness
 class TestReadiness(_Root):
+    def setUp(self):
+        super().setUp()
+        if getattr(AC, "TEST_BUILD", None):         # the test build: jump attacks run (on by default), so its
+            p = mock.patch.object(AC, "jump_live", return_value=False)   # jump item would join every report;
+            p.start(); self.addCleanup(p.stop)        # these tests are not about it (c3 covers it)
+
     def report(self, root="same"):
         return RD.evaluate(S.profile(), connected=False, now=1.0, keys_root=self.root if root == "same" else root)
 

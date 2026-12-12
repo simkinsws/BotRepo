@@ -311,8 +311,8 @@ class TestNoKeyPathWithoutTheCallersEngine(unittest.TestCase):
         from msbot.smart_patrol import skill as SKILL
         root = tmpdir(self)
         eng = InputEngine(FakeKeyboard(), lambda: True, FastEStop())
-        ok = resolved(FSOE)
-        fc = replace(ok.farm_cfg, mp_potion_key="end")
+        ok = replace(resolved(FSOE), jump_attack=())                    # (the test build: jump attacks are on by
+        fc = replace(ok.farm_cfg, mp_potion_key="end")                  #  default; this test is about the MP key)
         keys = tuple(sorted({*ok.session_keys, "end"}))                  # resolve() put no MP key in the run's keys
         guard, no_end = tuple(ok.release_keys), tuple(k for k in ok.release_keys if k != "end")
         self.assertNotIn("end", ok.session_keys); self.assertIn("end", guard)
