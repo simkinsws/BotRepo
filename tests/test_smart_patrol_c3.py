@@ -569,7 +569,7 @@ class TestChoice(unittest.TestCase):
         no reason, the controller still on it) from a frame CAPTURED at or after t0 + AIR_S. Shown with a 24 px jump in
         one frame on that platform (a LOCATED reading included): paused, R2 stays on. The same frames captured before
         the airtime ends (processed late: now is late), carried over, without valid sensing, UNCERTAIN or on another
-        platform are judged."""
+        platform are judged - a LOCATED reading that is not paused (before the airtime, UNCERTAIN) by the step rule."""
         self.kinds("in_place")
         self.step(self.attack(20.0)); plan, ja = self.ctl.jattack.plan, self.ctl.jattack
         t0 = self.g.t
@@ -581,11 +581,13 @@ class TestChoice(unittest.TestCase):
                 (located, far, after, None),                                           # a LOCATED reading: paused
                 (rec, far, after, None),                                               # recognized: paused
                 (rec, far, before, jump),                                              # captured before the airtime
+                (located, far, before, jump),                                          # LOCATED, before the airtime
                 (rec, replace(far, x=61.0, reason="registration carried over (score 0.75)"), after,
                  "registration uncertain after the jump (carried over)"),
                 (P.Snapshot(P.RECOGNIZED, False, True, False), replace(far, x=61.0), after,
                  "localization or registration lost after the jump"),
-                (rec, Loc("UNCERTAIN", x=85.0, reason="between surfaces"), after, jump)):
+                (rec, Loc("UNCERTAIN", x=85.0, reason="between surfaces"), after, jump),
+                (located, Loc("UNCERTAIN", x=85.0, reason="between surfaces"), after, jump)):   # LOCATED, UNCERTAIN
             with self.subTest(identity=snap.identity, loc=loc.status, reason=loc.reason, cap=c):
                 ja.r2_off, self.ctl.snap = None, rec
                 ja.sent(self.ctl, plan, True, True, t0); ja.take_note()
@@ -1031,8 +1033,8 @@ class TestReachableFloors(_Mf1):
 
     def test_a_landing_far_away_in_one_frame_is_a_sudden_jump_r2_off_for_the_session_with_one_warning(self):
         """the character appears on Q, 33 px away, in ONE frame (a teleport): unexplained by the watch, R2 off for the
-        session with one warning; decide() still classifies the landing by height (Q lies within reach above: it cools
-        Q), which no longer matters - the strict rule applies everywhere."""
+        session with one warning; decide() then settles the landing elsewhere WITHOUT classifying it (no explained
+        count, no cooldown on Q, its own row note) - the strict rule applies everywhere."""
         self.kinds("in_place")
         self.jump()
         with self.assertLogs("msbot.smart_patrol", "WARNING") as lg:
@@ -1043,7 +1045,10 @@ class TestReachableFloors(_Mf1):
         self.assertTrue(any(n and n.startswith("unexplained jump-attack landing (a sudden jump") for n in notes), notes)
         self.assertTrue(any(r.recovered == "displaced" for r in rows))                       # the existing path
         self.assertFalse(any(r.accepted_level_change or r.verified or r.state == "LATCHED" for r in rows))
-        self.assertEqual((ja.elsewhere, ja.explained, list(ja.cool)), (1, 1, [self.Q]))
+        self.assertEqual((ja.elsewhere, ja.explained, list(ja.cool)), (1, 0, []))
+        self.assertTrue(any(n and f"landed on platform {self.Q}: R2 off - not classified" in n for n in notes), notes)
+        self.assertFalse(any(n and any(k in n for k in ("explained (", "ordinary knock-back", "landed on it, under it"))
+                             for n in notes), notes)
         for x in (28.0, 55.0):                                                              # the strict rule everywhere
             with self.subTest(x=x):
                 self.at(x)

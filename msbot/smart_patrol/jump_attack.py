@@ -162,6 +162,8 @@ TELEPORT_SPEED = 30.0               # two consecutive readings while a jump atta
 #                                     drifted 1-2 px per frame, about 14 px/s (13 px in 0.9 s); walking 7-11.5 px/s (the
 #                                     lab character with and without Haste). Horizontal only: falls are fast vertically
 #                                     and ordinary.
+#                                     Fixed minimap px / px/s: every catalog map has scale 16; a map with another WZ
+#                                     scale would need these derived from its scale, like jump_px.
 
 
 def live():
@@ -330,7 +332,9 @@ class JumpAttacks:
                 h = (None if pl is None or pl.y is None or xq is None      # R2: the landed floor's height above the
                      else pl.y - ctl.world.surface_y(q, xq))               # take-off floor (minimap px; < 0: lower)
                 reach = ctl.jump_px + JM.MARGIN                           # floors_above's reach
-                if h is not None and h <= 0.05:                           # level or below, any distance: knock-back
+                if self.r2_off is not None:                               # R2 already off (this landing or earlier):
+                    self._add(f"landed on platform {q}: R2 off - not classified")   # no explained / cooldown count
+                elif h is not None and h <= 0.05:                         # level or below, any distance: knock-back
                     self.explained += 1
                     self._add("explained (a floor level with or below the take-off): ordinary knock-back - no cooldown")
                 elif h is not None and h <= reach:                        # above within reach, any distance: a later
@@ -557,8 +561,9 @@ class JumpAttacks:
         platform p0 after the airtime - valid sensing, RECOGNIZED or LOCATED, a PLATFORM reading of p0 with no reason
         (registration confirmed, not carried) while the controller is on p0, from a frame CAPTURED (cap: the frame's
         obs.t, never the tick time - a slow tick can carry a frame from before the rise) at or after t0 + AIR_S. Any
-        other reading (airborne, UNCERTAIN, another platform, registration carried, no valid sensing, an unknown
-        capture time) is judged as before; a paused reading still becomes the last reading of the per-frame rule.
+        other reading (airborne, UNCERTAIN, another platform, registration carried, no valid sensing) is judged as
+        before; with an unknown capture time the sensing / carried checks still run and the step check is skipped. A
+        paused reading still becomes the last reading of the per-frame rule.
         watch() never settles, verifies or clears a landing: decide() does."""
         if self.pending is None or self.r2_off is not None:
             return
