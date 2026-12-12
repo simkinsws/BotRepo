@@ -217,7 +217,9 @@ class DashboardStats:
         RESIDUAL, not handled: a stretch of GAP_MAX_S or less at either end is taken as accounted. At the start there
         is no previous value, so a gain while frames came before the first read of the start value (or in the last
         GAP_MAX_S before the end) is missing from a figure shown as exact: an exact UNDER-count by that gain. A gain
-        with no frame before the first reading (the game not in front: the bot is paused) is ASSUMED not to happen."""
+        with no frame before the first reading (the game not in front, so the bot is paused; it can still happen, e.g.
+        the bot's last attack landing after focus loss, or party or summon EXP) is before the baseline: outside the
+        figure by O-1's definition."""
         with self._lock:
             if self._state == IDLE:
                 return DashboardSnapshot(IDLE, None, None, None, None, None, None, None, None, None, None, None, None,
@@ -236,7 +238,7 @@ class DashboardStats:
         reasons = [s.unresolved] if s.unresolved else []
         if known:
             stale = end - last_read
-            ends = ([f"EXP bar unread for {late:.1f} s with the game in front before its first reading"]
+            ends = ([f"EXP bar unread for {late:.1f} s while game pictures were arriving, before its first reading"]
                     if late > GAP_MAX_S else []) + \
                    ([f"EXP not read for the last {stale:.1f} s"] if stale > GAP_MAX_S else [])
             if ends:

@@ -225,7 +225,7 @@ class TestDelayedReadings(unittest.TestCase):
                 self.assertEqual(s.levels_gained, None if partial else 0)
                 self.assertEqual(s.levels_gained_min, 0)
                 if partial:
-                    self.assertIn("EXP bar unread for 6.0 s with the game in front before its first reading",
+                    self.assertIn("EXP bar unread for 6.0 s while game pictures were arriving, before its first reading",
                                   s.unresolved)
                     self.assertIsNone(s.exp_per_hour)
                     self.assertIsNone(s.exp_per_hour_range[1])
