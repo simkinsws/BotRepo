@@ -135,6 +135,11 @@ class TestEachRejectionAloneLatches(unittest.TestCase):
     def test_minimap_rectangle_changed(self):
         self.latches([frame(65.5), frame(66.5), frame(67.5), frame(67.5, rect=(12, 20, 212, 120))])
 
+    def test_marker_missing_or_rectangle_changed_only_mid_run(self):
+        # review re-check m-1: every sample of the run is evidence, not only the first tap and the judgement
+        self.latches([frame(65.5), frame(None), frame(67.5), frame(67.5)])
+        self.latches([frame(65.5), frame(66.5, rect=(12, 20, 212, 120)), frame(67.5), frame(67.5)])
+
     def test_run_longer_than_three_seconds(self):
         self.latches([frame(x) for x in S6], dt=1.1)                          # first tap's frame -> judged: 3.3 s
         fl, kb, notes, _ = run([frame(x) for x in S6], dt=0.9)               # 2.7 s: taken
