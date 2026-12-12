@@ -64,6 +64,25 @@ class TestCommand(_Root):
         ok, d = self.cmd({"skill": LUCKY7, "enabled": False, "passive_level": 3})
         self.assertEqual((ok, d["enabled"], d["passive_level"]), (True, False, 3))
 
+    def test_the_farming_pages_one_save_with_jump_attacks_and_the_mp_switch(self):
+        """0.1.6 settings: the Combat section's ONE save carries all five fields; refused while a run is active."""
+        full = {"skill": LUCKY7, "enabled": True, "passive_level": 8, "jump_attack": ["retreat", "in_place"],
+                "mp_potions": True}
+        ok, d = self.cmd(full)
+        self.assertTrue(ok, d)
+        self.assertEqual(d, {"outcome": "verified", "format": 1, "skill": LUCKY7, "enabled": True, "passive_level": 8,
+                             "jump_attack": ["in_place", "retreat"], "mp_potions": True})
+        ok, d = self.cmd(dict(full, jump_attack=[], mp_potions=False))
+        self.assertEqual((ok, d), (True, {"outcome": "verified", "format": 1, "skill": LUCKY7, "enabled": True,
+                                          "passive_level": 8}))
+        for bad in (dict(full, mp_potions="yes"), dict(full, mp_potions=None)):
+            ok, d = self.cmd(bad)
+            self.assertEqual((ok, d["code"]), (False, "args"), bad)
+        self.c.farm.loop = FakeLoop(True)
+        ok, d = self.cmd(full)
+        self.assertEqual((ok, d["code"]), (False, "running"))
+        self.assertIsNone(CC.read(self.root)[0].mp_potions)                    # nothing written
+
     def test_refusals_write_nothing(self):
         cases = [({"skill": LUCKY7}, "args"), ({"skill": HASTE, "enabled": True, "passive_level": None}, "not_attack_skill"),
                  ({"skill": None, "enabled": True, "passive_level": None}, "no_skill"),

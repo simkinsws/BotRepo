@@ -625,6 +625,90 @@ class TestPage(_Root):
         self.assertIn("estimate: derived from a measured lower bound and game data", text)
 
 
+# ------------------------------------------------------------------------------------------ 0.1.6 settings: MP switch
+class TestMpSwitch(_Root):
+    """combat.json's optional "mp_potions" boolean, handled like C3's "jump_attack": missing = off and written only
+    when on (a file without it stays byte-identical), kept by a save that does not carry it, strictly a bool."""
+    DOC = {"format": 1, "skill": LUCKY7, "enabled": True, "passive_level": 8}
+
+    def saved_bytes(self):
+        return self.path.read_bytes()
+
+    def test_missing_is_off_and_a_file_without_it_stays_byte_identical(self):
+        CC.save(self.root, on())
+        before = self.saved_bytes()
+        self.assertEqual(json.loads(before), self.DOC)
+        cfg, note = CC.read(self.root)
+        self.assertIsNone(note); self.assertIsNone(cfg.mp_potions)
+        for args in (dict(self.DOC), dict(self.DOC, mp_potions=False)):            # without it, or switched off
+            args.pop("format")
+            with self.subTest(args=args):
+                self.assertEqual(CC.save(self.root, CC.check_args(args, PROF, CAT))["outcome"], "verified")
+                self.assertEqual(self.saved_bytes(), before)
+        self.assertEqual(set(on().to_json()), set(CC.FIELDS))
+        self.assertEqual(CC.Config(LUCKY7, True, 8, None, False).to_json(), self.DOC)
+
+    def test_switched_on_is_written_kept_by_a_save_without_it_and_switched_off(self):
+        args = {"skill": LUCKY7, "enabled": True, "passive_level": 8}
+        r = CC.save(self.root, CC.check_args(dict(args, mp_potions=True), PROF, CAT))
+        self.assertEqual(r, {"outcome": "verified", **self.DOC, "mp_potions": True})
+        self.assertEqual(json.loads(self.saved_bytes()), dict(self.DOC, mp_potions=True))
+        self.assertIs(CC.read(self.root)[0].mp_potions, True)
+        CC.save(self.root, CC.check_args(dict(args, enabled=False), PROF, CAT))         # a skill save: kept
+        self.assertEqual(json.loads(self.saved_bytes()), dict(self.DOC, enabled=False, mp_potions=True))
+        CC.save(self.root, CC.check_args(dict(args, jump_attack=["in_place"]), PROF, CAT))   # a jump save: kept
+        self.assertEqual(json.loads(self.saved_bytes()), dict(self.DOC, jump_attack=["in_place"], mp_potions=True))
+        r = CC.save(self.root, CC.check_args(dict(args, mp_potions=False), PROF, CAT))
+        self.assertEqual(r, {"outcome": "verified", **self.DOC, "jump_attack": ["in_place"]})
+        self.assertIsNone(CC.read(self.root)[0].mp_potions)
+        r = CC.save(self.root, CC.check_args({"skill": None, "enabled": False, "passive_level": None,
+                                              "mp_potions": True}, PROF, CAT))    # independent of the skill
+        self.assertEqual(r["outcome"], "verified"); self.assertIs(CC.read(self.root)[0].mp_potions, True)
+
+    def test_a_damaged_value_is_a_damaged_file_and_a_bad_request_is_refused(self):
+        for bad in (1, 0, "true", None, [], {"on": True}):
+            with self.subTest(bad=bad):
+                self.combat(dict(self.DOC, mp_potions=bad))
+                with self.assertLogs("msbot.combat", "WARNING"):
+                    cfg, note = CC.read(self.root)
+                self.assertEqual(cfg, CC.NONE)
+                self.assertEqual(note, CC.UNREADABLE_NOTE.format(why="the MP potion setting is damaged"))
+        base = {"skill": LUCKY7, "enabled": True, "passive_level": 8}
+        for bad in (1, 0, "true", None, []):
+            with self.subTest(arg=bad), self.assertRaises(CK.Refusal) as e:
+                CC.check_args(dict(base, mp_potions=bad), PROF, CAT)
+            self.assertEqual((e.exception.code, e.exception.reason), ("args", "MP potions must be true or false"))
+        with self.assertRaises(CK.Refusal):
+            CC.check_args(dict(base, mp=True), PROF, CAT)                               # any other field: refused
+
+    def test_the_page_and_its_texts(self):
+        """The page carries the switch, the saved jump attack kinds and the live texts; with no MP capability live
+        (the release state) every text is the C2 one, whatever the switch."""
+        from msbot.smart_patrol import app_config as AC
+        self.keys({"KeyA": LUCKY7, "End": BLUE})
+        p = CC.page(self.root, PROF, CAT, LAY.codes)
+        self.assertEqual((p["mp_potions"], p["jump_kinds"], p["jump_text"], p["jump_use_text"], p["mp_use_text"]),
+                         (False, [], CC.JUMP_NOT_USED, CC.JUMP_NOT_USED, CC.MP_NOT_USED))
+        self.combat(dict(self.DOC, mp_potions=True, jump_attack=["retreat", "in_place"]))
+        p = CC.page(self.root, PROF, CAT, LAY.codes)
+        self.assertEqual((p["mp_potions"], p["jump_kinds"], p["mp_use_text"]), (True, ["in_place", "retreat"],
+                                                                                 CC.MP_NOT_USED))
+        self.assertEqual(p["jump_text"], p["jump_attack"]["text"])
+        self.assertTrue(p["mp_potion"]["text"].endswith(CC.MP_NOT_USED), p["mp_potion"])
+        json.dumps(p)
+        with mock.patch.object(AC, "mp_live", return_value=True), mock.patch.object(AC, "jump_live", return_value=True):
+            p = CC.page(self.root, PROF, CAT, LAY.codes)
+            self.assertEqual((p["mp_use_text"], p["jump_use_text"]), (CC.MP_USED, CC.JUMP_USED))
+            self.assertTrue(p["mp_potion"]["text"].endswith(CC.MP_USED), p["mp_potion"])
+            self.combat(dict(self.DOC))                                                 # switched off, no jump kind
+            p = CC.page(self.root, PROF, CAT, LAY.codes)
+            self.assertEqual((p["mp_potions"], p["mp_use_text"], p["jump_text"]),
+                             (False, CC.MP_SWITCHED_OFF, CC.JUMP_OFF))
+            self.assertTrue(p["mp_potion"]["text"].endswith(CC.MP_SWITCHED_OFF), p["mp_potion"])
+            self.assertNotIn(CC.MP_USED, json.dumps(p)); self.assertNotIn(CC.JUMP_USED, p["jump_text"])
+            self.assertNotIn(CC.MP_USED, RD.combat_skill(self.root)["evidence"])    # readiness: the same switch
+
+
 # ------------------------------------------------------------------------------------------ A3: nothing adds a key
 class TestNoKeyAdded(_Root):
     RUNTIME = ("msbot/smart_patrol", "msbot/farm", "tools/lab_batch.py", "tools/smart_patrol_session.py",

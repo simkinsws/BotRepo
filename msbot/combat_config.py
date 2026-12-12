@@ -48,6 +48,13 @@ Lookup (pure functions; D-7: an ambiguity is shown, never guessed):
   (JUMP_ATTACK_LIVE_APPROVED AND the run authorization naming "jump_attack"), never the constant alone: JUMP_NOT_USED
   otherwise. (A C1 / C2 candidate reads a file with the field as damaged - off, with a note - and replaces it on its
   next save: those candidates are internal; 0.1.5 never reads combat.json.)
+0.1.6 settings (the Farming page's Combat section): an OPTIONAL boolean "mp_potions" field, handled exactly like
+  "jump_attack": missing = off, written only when true (a file without it stays byte-identical); Config.mp_potions None =
+  none saved / keep; check_args takes it only when the request carries it (true or false, nothing else); save keeps the
+  file's own when the request does not. The switch is the ONLY way a run uses MP potions (assembly.combat_extras: the
+  saved switch, fail closed), on top of everything app_config.mp_live() needs. mp_use_text(switch) / the MP lookup's
+  ending never say MP potions are used while the saved switch is off (MP_SWITCHED_OFF); without a live MP capability
+  the texts are the C2 ones.
 skill_range: base range + the passive's bonus at the chosen level, WITH its source label (an estimate stays one; a
 level whose bonus the data lacks shows the base only, with a note: never interpolated)."""
 import json
@@ -97,6 +104,10 @@ JUMP_NOT_USED = "This version does not use jump attacks yet. When the bot attack
 JUMP_USED = ("When Smart Patrol attacks with combat on, it may jump while attacking (the jump key Alt) where the "
              "platform leaves room; otherwise it attacks standing.")
 JUMP_KIND_NAMES = {"in_place": "in place", "advance": "toward the monster", "retreat": "away from the monster"}
+JUMP_OFF = "No jump attack is switched on: when the bot attacks, it attacks standing."
+MP_FIELD = "mp_potions"             # 0.1.6 settings: the optional MP potion switch (module docstring)
+OPTIONAL_FIELDS = frozenset({JUMP_FIELD, MP_FIELD})
+MP_SWITCHED_OFF = "MP potions are switched off on the Farming page."
 _KEY_NAMES = {"ControlLeft": "L Ctrl", "ControlRight": "R Ctrl", "AltLeft": "L Alt", "AltRight": "R Alt",
               "ShiftLeft": "L Shift", "ShiftRight": "R Shift", "ArrowUp": "Up", "ArrowDown": "Down",
               "ArrowLeft": "Left", "ArrowRight": "Right", "PageUp": "Page Up", "PageDown": "Page Down"}
@@ -116,11 +127,14 @@ class Config:
     enabled: bool = False
     passive_level: int = None
     jump_attack: tuple = None       # 0.1.6 C3: the kinds switched on (a non-empty tuple), or None (none saved / keep)
+    mp_potions: bool = None         # 0.1.6 settings: True = switched on; None = none saved (off) / keep; False = off
 
     def to_json(self):
         d = {"format": FORMAT, "skill": self.skill, "enabled": self.enabled, "passive_level": self.passive_level}
         if self.jump_attack:                                    # only when it lists a kind (C3: missing = off)
             d[JUMP_FIELD] = list(self.jump_attack)
+        if self.mp_potions:                                     # only when switched on (missing = off)
+            d[MP_FIELD] = True
         return d
 
 
@@ -167,7 +181,7 @@ def parse(raw):
         raise ConfigError("the file is too large")
     if not isinstance(doc, dict) or type(doc.get("format")) is not int:
         raise ConfigError("the file is damaged")
-    if set(doc) - {JUMP_FIELD} != set(FIELDS):                 # C3: the optional jump attack field
+    if set(doc) - OPTIONAL_FIELDS != set(FIELDS):              # C3 / 0.1.6 settings: the optional fields
         raise ConfigError("the file has unexpected fields")
     skill, on, level = doc["skill"], doc["enabled"], doc["passive_level"]
     if skill is not None and (not isinstance(skill, str) or not CK.ID_RULE.fullmatch(skill)):
@@ -177,7 +191,10 @@ def parse(raw):
     kinds, why = _jump_kinds(doc.get(JUMP_FIELD, []))
     if why is not None:
         raise ConfigError(f"the jump attack setting is damaged ({why})")
-    return Config(skill, on, level, kinds or None)
+    mp = doc.get(MP_FIELD, False)
+    if type(mp) is not bool:
+        raise ConfigError("the MP potion setting is damaged")
+    return Config(skill, on, level, kinds or None, True if mp else None)
 
 
 def _jump_kinds(value):
@@ -228,7 +245,8 @@ def save(data_root, cfg):
     version's; code "other_format"), and an existing file that cannot be read or is larger than READ_MAX (its format
     cannot be checked; code "unreadable"). A damaged file is replaced. Never raises. 0.1.6 C3: cfg.jump_attack None
     keeps the file's own jump attacks (none from a damaged file); () switches them off; the reply carries the field only
-    when it lists a kind."""
+    when it lists a kind. 0.1.6 settings: cfg.mp_potions the same way (None keeps the file's own switch; False
+    switches it off, stored as no field; the reply carries it only when on)."""
     path = combat_path(data_root)
     try:
         try:
@@ -254,6 +272,9 @@ def save(data_root, cfg):
         if cfg.jump_attack is None:                     # C3: a request without it keeps the file's jump attacks
             cfg = replace(cfg, jump_attack=None if old is None else old.jump_attack)
         cfg = replace(cfg, jump_attack=tuple(cfg.jump_attack or ()) or None)   # () = off: stored as no field
+        if cfg.mp_potions is None:                      # a request without it keeps the file's MP potion switch
+            cfg = replace(cfg, mp_potions=None if old is None else old.mp_potions)
+        cfg = replace(cfg, mp_potions=True if cfg.mp_potions else None)        # False = off: stored as no field
         data = (json.dumps(cfg.to_json(), indent=1) + "\n").encode("utf-8")
         why = None
         try:
@@ -413,11 +434,15 @@ def skill_use_text():
     return USED_TEXT if app_config.skill_live() else NOT_USED_YET
 
 
-def mp_use_text():
+def mp_use_text(switch=None):
     """0.1.6 C2: MP_USED on an ok key only while an app run may drink it (app_config.mp_live: the live constant AND
-    the run authorization naming it; pre-flip item 2); MP_NOT_USED otherwise."""
+    the run authorization naming it; pre-flip item 2); MP_NOT_USED otherwise. 0.1.6 settings: switch is the saved MP
+    potion switch (combat.json "mp_potions"; None: not considered, the C2 text); False with a live MP capability gives
+    MP_SWITCHED_OFF - a run drinks no MP potion then (assembly.combat_extras)."""
     from .smart_patrol import app_config
-    return MP_USED if app_config.mp_live() else MP_NOT_USED
+    if not app_config.mp_live():
+        return MP_NOT_USED
+    return MP_SWITCHED_OFF if switch is False else MP_USED
 
 
 def jump_use_text():
@@ -431,6 +456,14 @@ def jump_attack_text(kinds):
     """0.1.6 C3: the text of the saved jump attacks (a non-empty tuple of kinds), ending with jump_use_text()."""
     names = ", ".join(JUMP_KIND_NAMES.get(k, k) for k in kinds)
     return f"Jump attacks: {names}. {jump_use_text()}"
+
+
+def jump_page_text(kinds):
+    """0.1.6 settings: the Farming page's jump attack line - jump_attack_text of the saved kinds; with none saved
+    JUMP_NOT_USED while an app run may not jump-attack, else JUMP_OFF (never JUMP_USED with nothing switched on)."""
+    if kinds:
+        return jump_attack_text(kinds)
+    return JUMP_OFF if jump_use_text() == JUMP_USED else JUMP_NOT_USED
 
 
 def skill_lookup(cfg, prof, cat, keys, order=()):
@@ -447,13 +480,14 @@ def skill_lookup(cfg, prof, cat, keys, order=()):
     return replace(r, text=f"{r.text} {end}")
 
 
-def mp_potion_lookup(cat, keys, order=()):
+def mp_potion_lookup(cat, keys, order=(), switch=None):
     """The Lookup of the MP potion key: the key(s) whose item suggests "mp_potion". Lookup only - MP potions stay off
     (app_config.MP_NOTE) and nothing uses it: every text ends with MP_NOT_USED (0.1.6 C2: while an app run may not
-    drink it, mp_use_text; when it may, an ok key ends with MP_USED and any other state with MP_NOT_USED_NOW)."""
+    drink it, mp_use_text; when it may, an ok key ends with MP_USED and any other state with MP_NOT_USED_NOW). 0.1.6
+    settings: switch (the saved MP potion switch, mp_use_text) False ends every text with MP_SWITCHED_OFF."""
     r = _mp_potion_lookup(cat, keys, order)
-    end = mp_use_text()
-    if end != MP_NOT_USED and r.state != OK:
+    end = mp_use_text(switch)
+    if end == MP_USED and r.state != OK:
         end = MP_NOT_USED_NOW
     return replace(r, text=f"{r.text} {end}")
 
@@ -532,16 +566,21 @@ def range_table(prof, skill):
 # ------------------------------------------------------------------------------------------ the save request
 def check_args(a, prof, cat):
     """The Config of a combat.save request ({skill, enabled, passive_level}, exactly; 0.1.6 C3: optionally also
-    "jump_attack", a list of kinds - [] switches them off; without it save keeps the saved ones), the skill stored by
-    its canonical id; raises character_keys.Refusal."""
-    if not isinstance(a, dict) or set(a) - {JUMP_FIELD} != set(ARGS):
-        raise CK.Refusal("args", f"expected exactly {list(ARGS)} (and optionally {JUMP_FIELD!r})")
-    jump = None
+    "jump_attack", a list of kinds - [] switches them off; without it save keeps the saved ones; 0.1.6 settings:
+    optionally also "mp_potions", true or false - without it save keeps the saved switch), the skill stored by its
+    canonical id; raises character_keys.Refusal."""
+    if not isinstance(a, dict) or set(a) - OPTIONAL_FIELDS != set(ARGS):
+        raise CK.Refusal("args", f"expected exactly {list(ARGS)} (and optionally {JUMP_FIELD!r}, {MP_FIELD!r})")
+    jump = mp = None
     if JUMP_FIELD in a:
         jump, why = _jump_kinds(a[JUMP_FIELD])
         if why is not None:
             raise CK.Refusal("args", f"jump attacks: {why}")
-    return replace(_check_skill(a, prof, cat), jump_attack=jump)
+    if MP_FIELD in a:
+        if type(a[MP_FIELD]) is not bool:
+            raise CK.Refusal("args", "MP potions must be true or false")
+        mp = a[MP_FIELD]
+    return replace(_check_skill(a, prof, cat), jump_attack=jump, mp_potions=mp)
 
 
 def _check_skill(a, prof, cat):
@@ -586,7 +625,9 @@ def _choice(prof, cat, keys, order, sid):
 def page(data_root, prof, cat, order=()):
     """The Farming page's "Combat skill" data: the saved setting (and the note of a file that cannot be read), its
     lookup, the choices (the profile's attack skills that are on a key, plus the saved one), the basic attack's range
-    (INV-79: "Range: automatic") and the MP potion lookup. Read only."""
+    (INV-79: "Range: automatic") and the MP potion lookup. Read only. 0.1.6 settings: also the saved jump attack kinds
+    ("jump_kinds", [] when none) and their line ("jump_text", jump_page_text), the MP potion switch ("mp_potions") and
+    the live texts ("jump_use_text", "mp_use_text": what an app run does with them now, never the constants alone)."""
     from . import combat_profile as P
     cfg, note = read(data_root)
     keys = read_keys(data_root)
@@ -604,7 +645,10 @@ def page(data_root, prof, cat, order=()):
            "profile_note": prof.note, "status": look.to_json(), "choices": choices,
            "range": None if rng is None else rng.to_json(),
            "basic": None if basic is None else {"value": basic.value, "source": basic.source, "label": basic.label},
-           "mp_potion": mp_potion_lookup(cat, keys, order).to_json()}
+           "mp_potion": mp_potion_lookup(cat, keys, order, switch=cfg.mp_potions is True).to_json(),
+           "jump_kinds": list(cfg.jump_attack or ()), "jump_text": jump_page_text(cfg.jump_attack),
+           "jump_use_text": jump_use_text(), "mp_potions": cfg.mp_potions is True,
+           "mp_use_text": mp_use_text(cfg.mp_potions is True)}
     if cfg.jump_attack:                                 # 0.1.6 C3: only when saved (else the data is unchanged)
         out[JUMP_FIELD] = {"kinds": list(cfg.jump_attack), "text": jump_attack_text(cfg.jump_attack)}
     return out
@@ -616,4 +660,4 @@ def status(data_root, prof, cat, order=()):
     keys = read_keys(data_root)
     look = skill_lookup(cfg, prof, cat, keys, order)
     rng = skill_range(prof, look.item, cfg.passive_level) if look.item and prof.entry(look.item) else None
-    return cfg, note, look, rng, mp_potion_lookup(cat, keys, order)
+    return cfg, note, look, rng, mp_potion_lookup(cat, keys, order, switch=cfg.mp_potions is True)

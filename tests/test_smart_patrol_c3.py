@@ -898,7 +898,11 @@ class TestConfiguration(_Store):
         p1 = CC.page(self.root, PROF, CAT, LAY.codes)
         self.assertEqual(p1[CC.JUMP_FIELD], {"kinds": ["in_place", "advance"],
                                              "text": "Jump attacks: in place, toward the monster. " + CC.JUMP_NOT_USED})
-        self.assertEqual({k: v for k, v in p1.items() if k != CC.JUMP_FIELD}, p0)
+        # 0.1.6 settings: the page also always carries the saved kinds ("jump_kinds", [] when none) and their line
+        jump = (CC.JUMP_FIELD, "jump_kinds", "jump_text")
+        self.assertEqual((p0["jump_kinds"], p0["jump_text"]), ([], CC.JUMP_NOT_USED))
+        self.assertEqual((p1["jump_kinds"], p1["jump_text"]), (["in_place", "advance"], p1[CC.JUMP_FIELD]["text"]))
+        self.assertEqual({k: v for k, v in p1.items() if k not in jump}, {k: v for k, v in p0.items() if k not in jump})
 
 
 class TestAppPath(_Store):
