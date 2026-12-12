@@ -51,6 +51,26 @@ test("KPI cards: the four figures; unknown is '—', a lower bound '≥n' with i
     exp_per_hour_range: [4600, null], levels_gained: null, levels_gained_min: 1, partial: true }));
   assert.deepEqual(part.kpis.slice(0, 3).map((k) => k.value), ["≥5,000", "≥4,600", "≥1"]);
   assert.equal(part.kpis[0].sub, "A bound: part of the session was not read");
+  assert.equal(part.kpis[2].sub, "A bound: a level-up may be uncounted");
+  /* D-4: a range says it is one; a bound's or a range's tooltip adds the provider's latest note; levels proven after a
+     break stay exact beside an EXP bound */
+  const why = "EXP 37536 [59.02%] -> 37719 [59.31%]: 30.5 s without a reading";
+  const ranged = kpiView(normalizeDash({ ...RUN, exp_gained: null, exp_gained_range: [14142, 14145], exp_per_hour: null,
+    exp_per_hour_range: [13054, 13057], unresolved: null }));
+  assert.deepEqual(ranged.kpis.slice(0, 3).map((k) => k.value), ["14,142-14,145", "13,054-13,057", "1"]);
+  assert.deepEqual(ranged.kpis.slice(0, 3).map((k) => k.sub), ["A range: the readings fix it no closer", "By session time",
+    "This session"]);
+  assert.equal(ranged.kpis[0].title, "Gross EXP earned this session (a death's EXP loss is not deducted)");
+  const broken = kpiView(normalizeDash({ ...RUN, exp_gained: null, exp_gained_range: [5000, null], exp_per_hour: null,
+    exp_per_hour_range: [4600, null], partial: true, unresolved: why }));
+  assert.deepEqual(broken.kpis.slice(0, 3).map((k) => k.value), ["≥5,000", "≥4,600", "1"]);
+  assert.equal(broken.kpis[2].sub, "This session");
+  assert.equal(broken.kpis[0].title, "Gross EXP earned this session (a death's EXP loss is not deducted). Latest note from "
+    + `the EXP accounting: ${why}`);
+  assert.equal(broken.kpis[2].title, "Levels gained this session, from the EXP accounting");
+  const exactNote = kpiView(normalizeDash({ ...RUN, unresolved: "EXP 0 [5.00%] is impossible" }));   // never a proof
+  assert.equal(exactNote.kpis[0].sub, "Gross EXP this session");
+  assert.equal(exactNote.kpis[0].title, "Gross EXP earned this session (a death's EXP loss is not deducted)");
   const silent = kpiView(normalizeDash(RUN), { silent: true, ageMs: 4200 });
   assert.equal(silent.stale, true);
   assert.deepEqual(silent.kpis.map((k) => k.value), ["70,000", "64,615", "1", "1 h 05 min"]);   // kept, never blanked

@@ -232,14 +232,24 @@ export function kpiView(d: DashState | null, silence: Silence | null = null): Kp
   const idle = d === null || d.state === "idle";
   const wait = d === null ? "Waiting for the bot" : "Starts with Start";
   const staleSub = v.stale ? `Stale - no update for ${Math.floor((silence?.ageMs ?? 0) / 1000)} s` : null;
+  /* Why a figure is not exact (D-4): a bound (part of the session not read: after a break it stays a bound for the
+     session), a range (the readings do not pin a level-up's requirement, or a fall is not yet known as a death or a
+     level-up), or levels that may miss a level-up. The tooltip adds the provider's latest note (unresolved), as its
+     latest note only: never a proof of exactness. */
+  const ranged = !idle && !d!.unknown && !d!.partial && d!.exp_gained === null;
+  const levelsBound = !idle && d!.levels_gained === null && d!.levels_gained_min !== null;
+  const note = !idle && d!.unresolved ? `. Latest note from the EXP accounting: ${d!.unresolved}` : "";
   const expSub = idle ? wait : d!.partial ? "A bound: part of the session was not read"
-    : d!.unknown ? "The EXP bar has not been read yet" : "Gross EXP this session";
+    : d!.unknown ? "The EXP bar has not been read yet" : ranged ? "A range: the readings fix it no closer"
+    : "Gross EXP this session";
   const kpis: Kpi[] = [
-    { key: "exp", label: "EXP gained", value: gainedText(d, true), sub: staleSub ?? expSub, title: row("exp").title ?? "" },
+    { key: "exp", label: "EXP gained", value: gainedText(d, true), sub: staleSub ?? expSub,
+      title: (row("exp").title ?? "") + (d?.partial || ranged ? note : "") },
     { key: "exp_h", label: "EXP per hour", value: perHourText(d, true), sub: staleSub ?? (idle ? wait : "By session time"),
       title: row("exp_h").title ?? "" },
-    { key: "levels", label: "Levels gained", value: levelsText(d, true), sub: staleSub ?? (idle ? wait : "This session"),
-      title: "Levels gained this session, from the EXP accounting" },
+    { key: "levels", label: "Levels gained", value: levelsText(d, true),
+      sub: staleSub ?? (idle ? wait : levelsBound ? "A bound: a level-up may be uncounted" : "This session"),
+      title: "Levels gained this session, from the EXP accounting" + (levelsBound ? note : "") },
     { key: "duration", label: "Session duration", value: idle ? UNKNOWN : duration(d!.session_s),
       sub: staleSub ?? (idle ? wait : d!.state === "running" ? "Running" : "Stopped - the figures are kept"),
       title: "Time since Start (frozen at Stop)" },
