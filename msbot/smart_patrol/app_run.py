@@ -336,7 +336,9 @@ class _EventsLog(logging.Handler):
     def __init__(self, path, cap=None):
         super().__init__(logging.INFO)
         cap = EVENTS_LOG_CAP if cap is None else int(cap)
-        self.out = _CappedText(open(path, "w", encoding="utf-8"), max(0, cap - EVENTS_STOP_RESERVE), EVENTS_LOG)
+        # newline="\n": the cap counts the bytes written, so Windows must not add a "\r" per line (re-check MINOR-1)
+        self.out = _CappedText(open(path, "w", encoding="utf-8", newline="\n"), max(0, cap - EVENTS_STOP_RESERVE),
+                               EVENTS_LOG)
         self._stop_written = False
         self.setFormatter(logging.Formatter(self.FMT))
         self.addFilter(events_line)

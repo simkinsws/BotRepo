@@ -351,7 +351,8 @@ class TestEventsLog(unittest.TestCase):
         self.assertEqual(text.count('"truncated"'), 1)
         last = text.strip().splitlines()[-1]
         self.assertIn(" STOP ", last); self.assertTrue(last.endswith("run: stopped: kept by its reserve"), last)
-        self.assertLessEqual(len(text.encode("utf-8")), cap)                # the reserve included: never past the cap
+        self.assertLessEqual(len(p.read_bytes()), cap)    # bytes ON DISK, the reserve included: never past the cap
+        self.assertNotIn(b"\r", p.read_bytes())           # re-check MINOR-1: no Windows line-end bytes beyond the count
 
     def test_a_long_stop_line_is_clipped_to_the_reserve(self):
         p = tmpdir(self) / AR.EVENTS_LOG
