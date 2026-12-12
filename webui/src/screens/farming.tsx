@@ -12,8 +12,9 @@ import type { Reply } from "@/bridge/types";
 import { cn } from "@/lib/utils";
 import { Choice } from "@/screens/calibration/shared";
 import {
-  LEVEL_UNSET, NO_SKILL, RANGE_AUTOMATIC, basicRangeNote, capabilityLine, levelOptions, minutesValue, normalizeCombatSkill,
-  normalizeSmartPatrol, rangeFor, saveReplyText, skillLine, skillOptions, type CombatSkill, type SpCapability, type SpSettings,
+  JUMP_KINDS, LEVEL_UNSET, NO_SKILL, RANGE_AUTOMATIC, basicRangeNote, capabilityLine, combatSaveArgs, levelOptions, minutesValue,
+  mpLevelText, normalizeCombatSkill, normalizeSmartPatrol, rangeFor, saveReplyText, skillLine, skillOptions, type CombatSkill,
+  type SpCapability, type SpPotion, type SpSettings,
 } from "./farming-model";
 import { CAP_LABELS } from "./onboarding/model";
 import type { CapReadiness } from "./dashboard/honesty";
@@ -58,17 +59,22 @@ function CombatForm({ d, release, cs }: { d: any; release?: boolean; cs: CombatS
    in Keyboard Mapping), on / off, the passive level when the skill has one, and the resulting range with the source label
    the app sends. Save = combat.save; the app writes combat.json and reads it back ("Saved" only then). Nothing here makes
    the bot press the skill: this version does not use it. Existing components only (Choice, Switch, Button, ReplyNote) and
-   the rows' existing classes. `msg`: the Save answer, held by CombatSkillSection so it outlives the form's reset. */
-function CombatSkillForm({ cs, running, msg, setMsg }: { cs: CombatSkill; running: boolean; msg: Reply | null; setMsg: (r: Reply) => void }) {
+   the rows' existing classes. `msg`: the Save answer, held by CombatSkillSection so it outlives the form's reset.
+   0.1.6 settings: under it the jump attack kinds (three switches) and the MP potion switch, with the app's own lines for
+   the SAVED setting (what a run does with them now: "not used in this version" unless an app run may use them); ONE Save
+   sends everything (combatSaveArgs). `mpPotion`: the Smart Patrol map's potion data (its MP potion level). */
+function CombatSkillForm({ cs, running, msg, setMsg, mpPotion }: { cs: CombatSkill; running: boolean; msg: Reply | null; setMsg: (r: Reply) => void; mpPotion: SpPotion | null }) {
   const [skill, setSkill] = useState<string>(cs.skill && cs.choices.some((c) => c.id === cs.skill) ? cs.skill : NO_SKILL);
   const [on, setOn] = useState<boolean>(cs.enabled);
   const [level, setLevel] = useState<number | null>(cs.passiveLevel);
+  const [jump, setJump] = useState<string[]>(cs.jumpKinds ?? []);
+  const [mp, setMp] = useState<boolean>(cs.mpPotions === true);
   const choice = cs.choices.find((c) => c.id === skill) ?? null;
   const range = rangeFor(choice, level);
   const line = skillLine(cs);
   const none = skill === NO_SKILL;
   const save = async () => {
-    const r = await send("combat.save", { skill: none ? null : skill, enabled: !none && on, passive_level: choice?.passive ? level : null });
+    const r = await send("combat.save", combatSaveArgs(cs, skill, on, level, jump, mp));
     setMsg({ ...r, detail: saveReplyText(r.ok, r.detail) });
   };
   return (
@@ -84,7 +90,19 @@ function CombatSkillForm({ cs, running, msg, setMsg }: { cs: CombatSkill; runnin
         <span>{range.text}</span>{range.note && <span className="text-[12px] text-faint">{range.note}</span>}</div>}
       <div className={cn("text-[12.5px]", line.warn ? "text-warning" : "text-muted")}>{line.text}</div>
       {cs.profileNote && <div className="text-[12.5px] text-warning">{cs.profileNote}</div>}
-      <div className="flex items-center gap-2"><Button size="sm" disabled={running} onClick={save}><Save />Save combat skill</Button>
+      {cs.jumpKinds && <div className="flex flex-wrap items-center gap-3"><span className="w-36 text-muted">Jump attacks</span>
+        {JUMP_KINDS.map(([k, label]) => <span key={k} className="flex items-center gap-2">
+          <Switch checked={jump.includes(k)} disabled={running} aria-label={`Jump attack: ${label}`}
+            onCheckedChange={(v) => setJump((j) => (v === true ? [...j.filter((x) => x !== k), k] : j.filter((x) => x !== k)))} />
+          <span>{label}</span></span>)}</div>}
+      {cs.jumpKinds && cs.jumpText && <div className="text-[12.5px] text-muted">{cs.jumpText}</div>}
+      {cs.mpPotions !== null && <div className="flex flex-wrap items-center gap-3"><span className="w-36 text-muted">MP potions</span>
+        <Switch checked={mp} disabled={running} aria-label="Use MP potions" onCheckedChange={(v) => setMp(v === true)} />
+        <span>Use MP potions</span></div>}
+      {cs.mpPotions !== null && cs.mpText && <div className="text-[12.5px] text-muted">{cs.mpText}</div>}
+      {cs.mpPotions !== null && <div className="flex flex-wrap items-center gap-3"><span className="w-36 text-muted">MP potion level</span>
+        <span>{mpLevelText(mpPotion)}</span>{mpPotion && mpPotion.mpPct != null && <span className="text-[12px] text-faint">For {mpPotion.label} (its map settings).</span>}</div>}
+      <div className="flex items-center gap-2"><Button size="sm" disabled={running} onClick={save}><Save />Save combat settings</Button>
         <ReplyNote r={msg} /></div>
     </div>
   );
@@ -92,14 +110,14 @@ function CombatSkillForm({ cs, running, msg, setMsg }: { cs: CombatSkill; runnin
 
 /* The Combat skill control with its Save answer: a saved setting arrives as a new payload and resets the form to the
    app's values (key), while the answer ("Saved") stays here and remains visible. */
-function CombatSkillSection({ cs, running }: { cs: CombatSkill; running: boolean }) {
+function CombatSkillSection({ cs, running, mpPotion }: { cs: CombatSkill; running: boolean; mpPotion: SpPotion | null }) {
   const [msg, setMsg] = useLatestMsg();
-  return <CombatSkillForm key={`${cs.skill}|${cs.enabled}|${cs.passiveLevel}|${cs.choices.map((c) => c.label).join(",")}`} cs={cs}
-    running={running} msg={msg} setMsg={setMsg} />;
+  return <CombatSkillForm key={`${cs.skill}|${cs.enabled}|${cs.passiveLevel}|${cs.jumpKinds?.join("+")}|${cs.mpPotions}|${cs.choices.map((c) => c.label).join(",")}`}
+    cs={cs} running={running} mpPotion={mpPotion} msg={msg} setMsg={setMsg} />;
 }
 
 /* F-13 completion: the Smart Patrol session settings (settings.set sp_*). Every change is refused while a run is active;
-   the Start confirmation names what is on. MP potions are never settable. The HP potion key and level are the
+   the Start confirmation names what is on. MP potions are never settable here (0.1.6: their switch is in Combat). The HP potion key and level are the
    character's (Keyboard Mapping, spec 7.6): shown read-only for the map Smart Patrol runs on. */
 const local = (detail: string): Reply => ({ id: null, cmd: null, ok: false, detail });   // refused on the page
 
@@ -188,7 +206,7 @@ export function FarmingScreen({ d, release }: { d: any; release?: boolean }) {
       <Section title="Combat" icon={Swords}>
         <CombatForm d={d} release={release} cs={cs} />
         {/* fails closed: without a readable run state the control is disabled (the app refuses a save during a run too) */}
-        {cs && <div className="mt-3 border-t border-border pt-3"><CombatSkillSection cs={cs} running={sp ? sp.running : true} /></div>}
+        {cs && <div className="mt-3 border-t border-border pt-3"><CombatSkillSection cs={cs} running={sp ? sp.running : true} mpPotion={sp ? sp.potion : null} /></div>}
       </Section>
       <Section title="Emergency stop" icon={OctagonX}>
         <div className={cn("mb-1 text-[15px] font-semibold", d.estop.latched ? "text-danger" : "")}>{d.estop.latched ? `ACTIVE - ${d.estop.reason}` : "Not active"}</div>

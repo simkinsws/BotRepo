@@ -299,7 +299,9 @@ class PageData:
         """F-13 completion: the Smart Patrol session settings for the Farming page - the minutes, the five capabilities
         (on / off, approved for the app), the HP potion key and level of the map Smart Patrol would run on (that map's
         settings: what the run reads), MP potions as not authorized, and whether a run is active (then every change is
-        refused). Read only."""
+        refused). Read only. 0.1.6 settings: the potion also carries that map's MP potion level ("mp_pct", the level
+        a run uses for Keyboard Mapping's MP potion key, assembly.combat_extras); "mp_potions" follows app_config.mp_text
+        (the live constant AND the run authorization)."""
         from ..farm.config import POTION_KEY_NAMES
         from ..smart_patrol import app_config as AC
         c = self.w.classic; f = c.farm; v = c.settings_model.values()
@@ -327,7 +329,8 @@ class PageData:
                         if roles is not None:
                             cfg, src = CK.apply(cfg, roles), CK.SOURCE
                         self._sp_key, self._sp_pot = key, {"key": cfg.hp_potion_key, "pct": cfg.hp_potion_pct,
-                                                           "attack_key": cfg.key_attack, "source": src}
+                                                           "attack_key": cfg.key_attack, "source": src,
+                                                           "mp_pct": cfg.mp_potion_pct}   # 0.1.6: the MP level
                 if self._sp_pot is None:                           # the character's keys file is unreadable
                     why = (f"Your character's keys could not be read ({CK.CharacterKeysError.__name__}); the HP potion "
                            f"setting is not shown. Smart Patrol refuses to start until they can be read.")

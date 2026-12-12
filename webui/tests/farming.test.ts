@@ -22,12 +22,22 @@ test("the payload is read as the app sends it", () => {
   const s = normalizeSmartPatrol(RAW)!;
   assert.equal(s.minutes, 5); assert.equal(s.maxMinutes, 40); assert.equal(s.running, false);
   assert.deepEqual(s.capabilities.map((c) => c.name), ["sp_combat", "sp_hp_potions", "sp_native", "sp_stand_jump_grab", "sp_located_walk"]);
-  assert.deepEqual(s.potion, { key: "delete", pct: 50, attackKey: "ctrl", source: "map settings", map: "100040000", label: "FSoE (100040000)" });
+  assert.deepEqual(s.potion, { key: "delete", pct: 50, attackKey: "ctrl", source: "map settings", map: "100040000", label: "FSoE (100040000)",
+    mpPct: null });                                                   // 0.1.6: no MP level sent
+  assert.equal(normalizeSmartPatrol({ ...RAW, potion: { ...RAW.potion, mp_pct: 20 } })!.potion!.mpPct, 20);
+  assert.equal(normalizeSmartPatrol({ ...RAW, potion: { ...RAW.potion, mp_pct: "20" } })!.potion!.mpPct, null);
   assert.equal(s.mapRefusal, null);
 });
 
-test("MP potions are never settable: always the not-authorized text, whatever the payload says", () => {
-  assert.equal(normalizeSmartPatrol({ ...RAW, mp_potions: "on" })!.mp, MP_TEXT);
+test("MP potions are never settable here: the app's own line; anything else reads as not authorized", () => {
+  // 0.1.6 settings: the line is the app's text (app_config.mp_text: "not authorized ..." unless an app run may use them);
+  // their switch is the Combat section's. Missing, empty or non-text payloads read as not authorized, never as in use.
+  assert.equal(normalizeSmartPatrol(RAW)!.mp, MP_TEXT);
+  assert.equal(normalizeSmartPatrol({ ...RAW, mp_potions: "Keyboard Mapping's MP potion key, while switched on under Combat and HP potions are on" })!.mp,
+    "MP potions: Keyboard Mapping's MP potion key, while switched on under Combat and HP potions are on");
+  for (const bad of [undefined, null, "", "  ", true, 1, ["on"]]) {
+    assert.equal(normalizeSmartPatrol({ ...RAW, mp_potions: bad })!.mp, MP_TEXT, String(bad));
+  }
   assert.ok(!normalizeSmartPatrol({ ...RAW, capabilities: [...RAW.capabilities, { name: "sp_mp_potions", label: "MP", on: true, approved: true }] })!
     .capabilities.some((c) => c.name === "sp_mp_potions"));
 });

@@ -1,9 +1,10 @@
 /* F-13 completion: the Farming page's Smart Patrol settings (msbot/ui/page_data.py PageData.smart_patrol). Pure, so
    it is unit-tested. A payload that cannot be understood is dropped (null): the section is then not shown, never
-   guessed. MP potions are never settable here (not authorized - an outstanding V1 requirement). */
+   guessed. MP potions are never settable in this section: their switch is the Combat section's (0.1.6 settings); the
+   line here is the app's own text (app_config.mp_text: "not authorized ..." unless an app run may use them). */
 
 export interface SpCapability { name: string; label: string; on: boolean; approved: boolean }
-export interface SpPotion { key: string; pct: number; attackKey: string; source: string; map: string; label: string }
+export interface SpPotion { key: string; pct: number; attackKey: string; source: string; map: string; label: string; mpPct: number | null }
 export interface SpSettings {
   minutes: number; minMinutes: number; maxMinutes: number; capabilities: SpCapability[]; potion: SpPotion | null;
   potionKeys: string[]; mapRefusal: string | null; mp: string; running: boolean;
@@ -27,14 +28,16 @@ export function normalizeSmartPatrol(raw: unknown): SpSettings | null {
   let potion: SpPotion | null = null;
   const p = raw.potion;
   if (isObj(p) && typeof p.key === "string" && isNum(p.pct) && typeof p.map === "string" && p.map) {
-    potion = { key: p.key, pct: p.pct, attackKey: str(p.attack_key), source: str(p.source), map: p.map, label: str(p.label, p.map) };
+    potion = { key: p.key, pct: p.pct, attackKey: str(p.attack_key), source: str(p.source), map: p.map, label: str(p.label, p.map),
+      mpPct: isNum(p.mp_pct) ? p.mp_pct : null };
   }
   const lo = isNum(raw.min_minutes) ? raw.min_minutes : 1, hi = isNum(raw.max_minutes) ? raw.max_minutes : 40;
   return {
     minutes: raw.minutes, minMinutes: lo, maxMinutes: hi, capabilities, potion,
     potionKeys: Array.isArray(raw.potion_keys) ? raw.potion_keys.filter((k): k is string => typeof k === "string") : [],
     mapRefusal: typeof raw.map_refusal === "string" && raw.map_refusal ? raw.map_refusal : null,
-    mp: MP_TEXT,
+    // the app's own text; anything else (missing, empty, not text) reads as not authorized - never as in use
+    mp: typeof raw.mp_potions === "string" && raw.mp_potions.trim() ? `MP potions: ${raw.mp_potions}` : MP_TEXT,
     // fails closed: anything but an explicit false counts as running (every change is then refused anyway)
     running: raw.running !== false,
   };
@@ -80,6 +83,9 @@ export interface CsChoice { id: string; name: string; label: string; passive: { 
 export interface CombatSkill {
   skill: string | null; enabled: boolean; passiveLevel: number | null; note: string | null; profileNote: string | null;
   state: string; text: string; choices: CsChoice[]; basic: { value: number; source: string } | null;
+  /* 0.1.6 settings: the saved jump attack kinds and MP potion switch; null when the app did not send them (then their
+     switches are not shown and a save leaves the saved ones unchanged - never switched off unseen) */
+  jumpKinds: string[] | null; jumpText: string; mpPotions: boolean | null; mpText: string;
 }
 export const NO_SKILL = "none";                       // the select's value for "no combat skill" (Radix: never "")
 export const LEVEL_UNSET = "unset";
@@ -106,13 +112,41 @@ export function normalizeCombatSkill(raw: unknown): CombatSkill | null {
     choices.push({ id: c.id, name: str(c.name, c.id), label: c.label, passive, ranges });
   }
   const b = raw.basic;
+  const jk = raw.jump_kinds;
+  const jumpKinds = Array.isArray(jk) && jk.every((k) => typeof k === "string" && JUMP_KIND_IDS.includes(k))
+    ? JUMP_KIND_IDS.filter((k) => jk.includes(k)) : null;
+  const mpLook = isObj(raw.mp_potion) ? str(raw.mp_potion.text) : "";
   return {
     skill: raw.skill, enabled: raw.enabled, passiveLevel: raw.passive_level,
     note: typeof raw.note === "string" && raw.note ? raw.note : null,
     profileNote: typeof raw.profile_note === "string" && raw.profile_note ? raw.profile_note : null,
     state: str(raw.status.state, "off"), text: str(raw.status.text), choices,
     basic: isObj(b) && isNum(b.value) && typeof b.source === "string" ? { value: b.value, source: b.source } : null,
+    jumpKinds, jumpText: jumpKinds ? str(raw.jump_text) : "",
+    mpPotions: typeof raw.mp_potions === "boolean" ? raw.mp_potions : null,
+    mpText: mpLook || str(raw.mp_use_text),
   };
+}
+
+/* 0.1.6 settings: the three jump attack kinds (msbot/smart_patrol/jump_attack.KINDS), in that order, with the page's
+   switch labels. */
+export const JUMP_KIND_IDS = ["in_place", "advance", "retreat"];
+export const JUMP_KINDS: [string, string][] = [["in_place", "In place"], ["advance", "Toward the monster"], ["retreat", "Away from the monster"]];
+
+/* The ONE combat.save request of the Combat section: the skill, on / off and the passive level as before, plus the jump
+   attack kinds (in KINDS order; [] = off) and the MP potion switch - each only when the app sent its saved value. */
+export function combatSaveArgs(cs: CombatSkill, skill: string, on: boolean, level: number | null, jump: string[], mp: boolean): Record<string, unknown> {
+  const none = skill === NO_SKILL;
+  const choice = cs.choices.find((c) => c.id === skill) ?? null;
+  const args: Record<string, unknown> = { skill: none ? null : skill, enabled: !none && on, passive_level: choice?.passive ? level : null };
+  if (cs.jumpKinds) args.jump_attack = JUMP_KIND_IDS.filter((k) => jump.includes(k));
+  if (cs.mpPotions !== null) args.mp_potions = mp;
+  return args;
+}
+
+/* The MP potion level row: the level a run uses (the map's saved MP potion level), or why it is not shown. */
+export function mpLevelText(potion: SpPotion | null): string {
+  return potion && potion.mpPct != null ? `below ${potion.mpPct} % MP` : "not shown (the map's settings are not available)";
 }
 
 /* The select's options: "None", then each skill the app offers ("Lucky Seven - key A"). */
