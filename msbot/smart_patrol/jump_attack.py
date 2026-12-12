@@ -40,9 +40,11 @@ unchanged (the standing attack / the approach walk):
             range still reaches it from the landing spot (|dx| + measured speed x the airtime, in screen px) - in
             practice a long-range attack only;
   in_place  the planner's ATTACK, with the turn margin to both ends and no reachable floor over the body span
-            (+- BODY_PX), AND either the character at rest (marker still in both axes) or (J1, S3 revision 2) room for
-            the carry - a jump while still gliding carries the glide through the airtime - exactly as a moving kind:
-            a measured speed, the moving end margin and no reachable floor over the carry span;
+            (+- BODY_PX), AND either the character AT REST - the marker still in both axes AND no walk key of the bot
+            within KEY_GAP_S (review M1: a still marker alone may be a walk that has not shown yet) - or (J1, S3
+            revision 2) room for the carry - a jump while still gliding carries the glide through the airtime -
+            exactly as a moving kind: a measured speed, the moving end margin and no reachable floor over the carry
+            span;
   advance   the planner's APPROACH to a target at most the measured speed x ADVANCE_S (screen px) beyond this tick's
             attack range, within the attack height band, on a FRESH monster list (S6 + S7, the planner observation's
             monsters_fresh: the burst then has K1 case A evidence, never a cached list): the approach becomes an attack
@@ -55,15 +57,19 @@ row's 'jump_attack' note of that tick (take_note); no log line per tick.
 Every kind needs (Controller state, this tick): RECOGNIZED, product mode, patrol (FARM) with no recovery episode, a
 GENUINE platform reading of the current platform (no stance-held, carried or 'between surfaces' reading), a trusted
 height (T1's rule for jumps), a fresh frame (max_obs_age_s), no jump attack still landing, and:
-  end margin  in place: the speed-aware turn margin (D72, Controller._turn_margin) on BOTH sides of the reading;
-              moving:   the turn margin + measured speed x (AIR_S + AIR_MARGIN_S + the frame's age) on BOTH sides. A
-              moving kind needs a MEASURED walking speed (max of Controller.walk_speed / walk_speed_steady, never
-              assumed); with none it is not used;
+  end margin  in place at rest: the speed-aware turn margin (D72, Controller._turn_margin) on BOTH sides;
+              moving (and an in-place jump NOT at rest: the moving margin): the turn margin + measured speed x
+              (AIR_S + AIR_MARGIN_S + the frame's age) on BOTH sides. A moving kind (and an in-place jump not at rest)
+              needs a MEASURED walking speed (max of Controller.walk_speed / walk_speed_steady, never assumed); with
+              none it is not used;
   overhead    REACH, not proximity (S3 revision 2): a floor of another platform blocks only when, over the span the
               character occupies during the jump (in place at rest: +- BODY_PX; moving: the carry span), it lies more
-              than 0.05 above the current floor and at most the jump's reach = the measured rise + the jump planner's
-              own MARGIN (jumps.MARGIN) above it - one-way platforms are passed while rising and landed on while
-              descending; a floor beyond reach (a rope-only platform) or only beside the span never blocks;
+              than 0.05 above the current floor and at most the jump's reach = the measured UN-BUFFED rise (Step 0,
+              no jump buff: Controller.jump_px) + the jump planner's own MARGIN (jumps.MARGIN) above it - one-way
+              platforms are passed while rising and landed on while descending; a floor beyond reach (a rope-only
+              platform) or only beside the span never blocks. Jump buffs (Haste) raise the jump by an UNMEASURED
+              amount, so a floor slightly beyond reach can still be landed on: the existing displaced path, a
+              recoverable displacement (never verified);
   keys        a walk key the sequence presses anew (the advance's when not already held, both of the retreat's) only if
               the bot's last walk (Controller._last_walk) and the gate's last turn tap are KEY_GAP_S old: Cosmic's
               double-tap movement skill (owner 2026-12-11) must not be triggered by a re-press.
@@ -101,12 +107,13 @@ ADVANCE_S = 0.4                     # PROVISIONAL: the advance's extra reach is 
 #                                     0.4 s after the press, while a walking jump keeps the walking speed ([M], Step 0)
 CONTACT_PX = OVERLAP_PX             # PROVISIONAL: 'contact' = the planner's overlap (15 screen px: a monster this close
 #                                     counts on either side); not measured as a damage distance
-BODY_PX = 1.0                       # PROVISIONAL: the span (+-, minimap px) an in-place jump at rest occupies. The game
-#                                     lands the character by its foothold x (assumed, as the jump planner's model); its
-#                                     minimap x is known to about +-1.0 px - marker quantization 0.5 + the learned offset's
-#                                     quantization 0.5 (controller.CAL_WINDOW_MINIMAP_PX, the same composition). For
-#                                     comparison: the body half width of calib/fight.BODY_HALF_W, 22 screen px / 16 = 1.4
-#                                     (one character's art, not its landing point)
+BODY_PX = 1.5                       # PROVISIONAL (review M2): the span (+-, minimap px) an in-place jump at rest
+#                                     occupies. The game lands the character by its foothold x (assumed, as the jump
+#                                     planner's model); its minimap x is uncertain by marker quantization 0.5 + the
+#                                     learned offset's quantization 0.5 (controller.CAL_WINDOW_MINIMAP_PX) plus the
+#                                     measured per-map coarse-x bias of about 1 px (M1c Phase A: FSoE -1.00, HHG II
+#                                     -0.95, MS1 up to -1.4), rounded to the body width (calib/fight.BODY_HALF_W, 22
+#                                     screen px / 16 = 1.4; one character's art)
 KEY_GAP_S = 0.5                     # PROVISIONAL: a walk key is pressed anew only this long after the last walk / turn
 #                                     tap (2.5 x session_checks.DOUBLE_TAP_S; Cosmic's double-tap window is unmeasured)
 
@@ -324,9 +331,10 @@ class JumpAttacks:
             h = self.blocker(ctl, x, BODY_PX)
             if h is not None:
                 return None, f"a floor {h * self.scale:.0f} px above (within jump reach)"
-            if ctl._marker_still() or carry is None:                       # J1: moving, with room for the carry
-                return "in_place", None
-            return None, f"moving: {carry}"
+            still = ctl._marker_still()
+            if (still and rested) or carry is None:     # at rest (review M1: still AND no walk key within KEY_GAP_S),
+                return "in_place", None                 # else J1: moving, with room for the carry
+            return None, (f"moving: {carry}" if not still else f"a walk key within {KEY_GAP_S:.1f} s: {carry}")
         if "advance" not in self.kinds:
             return None, "advance: off"
         if carry is not None:
@@ -358,7 +366,9 @@ class JumpAttacks:
     def blocker(ctl, x, half):
         """the height (minimap px, >= 0) above the current floor of the lowest part of another platform's floor that a
         jump could land on over x +- half - more than 0.05 above the current floor and at most the jump's reach
-        (ctl.jump_px + jumps.MARGIN) above it - or None when there is none (floors beyond reach never block)."""
+        (ctl.jump_px, the measured UN-BUFFED rise of Step 0, + jumps.MARGIN) above it - or None when there is none
+        (floors beyond reach never block; a jump buff's unmeasured extra rise can still land on one slightly beyond:
+        the existing displaced path, recoverable)."""
         w, p = ctl.world, ctl.platform
         y0 = w.surface_y(p, x)
         top, lo, hi = y0 - (ctl.jump_px + JM.MARGIN), x - half, x + half

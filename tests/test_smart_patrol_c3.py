@@ -16,8 +16,9 @@ test-only authorization naming it. Covered:
     unchanged, every refusal sends NOTHING (never the jump or the attack alone), defence in depth at execution;
   - small closed loops (SIMULATED; tests/smart_patrol_sim_drops.PhysGame + JumpGame below: SIMULATOR ASSUMPTIONS):
     0 falls caused, every jump-attack landing on its take-off platform and verified, no key while airborne outside the
-    sequence, the end margin at every take-off, every key in the session's list, K1 / K2 on the rows, and identity
-    with jump attacks not set up.
+    sequence, the end margin at every take-off (the moving margin for every moving take-off AND for every in-place
+    take-off that was not at rest - the controller's own still marker and walk-key age on the deciding tick: review
+    M4), every key in the session's list, K1 / K2 on the rows, and identity with jump attacks not set up.
 Phase B (the C2 pattern of the combat skill / MP potions; classes after the closed loop):
   - configuration: combat.json's optional "jump_attack" field, ONE switch ON by default (0.1.6 settings: missing = on,
     [] = off, an older list = on with every kind; a file without it unchanged; the Farming page's skill save keeps it;
@@ -393,6 +394,26 @@ class TestChoice(unittest.TestCase):
         self.ctl._marker_still = lambda: False; self.ctl.walk_speed = 10.0
         self.assertEqual(self.step(self.attack(20.0)).action, "attack")
         self.assertIn("moving: no room for the carry", self.ctl.jattack.take_note())
+
+    def test_m1_a_walk_on_the_previous_tick_is_not_at_rest_even_with_a_still_marker(self):
+        """review M1: a walk decided on the previous tick (the marker still: the mock does not move) gives no at-rest
+        in-place jump without carry room; after KEY_GAP_S without a walk key it is at rest again."""
+        self.kinds("in_place")
+        a, b = self.ctl._span(PLAT, 60.0)
+        self.g.s = WState(platform=PLAT, x=a + self.ctl._turn_margin() + 1.0)   # room for a turn, not a carry
+        self.step(Decision(State.WAIT, "no monster visible"), n=4)
+        self.step(self.approach(100.0))                                                  # the bot walks right ...
+        self.assertEqual(self.ctl.jattack.take_note(), "no jump attack: advance: off")   # (that tick's own note)
+        self.assertEqual(self.ctl._last_walk, ("right", self.g.t - S.TICK))
+        self.assertTrue(self.ctl._marker_still())                                        # ... the marker still
+        self.ctl.walk_speed = 10.0
+        it = self.step(self.attack(20.0))
+        self.assertEqual(it.action, "attack")
+        self.assertRegex(self.ctl.jattack.take_note(),
+                         r"^no jump attack: a walk key within 0\.5 s: no room for the carry \(")
+        self.step(Decision(State.WAIT, "no monster visible"), n=int(JA.KEY_GAP_S / S.TICK) + 1)
+        self.assertTrue(self.ctl._marker_still())
+        self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION)                 # at rest: the turn margin
 
     def test_j3_the_refusal_reason_is_in_the_ticks_note(self):
         self.kinds("in_place", "advance")
@@ -823,8 +844,12 @@ def run_jump(seconds, kinds=JA.KINDS, value=True, farm_cfg=FarmConfig(), seed=1,
                 act = ("+".join(toks) if len(toks) > 1 else toks[0] if toks else
                        next((("tap_" + k) for k in ("left", "right") if k in pulsed), None))
             if jump_dirs is not None and "jump attack" in str(rec.get("sent")):
+                # review M4: at rest as the controller judged it on THIS tick (its marker history holds this frame and
+                # an in-place jump presses no walk key, so both read the same after the tick), with its own margin / v
+                rest = ctl._marker_still() and (ctl._last_walk is None or clk.t - ctl._last_walk[1] >= JA.KEY_GAP_S)
                 takeoffs.append(dict(t=g.t, p=p0, x=x0, span=span, margin=margin, v=v, act=act, sent=rec["sent"],
-                                     n_land=len(g.landings)))
+                                     n_land=len(g.landings), rest=rest, margin1=ctl._turn_margin(),
+                                     v1=max(ctl.walk_speed, ctl.walk_speed_steady)))
                 ja_air = True
             g.apply(act)
             ja_air = ja_air and g.air is not None
@@ -862,6 +887,9 @@ class TestClosedLoop(unittest.TestCase):
         for to in takeoffs:                                          # the end margin at every take-off (game truth)
             a, b = to["span"]
             need = to["margin"] + (to["v"] * (JA.AIR_S + JA.AIR_MARGIN_S) if moving and to["act"] != "jump" else 0.0)
+            if to["act"] == "jump" and not to["rest"]:               # M4: an in-place jump not at rest: the carry
+                need = max(need, to["margin1"] + to["v1"] * (JA.AIR_S + JA.AIR_MARGIN_S))
+                self.assertGreater(to["v1"], 0.0, to)                # (only with a measured speed)
             self.assertGreaterEqual(min(to["x"] - a, b - to["x"]), need - 1e-6, to)
             lands = [ln for ln in g.landings[to["n_land"]:] if ln[0] > to["t"]][:1]
             if lands:                                                # every jump-attack landing: its own platform
