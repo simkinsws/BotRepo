@@ -578,6 +578,81 @@ class TestConfirmation(_Panel):
         text = self.texts[-1]
         self.assertIn("Combat: off (your setting).", text); self.assertIn("HP potions: off (your setting).", text)
 
+    # 0.1.6 settings review MAJOR-1: the TEST BUILD line, the jump attack line and the combat skill / jump attack off
+    # notes. In the release none of them exists, so today's confirmation is byte-identical (RELEASE_TEXT: the text of
+    # the code before MAJOR-1, with every combat setting the Farming page can save written to the data folder).
+    RELEASE_TEXT = (
+        "Smart Patrol WITH GAME INPUT on The Forest South of Ellinia (Victoria Road) (100040000) for 5 minutes.\n"
+        "Movement keys: alt, down, left, right, up.\n"
+        "Combat: ON - attack key 'ctrl', monsters from R-B8 (with monster goals, rope jumps and progress goals).\n"
+        "HP potions: ON - key 'delete' below 50 % HP.\n"
+        "Native R-B8 pre-pass: ON (approved for the lab).\n"
+        "Standing jump-grab (J2): ON (approved for the lab).\n"
+        "Located walk (occlusion recovery): ON (approved for the lab).\n"
+        "MP potions: off (not authorized - outstanding V1 requirement).\n"
+        "It stops by itself after 5 minutes. F12 or the red button stops it at once and sends a release for every held "
+        "key.\n"
+        "\n"
+        "Start?")
+
+    def write_all_combat_settings(self):
+        from msbot import combat_config as CC
+        p = CC.combat_path(self.store.root); p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"format": 1, "skill": "skill_4001344", "enabled": True, "passive_level": 8,
+                                 "jump_attack": ["in_place", "advance", "retreat"], "mp_potions": True}),
+                     encoding="utf-8")
+
+    def test_major1_the_release_confirmation_is_byte_identical(self):
+        self.maxDiff = None
+        w = self.make()
+        self.started(); w.farm.stop_farm()
+        self.assertEqual(self.texts[-1], self.RELEASE_TEXT)
+        self.write_all_combat_settings()                                # saved, but nothing of it is live in release
+        self.started(); w.farm.stop_farm()
+        self.assertEqual(self.texts[-1], self.RELEASE_TEXT)
+        res = self.runs[-1].resolved
+        self.assertIsNone(getattr(AC, "TEST_BUILD", None)); self.assertEqual(res.jump_attack, ())
+        self.assertFalse([n for n in res.notes if n.startswith(("combat skill off", "jump attacks off"))], res.notes)
+
+    def test_major1_the_test_build_line_and_the_jump_attack_line(self):
+        w = self.make()
+        self.started(); w.farm.stop_farm()
+        res = replace(self.runs[-1].resolved, jump_attack=("in_place", "advance", "retreat"))   # hand-made
+        with mock.patch.object(AC, "TEST_BUILD", "0.1.6 combat test build - not for distribution", create=True):
+            text = w.farm.sp_confirm_text(w.map_id, res)
+        lines = text.split("\n")
+        self.assertEqual(lines[0], "0.1.6 COMBAT TEST BUILD - NOT FOR DISTRIBUTION.")
+        self.assertIn("Jump attacks: ON - in place, toward the monster, away from the monster (jump key Alt).", lines)
+        self.assertEqual(text.replace(lines[0] + "\n", "", 1).replace(
+            "Jump attacks: ON - in place, toward the monster, away from the monster (jump key Alt).\n", "", 1),
+            self.RELEASE_TEXT)                                         # nothing else changed
+        for kinds, want in ((("retreat",), "Jump attacks: ON - away from the monster (jump key Alt)."),
+                            ((), None)):
+            text = w.farm.sp_confirm_text(w.map_id, replace(res, jump_attack=kinds))
+            self.assertNotIn("TEST BUILD", text)                       # release: no line
+            if want:
+                self.assertIn(want, text)
+            else:
+                self.assertEqual(text, self.RELEASE_TEXT)
+        text = w.farm.sp_confirm_text(w.map_id, replace(res, combat=False))   # never ON without combat
+        self.assertNotIn("Jump attacks", text)
+
+    def test_major1_the_off_notes_are_named(self):
+        w = self.make()
+        self.started(); w.farm.stop_farm()
+        skill_off = "combat skill off (the basic attack is used): Lucky Seven is on two keys"
+        jump_off = "jump attacks off (standing attacks are used): no run authorization names 'jump_attack'"
+        res = replace(self.runs[-1].resolved, notes=self.runs[-1].resolved.notes + (skill_off, jump_off))
+        text = w.farm.sp_confirm_text(w.map_id, res)
+        self.assertIn("Combat skill off (the basic attack is used): Lucky Seven is on two keys.", text.split("\n"))
+        self.assertIn("Jump attacks off (standing attacks are used): no run authorization names 'jump_attack'.",
+                      text.split("\n"))
+        self.assertNotIn("Combat skill: ON", text); self.assertNotIn("Jump attacks: ON", text)
+        on = replace(res, jump_attack=("in_place",))                    # set up: the ON line, not the note
+        text = w.farm.sp_confirm_text(w.map_id, on)
+        self.assertIn("Jump attacks: ON - in place (jump key Alt).", text)
+        self.assertNotIn("Jump attacks off", text)
+
 
 class TestStopPaths(_Panel):
     def test_b6_user_stop_and_restart(self):
