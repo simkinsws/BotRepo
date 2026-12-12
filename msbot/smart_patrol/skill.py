@@ -50,8 +50,8 @@ from dataclasses import dataclass
 
 log = logging.getLogger("msbot.smart_patrol")
 
-SKILL_ATTACK_LIVE_APPROVED = False   # the combat skill in Smart Patrol's gated attack: NOT approved (owner, later)
-MP_POTION_LIVE_APPROVED = False      # MP potions from Keyboard Mapping: NOT approved (own safety review + authorization)
+SKILL_ATTACK_LIVE_APPROVED = True    # 0.1.6 combat test build only (owner 2026-12-12)
+MP_POTION_LIVE_APPROVED = True       # 0.1.6 combat test build only (owner 2026-12-12)
 
 CAPABILITY_SKILL = "skill"          # the run authorization's name for the combat skill (M1; none can name it yet)
 CAPABILITY_MP = "mp_potions"        # ... and for the Keyboard Mapping MP potion

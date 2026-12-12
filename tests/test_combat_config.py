@@ -27,12 +27,18 @@ from unittest import mock
 
 from msbot import character_keys as CK
 from msbot import combat_config as CC
+from msbot.smart_patrol import app_config as AC
 from msbot import combat_profile as P
 from msbot import readiness as RD
 from msbot.farm.config import FarmConfig
 from msbot.ui import dashboard_commands as DC
 from msbot.ui import onboarding_commands as OC
 from tests import synthetic as S
+
+# 0.1.6 combat TEST BUILD ONLY (owner 2026-12-12): the tests marked INERT_PIN pin the inert release state (the live
+# constants False, no app authorization naming skill / mp_potions / jump_attack, their texts); skipped in the
+# test build only (tests/test_v016_test_build.py covers it).
+INERT_PIN = unittest.skipIf(getattr(AC, "TEST_BUILD", None), "test build: live constants on by design")
 
 ROOT = Path(__file__).resolve().parents[1]
 LAY, CAT = CK.layout(), CK.catalog()
@@ -237,6 +243,7 @@ class TestSkillLookup(unittest.TestCase):
         for cfg in (CC.NONE, CC.Config(LUCKY7, False, 8), CC.Config(None, True, None)):
             self.assertEqual(CC.skill_lookup(cfg, PROF, CAT, view({"KeyA": LUCKY7})), CC.Lookup(CC.OFF))
 
+    @INERT_PIN
     def test_exactly_one_key(self):
         r = self.look({"KeyA": LUCKY7, "Digit1": BLUE})
         self.assertEqual((r.state, r.item, r.name, r.key, r.codes, r.text), (CC.OK, LUCKY7, "Lucky Seven", "a", ("KeyA",), OK_TEXT))
@@ -248,18 +255,21 @@ class TestSkillLookup(unittest.TestCase):
         r = self.look({"KeyA": LUCKY7}, cfg=on("lucky_seven"))                             # the setting's alias
         self.assertEqual((r.state, r.item), (CC.OK, LUCKY7))
 
+    @INERT_PIN
     def test_on_no_key(self):
         for items in ({}, {"KeyA": HASTE}, {"KeyA": "dark_sight"}):
             r = self.look(items)
             self.assertEqual((r.state, r.codes, r.key), (CC.NOT_MAPPED, (), None))
             self.assertEqual(r.text, "Lucky Seven is not on a key yet - put it on a key in Keyboard Mapping. " + NOT_USED)
 
+    @INERT_PIN
     def test_several_keys_are_listed_never_guessed(self):
         r = self.look({"KeyS": LUCKY7, "KeyA": "lucky_seven", "Digit2": LUCKY7})
         self.assertEqual((r.state, r.key, r.codes), (CC.SEVERAL, None, ("Digit2", "KeyA", "KeyS")))   # layout order
         self.assertEqual(r.text, "Lucky Seven is on several keys (2, A, S). The bot does not guess which one is meant: "
                                  "leave it on one key in Keyboard Mapping. " + NOT_USED)
 
+    @INERT_PIN
     def test_a_key_the_bot_cannot_press(self):
         for code, shown in (("F5", "F5"), ("KeyT", "T"), ("ControlRight", "R Ctrl"), ("Numpad1", "Num 1")):
             r = self.look({code: LUCKY7})
@@ -310,10 +320,12 @@ class TestSkillLookup(unittest.TestCase):
         self.assertEqual(r.state, CC.NOT_ATTACK_SKILL)
         self.assertIn("could not be used (the file is missing)", r.text)                  # the generic profile's note
 
+    @INERT_PIN
     def test_unreadable_keys(self):
         r = CC.skill_lookup(on(), PROF, CAT, CC.KeysView({}, None, True))
         self.assertEqual((r.state, r.text), (CC.KEYS_UNREADABLE, CK.USER_TEXT + ". " + NOT_USED))
 
+    @INERT_PIN
     def test_no_text_claims_the_skill_is_used_or_that_the_bot_attacks(self):
         """M1 / m1: every skill text but off ends with the "not used yet" sentence; none says the bot attacks."""
         looks = [self.look(i, cfg=c, **kw) for i, c, kw in (
@@ -336,6 +348,7 @@ class TestMpPotionLookup(unittest.TestCase):
     def look(self, items, **kw):
         return CC.mp_potion_lookup(CAT, view(items, **kw), LAY.codes)
 
+    @INERT_PIN
     def test_the_same_cases(self):
         self.assertEqual((self.look({}).state, self.look({}).text),
                          (CC.NOT_MAPPED, "No MP potion is on a key. MP potions are not used in this version."))
@@ -485,6 +498,7 @@ class TestReadiness(_Root):
         CC.save(self.root, CC.NONE)
         self.assertEqual(self.report(), base)
 
+    @INERT_PIN
     def test_ok_is_informational_never_blocking_and_never_claims_the_skill_is_pressed(self):
         self.keys({"KeyA": LUCKY7, "Digit1": BLUE})
         base = self.report()                                                           # the keys, no combat.json
@@ -523,6 +537,7 @@ class TestReadiness(_Root):
                 self.assertNotIn(RD.COMBAT_SKILL, rep["blocking"])
                 self.assertEqual(rep["start_ok"], self.report(None)["start_ok"])
 
+    @INERT_PIN
     def test_an_unreadable_setting_or_keys_file(self):
         self.combat(b"{")
         with self.assertLogs("msbot.combat", "WARNING"):
@@ -559,6 +574,7 @@ class TestReadiness(_Root):
         self.assertEqual((rep["start_ok"], rep["blocking"]), (base["start_ok"], base["blocking"]))
         self.path.rmdir()
 
+    @INERT_PIN
     def test_a_failing_check_never_raises(self):
         CC.save(self.root, on())
         with mock.patch.object(CC, "status", side_effect=RuntimeError("x")), self.assertLogs("msbot.readiness", "ERROR"):
@@ -681,6 +697,7 @@ class TestMpSwitch(_Root):
         with self.assertRaises(CK.Refusal):
             CC.check_args(dict(base, mp=True), PROF, CAT)                               # any other field: refused
 
+    @INERT_PIN
     def test_the_page_and_its_texts(self):
         """The page carries the switch, the saved jump attack kinds and the live texts; with no MP capability live
         (the release state) every text is the C2 one, whatever the switch."""
@@ -731,6 +748,7 @@ class TestNoKeyAdded(_Root):
                     hits.append(f.relative_to(ROOT).as_posix())
         self.assertEqual(hits, ["msbot/smart_patrol/jump_attack.py", "msbot/smart_patrol/skill.py"])
 
+    @INERT_PIN
     def test_the_runs_configuration_and_key_list_are_the_same_with_and_without_combat_json(self):
         from msbot.config import ConfigStore
         from msbot.smart_patrol import app_config as AC

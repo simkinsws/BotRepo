@@ -1,0 +1,192 @@
+"""0.1.6 combat TEST BUILD ONLY (owner decision 2026-12-12) - this module belongs to the test-build commit on
+ms/v1-016-testbuild and is never merged into a release.
+
+The owner validates the combat skill, MP potions and jump attacks through the app's NORMAL flow (Farming settings ->
+Connect -> Start) in an isolated test build. The test build switches the three live constants on and lets the APP's run
+authorization (app_config.c2_authorize) name exactly "skill", "mp_potions" and "jump_attack"; the user's own Farming page
+switches are then the only enable, fail closed:
+  - the combat skill: switched on (combat.json "enabled"), on exactly one key that passes every check;
+  - MP potions: the MP potion switch on (combat.json "mp_potions"), HP potions on, exactly one MP potion on a key;
+  - jump attacks: the kinds saved (combat.json "jump_attack"), combat on, every key in the session and guard lists.
+Every safety mechanism is unchanged, and the lab session tool's authorization is untouched: it still refuses all
+three (no lab grant names them). TEST_BUILD is the FIRST note of every Resolved (the Start confirmation's list and the
+summary's notes) and its own field in as_features (summary.json). release_build refuses every installer and
+distributable build of this checkout (tests/test_release_build.TestTestBuild).
+Fake keyboards only: no real key, no game, no grant."""
+import sys
+import types
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_smart_patrol_c2 import (BLUE, GUARD_ALL, LUCKY7, MAP, SAVED, SPEC, _Store,  # noqa: E402
+                                  refuse_new_names)
+
+from msbot.smart_patrol import app_config as AC  # noqa: E402
+from msbot.smart_patrol import assembly  # noqa: E402
+from msbot.smart_patrol import jump_attack as JA  # noqa: E402
+from msbot.smart_patrol import skill as SKILL  # noqa: E402
+
+TB = "0.1.6 combat test build - not for distribution"
+DOC = {"format": 1, "skill": LUCKY7, "enabled": True, "passive_level": 8}       # _Store's combat.json (skill on)
+ALL_ON = dict(DOC, jump_attack=list(JA.KINDS), mp_potions=True)
+CAPS = ("skill", "mp_potions", "jump_attack")
+
+
+class TestConstants(unittest.TestCase):
+    def test_the_three_live_constants_and_the_marker(self):
+        self.assertIs(SKILL.SKILL_ATTACK_LIVE_APPROVED, True)
+        self.assertIs(SKILL.MP_POTION_LIVE_APPROVED, True)
+        self.assertIs(JA.JUMP_ATTACK_LIVE_APPROVED, True)
+        self.assertEqual(AC.TEST_BUILD, TB)
+
+    def test_the_apps_authorization_names_exactly_the_three(self):
+        for cap in CAPS:
+            self.assertEqual(AC.c2_authorize(cap), (True, f"0.1.6 combat test build: {cap} as set on the Farming page"))
+        for cap in ("combat", "potions", "native", "Skill", "mp", "jump_attacks", "", None, 3):
+            with self.subTest(cap=cap):
+                ok, why = AC.c2_authorize(cap)
+                self.assertIs(ok, False); self.assertTrue(why)
+        self.assertEqual((AC.skill_live(), AC.mp_live(), AC.jump_live()), (True, True, True))
+
+    def test_this_checkout_builds_no_installer(self):
+        """release_build in the REAL state of this checkout (nothing patched): every installer, distributable or
+        --check of one is refused before anything runs (tests/test_release_build.TestTestBuild: the portable marker)."""
+        from release_build import build as B
+
+        def run(*a, **kw):
+            raise AssertionError("nothing may run")
+        self.assertEqual(B.marked_test_build(), TB)
+        for argv in ([], ["--check"], ["--distributable"]):
+            with self.subTest(argv=argv):
+                lines = []
+                self.assertEqual(B.main(argv, out=lines.append, run=run), 11)
+                self.assertIn(B.TEST_BUILD_REFUSAL.format(what=TB), lines)
+
+
+class TestResolve(_Store):
+    """app_config.resolve: each capability only when its own Farming switch is on AND every check passes."""
+
+    def test_everything_on_with_every_switch(self):
+        self.write_combat(ALL_ON)
+        r = self.resolve()
+        self.assertIsNone(r.refusal, r.refusal)
+        self.assertEqual(r.skill, SPEC)
+        self.assertEqual((r.farm_cfg.mp_potion_key, r.jump_attack), ("end", JA.KINDS))
+        self.assertTrue({"a", "end"} <= set(r.session_keys) <= set(r.release_keys), r.session_keys)
+        self.assertEqual(r.notes[0], TB)
+        self.assertFalse(any(n.startswith(("MP potions off", "combat skill off", "jump attacks off")) for n in r.notes),
+                         r.notes)
+        f = r.as_features()
+        self.assertEqual((f["test_build"], f["notes"][0]), (TB, TB))
+        self.assertEqual((f["mp_potions"], f["skill"]["key"], f["jump_attack"]), (True, "a", list(JA.KINDS)))
+        self.assertEqual((f["skill_attack_live_approved"], f["mp_potion_live_approved"], f["jump_attack_live_approved"]),
+                         (True, True, True))
+
+    def test_each_switch_alone_decides_its_capability(self):
+        no_jump = {k: v for k, v in ALL_ON.items() if k != "jump_attack"}
+        no_mp = {k: v for k, v in ALL_ON.items() if k != "mp_potions"}
+        for name, doc, skill, mp, jump in (("skill switched off", dict(ALL_ON, enabled=False), False, True, True),
+                                           ("no skill chosen", dict(ALL_ON, skill=None, enabled=False,
+                                                                    passive_level=None), False, True, True),
+                                           ("no jump kind saved", no_jump, True, True, False),
+                                           ("MP switch off", no_mp, True, False, True),
+                                           ("MP switch saved off", dict(ALL_ON, mp_potions=False), True, False, True),
+                                           ("only the skill (C1 / C2 file)", DOC, True, False, False),
+                                           ("no combat.json", None, False, False, False)):
+            with self.subTest(name):
+                if doc is None:
+                    self.no_combat()
+                else:
+                    self.write_combat(doc)
+                r = self.resolve()
+                self.assertIsNone(r.refusal, r.refusal); self.assertEqual(r.notes[0], TB)
+                self.assertEqual(r.skill is not None, skill, r.notes)
+                self.assertEqual("a" in r.session_keys, skill)
+                self.assertEqual(r.farm_cfg.mp_potion_key == "end" and "end" in r.session_keys, mp, r.notes)
+                self.assertEqual(r.jump_attack, JA.KINDS if jump else ())
+                if not mp:
+                    self.assertIn(AC.MP_UNUSED_NOTE, r.notes); self.assertIn(assembly.MP_SWITCHED_OFF, r.notes)
+
+    def test_mp_potions_need_hp_potions_and_one_mp_potion_on_a_key(self):
+        self.write_combat(ALL_ON)
+        r = self.resolve(request=replace(AC.RunRequest(), hp_potions=False))
+        self.assertNotIn("end", r.session_keys); self.assertEqual(r.farm_cfg.mp_potion_key, "")
+        self.assertIn(AC.MP_UNUSED_NOTE, r.notes); self.assertIsNotNone(r.skill)
+        for items in ({"KeyA": LUCKY7}, {"KeyA": LUCKY7, "End": BLUE, "Home": BLUE}):
+            with self.subTest(items=items):
+                self.write_keys(items)
+                r = self.resolve()
+                self.assertEqual(r.farm_cfg.mp_potion_key, ""); self.assertNotIn("end", r.session_keys)
+                self.assertNotIn("home", r.session_keys); self.assertIsNotNone(r.skill)
+
+    def test_the_skill_is_off_when_its_key_fails_a_check(self):
+        self.write_combat(ALL_ON)
+        for name, items, guard in (("on two keys", {"KeyA": LUCKY7, "KeyS": LUCKY7, "End": BLUE}, GUARD_ALL),
+                                   ("on the HP potion key", {"Delete": LUCKY7, "End": BLUE}, GUARD_ALL),
+                                   ("not on a key", {"End": BLUE}, GUARD_ALL),
+                                   ("a key the guard would not release", self.ITEMS,
+                                    [k for k in GUARD_ALL if k != "a"])):
+            with self.subTest(name):
+                self.write_keys(items)
+                r = self.resolve(guard=guard)
+                self.assertIsNone(r.skill); self.assertNotIn("a", r.session_keys)
+                self.assertTrue(any(n.startswith("combat skill off") for n in r.notes), r.notes)
+                self.assertEqual(r.farm_cfg.mp_potion_key, "end"); self.assertEqual(r.jump_attack, JA.KINDS)
+
+    def test_combat_off_means_no_skill_and_no_jump_attack(self):
+        self.write_combat(ALL_ON)
+        r = self.resolve(request=replace(AC.RunRequest(), combat=False))
+        self.assertIsNone(r.skill); self.assertEqual(r.jump_attack, ()); self.assertNotIn("a", r.session_keys)
+        self.assertIn("end", r.session_keys)                                            # MP potions: HP potions on
+        self.assertEqual(r.notes[0], TB)
+
+
+class TestAppRun(_Store):
+    def test_the_start_recheck_passes_and_the_session_is_built_with_them(self):
+        from msbot import geometry_catalog as GC
+        from msbot.farm.input import InputEngine
+        from msbot.smart_patrol import app_run as AR
+        from test_smart_patrol_app_run_input import FakeRb8
+        from test_smart_patrol_stage2 import FakeKeyboard, FastEStop
+        self.write_combat(ALL_ON)
+        res = self.resolve()
+        run = AR.SmartPatrolRun(lambda: None, GC.Catalog(GC.ROOT), MAP, FastEStop())
+        run.prepare(AR.INPUT_MODE, engine=InputEngine(FakeKeyboard(), lambda: True, FastEStop()), resolved=res,
+                    rb8=FakeRb8())
+        self.addCleanup(run.stop, "test end")
+        cfg = run.session.ex.cfg
+        self.assertEqual((cfg.skill, cfg.jump_attack), (SPEC, JA.KINDS))
+        self.assertIs(cfg.authorize, AR._app_authorize)
+        self.assertEqual(cfg.session_keys, res.session_keys)
+        self.assertEqual(AR._app_authorize(JA.CAPABILITY)[0], True)                     # asked at execution: granted
+
+
+class TestLabPathStillRefuses(_Store):
+    """The lab session tool keeps its own authorization (no lab grant names the three): unchanged by the test build."""
+    A = types.SimpleNamespace(map=MAP, parent_pid=4242)
+    BATCH = {"MSBOT_LAB_BATCH": "1"}
+
+    def test_c2_and_jump_attacks_are_refused_on_the_real_window(self):
+        from tools import smart_patrol_session as T
+        self.write_combat(ALL_ON)
+        for cap in ("skill", "mp_potions"):
+            with self.subTest(cap=cap):
+                ok, why = T.c2_authorized(cap, self.A, True, env=self.BATCH, batch_check=refuse_new_names)
+                self.assertFalse(ok); self.assertIn(f"no run authorization names {cap!r}", why)
+                self.assertFalse(T.c2_authorized(cap, self.A, True, env={}, batch_check=lambda *x: None)[0])
+        with mock.patch("msbot.map_settings.load", return_value=(SAVED, "map settings")):
+            cfg, c, p, notes, keys = assembly.effective_config(self.store, MAP, True, True, GUARD_ALL, hp_only=True,
+                                                               attack_key="z")
+            out = T.c2_extras(self.store, cfg, c, p, notes, GUARD_ALL, self.A, True, None, env=self.BATCH,
+                              batch_check=refuse_new_names)
+        self.assertIsNone(out[1]); self.assertEqual(out[4], ())                         # no skill, no MP potion
+        kinds, note, auth = T.jump_attack_setup(JA.KINDS, True, keys, GUARD_ALL, self.A, True, None, env=self.BATCH,
+                                                batch_check=refuse_new_names)
+        self.assertEqual((kinds, auth), ((), None)); self.assertIn("no run authorization names 'jump_attack'", note)
+
+
+if __name__ == "__main__":
+    unittest.main()

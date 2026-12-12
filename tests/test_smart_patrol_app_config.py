@@ -17,6 +17,11 @@ from msbot.smart_patrol import app_config as AC
 from msbot.smart_patrol import assembly
 from msbot.smart_patrol.executor import ExecConfig
 
+# 0.1.6 combat TEST BUILD ONLY (owner 2026-12-12): the tests marked INERT_PIN pin the inert release state (the live
+# constants False, no app authorization naming skill / mp_potions / jump_attack, their texts); skipped in the
+# test build only (tests/test_v016_test_build.py covers it).
+INERT_PIN = unittest.skipIf(getattr(AC, "TEST_BUILD", None), "test build: live constants on by design")
+
 MAP = "100040000"
 CONSTS = [c for _, c, _ in AC.CAPABILITIES]
 SAVED = replace(FarmConfig(), key_attack="z", hp_potion_key="delete", hp_potion_pct=50.0, mp_potion_key="end",
@@ -46,6 +51,7 @@ class _Store(unittest.TestCase):
 class TestValidatedConfiguration(_Store):
     """B19: with complete settings the default request IS the validated configuration; a weaker default fails here."""
 
+    @INERT_PIN
     def test_the_default_request_is_the_validated_configuration(self):
         self.assertEqual({f.name: f.default for f in fields(AC.RunRequest)},
                          dict(combat=True, hp_potions=True, native=True, stand_jump_grab=True, located_walk=True,
@@ -83,6 +89,7 @@ class TestValidatedConfiguration(_Store):
 class TestApprovals(_Store):
     """P3: a False approval constant turns its capability off WITH a named note - never a refusal."""
 
+    @INERT_PIN
     def test_all_false_runs_movement_only_and_names_everything(self):
         with approvals(False):
             r = self.resolve()
@@ -169,6 +176,7 @@ class TestRefusals(_Store):
 
 
 class TestMpPotionsAndLength(_Store):
+    @INERT_PIN
     def test_mp_potions_are_never_in_the_configuration(self):
         for value in (True, False):
             with approvals(value):

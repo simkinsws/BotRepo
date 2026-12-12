@@ -47,6 +47,11 @@ from msbot.smart_patrol import app_run as AR  # noqa: E402
 from msbot.smart_patrol import session_checks as SC  # noqa: E402
 from msbot.smart_patrol.executor import SessionLimits  # noqa: E402
 
+# 0.1.6 combat TEST BUILD ONLY (owner 2026-12-12): the tests marked INERT_PIN pin the inert release state (the live
+# constants False, no app authorization naming skill / mp_potions / jump_attack, their texts); skipped in the
+# test build only (tests/test_v016_test_build.py covers it).
+INERT_PIN = unittest.skipIf(getattr(AC, "TEST_BUILD", None), "test build: live constants on by design")
+
 FSOE = "100040000"                 # The Forest South of Ellinia
 HHG1 = "104040000"                 # Henesys Hunting Ground I
 SAVED = replace(FarmConfig(), key_attack="z", hp_potion_key="delete", hp_potion_pct=50.0, mp_potion_key="end",
@@ -283,6 +288,7 @@ class TestNoKeyPathWithoutTheCallersEngine(unittest.TestCase):
                         getattr(run, call)(AR.INPUT_MODE, **kw)
                     self.nothing_built(run, root)
 
+    @INERT_PIN
     def test_configurations_that_cannot_run_raise_and_build_nothing(self):
         root = tmpdir(self)
         eng = InputEngine(FakeKeyboard(), lambda: True, FastEStop())

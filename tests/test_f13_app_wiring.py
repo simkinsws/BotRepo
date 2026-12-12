@@ -63,6 +63,11 @@ from tests.test_smart_patrol_app_run_input import FakeRb8  # noqa: E402
 from tests.test_ui import pump  # noqa: E402
 from tests import synthetic as S  # noqa: E402
 
+# 0.1.6 combat TEST BUILD ONLY (owner 2026-12-12): the tests marked INERT_PIN pin the inert release state (the live
+# constants False, no app authorization naming skill / mp_potions / jump_attack, their texts); skipped in the
+# test build only (tests/test_v016_test_build.py covers it).
+INERT_PIN = unittest.skipIf(getattr(AC, "TEST_BUILD", None), "test build: live constants on by design")
+
 COSMIC_SIZE = (800, 600)
 
 
@@ -536,6 +541,7 @@ class TestStartChain(_Panel):
 
 
 class TestConfirmation(_Panel):
+    @INERT_PIN
     def test_b5_the_confirmation_names_everything(self):
         w = self.make()
         self.started(); w.farm.stop_farm()
@@ -1187,6 +1193,7 @@ class TestOverlay(_Panel):
 
 
 class TestPageAndBridge(_Panel):
+    @INERT_PIN
     def test_the_farming_page_settings_and_their_refusal_while_running(self):
         from msbot.ui.command_bridge import CommandBridge, Rejected
         from msbot.ui.page_data import PageData

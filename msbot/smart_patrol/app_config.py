@@ -33,6 +33,11 @@ APP_POTIONS_APPROVED = True              # HP potions only; MP potions stay off 
 APP_NATIVE_APPROVED = True
 APP_STAND_JUMP_GRAB_APPROVED = True
 APP_LOCATED_WALK_APPROVED = True
+# 0.1.6 combat test build only (owner 2026-12-12): this checkout is a TEST BUILD. Its text is the FIRST note of every
+# Resolved and its own field in as_features (summary.json); release_build refuses every installer and distributable
+# build while it is set (only a portable --no-installer build, marked TEST BUILD - NOT FOR DISTRIBUTION).
+TEST_BUILD = "0.1.6 combat test build - not for distribution"
+TEST_BUILD_CAPABILITIES = ("skill", "mp_potions", "jump_attack")   # the ONLY names c2_authorize grants
 
 MAX_SECONDS = 2400.0                     # P4: the longest app session (40 minutes; holds a >= 1,830 s long session)
 DEFAULT_SECONDS = 300.0                  # P4: the default length = the validated lab sessions' length
@@ -110,7 +115,8 @@ class Resolved:
                     climb_cap=self.climb_cap, refusal=self.refusal,
                     skill=None if self.skill is None else self.skill.to_json(),
                     skill_attack_live_approved=_skill().skill_live(), mp_potion_live_approved=_skill().mp_live(),
-                    jump_attack=list(self.jump_attack), jump_attack_live_approved=_jump().live())
+                    jump_attack=list(self.jump_attack), jump_attack_live_approved=_jump().live(),
+                    test_build=TEST_BUILD)                     # 0.1.6 combat test build only
 
 
 def _skill():
@@ -125,9 +131,13 @@ def _jump():
 
 def c2_authorize(cap):
     """0.1.6 C2, safety review M1: the app's run authorization of a C2 capability BY NAME (skill.CAPABILITY_SKILL /
-    CAPABILITY_MP) -> (ok, why). The app has none yet, so it always refuses: a live constant flipped alone never
-    grants the skill or MP potions in an app run (the app's combat / HP-potion approvals never cover them). A real
-    authorization is a separate, owner-approved change."""
+    CAPABILITY_MP, jump_attack.CAPABILITY) -> (ok, why).
+    0.1.6 combat test build only (owner 2026-12-12): it grants EXACTLY "skill", "mp_potions" and "jump_attack"
+    (TEST_BUILD_CAPABILITIES) and refuses every other name. The grant is not an enable: the user's own Farming page
+    switches (the combat skill switched on, the MP potion switch, the saved jump attack kinds) and every existing
+    check still decide, fail closed. The lab session tool keeps its own authorization (no lab grant names these)."""
+    if TEST_BUILD and isinstance(cap, str) and cap in TEST_BUILD_CAPABILITIES:
+        return True, f"0.1.6 combat test build: {cap} as set on the Farming page"
     return False, f"no run authorization names {cap!r} in the app (not available yet)"
 
 
@@ -244,6 +254,8 @@ def resolve(store, map_id, request, attack_key, guard_keys):
     if clamped != seconds:
         notes.append(f"session length {seconds:g} s set to {clamped:g} s (allowed {MIN_SECONDS:g}-{MAX_SECONDS:g} s)")
     cap = APP_CLIMB_CAP
+    if TEST_BUILD:                          # 0.1.6 combat test build only: the FIRST note of every run
+        notes.insert(0, TEST_BUILD)
     return Resolved(farm_cfg=cfg, combat=combat, hp_potions=potions, native=on["native"],
                     stand_jump_grab=on["stand_jump_grab"], located_walk=on["located_walk"], seconds=clamped,
                     climb_cap=cap, session_keys=tuple(keys), notes=tuple(notes),

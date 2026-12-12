@@ -55,6 +55,11 @@ from msbot.smart_patrol.controller import Controller, Intent, SmartPatrolConfig 
 from msbot.smart_patrol.executor import ExecConfig, SessionLimits, SmartPatrolSession  # noqa: E402
 from msbot.smart_patrol.policy import permit, snapshot  # noqa: E402
 
+# 0.1.6 combat TEST BUILD ONLY (owner 2026-12-12): the tests marked INERT_PIN pin the inert release state (the live
+# constants False, no app authorization naming skill / mp_potions / jump_attack, their texts); skipped in the
+# test build only (tests/test_v016_test_build.py covers it).
+INERT_PIN = unittest.skipIf(getattr(AC, "TEST_BUILD", None), "test build: live constants on by design")
+
 LAY, CAT = CK.layout(), CK.catalog()
 LUCKY7, KEEN, BLUE = "skill_4001344", "skill_4000001", "consume_2000003"
 MAP = "100040000"
@@ -144,6 +149,7 @@ class _Store(unittest.TestCase):
 
 # ------------------------------------------------------------------------------------------------ the two constants
 class TestConstants(unittest.TestCase):
+    @INERT_PIN
     def test_both_live_constants_are_false(self):
         """NOT approved (owner): flipping either needs a reviewed commit, the owner's approval, the independent safety
         review, a dedicated grant capability decision (none exists for the skill or MP potions) and the STATIC texts
@@ -162,6 +168,7 @@ class TestConstants(unittest.TestCase):
 
 
 # ------------------------------------------------------------------------------------------------ inert live (False)
+@INERT_PIN
 class TestInertLive(_Store):
     """with both constants False the C2 step returns its input: the C1 keys, configuration and notes."""
 
@@ -368,6 +375,7 @@ class TestMpSwitch(_Store):
         cfg, spec, notes, keys, asked = self.mp(authorize=lambda cap: (False, "not named"))
         self.assertEqual(cfg.mp_potion_key, ""); self.assertIn("MP potions off: not named", notes)   # still needed
 
+    @INERT_PIN
     def test_not_live_the_switch_is_never_read(self):
         self.write_combat({"format": 1, "skill": LUCKY7, "enabled": True, "passive_level": 8, "mp_potions": True})
         with mock.patch.object(SKILL, "mp_switched_on", side_effect=AssertionError("switch read")):
@@ -432,6 +440,7 @@ class TestNamedAuthorization(_Store):
         self.assertIsNotNone(spec); self.assertEqual(cfg2.mp_potion_key, ""); self.assertIn("a", keys2)
         self.assertNotIn("end", keys2)
 
+    @INERT_PIN
     def test_the_app_with_the_constants_true_alone_is_c1(self):
         c1 = self.resolve()
         with live():
@@ -454,6 +463,7 @@ class TestNamedAuthorization(_Store):
                     mp=CC.mp_potion_lookup(CAT, keys, LAY.codes).text, readiness=RD.combat_skill(self.root)["status"],
                     unchecked=RD.combat_skill_unchecked(), mp_bar=RD._mp_use_note(), farming_mp=AC.mp_text())
 
+    @INERT_PIN
     def test_texts_follow_the_authorization_not_the_constants_alone(self):
         """pre-flip item 2: with BOTH constants True but no app run authorization naming "skill" / "mp_potions", every
         text says "not used" (readiness UNAVAILABLE) - exactly the texts of the constants False. With an authorization
@@ -486,6 +496,7 @@ class TestNamedAuthorization(_Store):
             with self.subTest(authorize=bad), live(), mock.patch.object(AC, "c2_authorize", bad):
                 self.assertEqual(self.texts(), c1)
 
+    @INERT_PIN
     def test_the_app_run_refuses_them_with_the_constants_true(self):
         from msbot.smart_patrol import app_run as AR
         run = AR.SmartPatrolRun.__new__(AR.SmartPatrolRun); run.map_id = MAP
@@ -549,6 +560,7 @@ class TestLabToolWiring(_Store):
             _, _, (_, spec, _, keys2, in_use) = self.run_tool(None, batch_check=lambda *x: None, live_input=False)
             self.assertIsNone(spec); self.assertEqual(in_use, ())                         # DRY: no game input
 
+    @INERT_PIN
     def test_injected_frames_the_constants_decide_and_combat_off_means_no_skill(self):
         with live():
             guard, _, (cfg2, spec, _, keys2, in_use) = self.run_tool(object())
@@ -932,6 +944,7 @@ class TestMpPotions(unittest.TestCase):
 
 
 class TestAppConfirmation(unittest.TestCase):
+    @INERT_PIN
     def test_the_movement_keys_never_list_the_skill_or_mp_key(self):
         from msbot.ui.farm_panel import FarmPanel
         fc = replace(SAVED, mp_potion_key="end")

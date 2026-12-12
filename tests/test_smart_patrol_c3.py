@@ -76,6 +76,11 @@ from msbot.smart_patrol.executor import ExecConfig, Executor, SessionLimits, Sma
 from msbot.smart_patrol.localize import Loc  # noqa: E402
 from msbot.smart_patrol.world import State as WState  # noqa: E402
 
+# 0.1.6 combat TEST BUILD ONLY (owner 2026-12-12): the tests marked INERT_PIN pin the inert release state (the live
+# constants False, no app authorization naming skill / mp_potions / jump_attack, their texts); skipped in the
+# test build only (tests/test_v016_test_build.py covers it).
+INERT_PIN = unittest.skipIf(getattr(AC, "TEST_BUILD", None), "test build: live constants on by design")
+
 COMBAT = SmartPatrolConfig(enabled=True, movement_only=False)
 KEYS = ("alt", "ctrl", "down", "left", "right", "up")            # a combat session's keys (basic attack on Ctrl)
 MID, PLAT = "104030001", 1                                       # a long platform with no floor just above it
@@ -114,6 +119,7 @@ class TestInert(unittest.TestCase):
             ses = SmartPatrolSession(ctl, eng, es, None, ex, SessionLimits(max_seconds=1e9), clock=clk)
         return ctl, ses
 
+    @INERT_PIN
     def test_the_constant_is_false_and_the_capability_has_its_own_name(self):
         self.assertIs(JA.JUMP_ATTACK_LIVE_APPROVED, False)
         self.assertEqual(JA.CAPABILITY, "jump_attack")
@@ -891,6 +897,7 @@ class TestConfiguration(_Store):
         with self.assertRaises(CK.Refusal):
             CC.check_args(dict(base, jump=["in_place"]), PROF, CAT)                    # any other field: refused
 
+    @INERT_PIN
     def test_the_page_carries_it_only_when_saved(self):
         p0 = CC.page(self.root, PROF, CAT, LAY.codes)
         self.assertNotIn(CC.JUMP_FIELD, p0)
@@ -915,6 +922,7 @@ class TestAppPath(_Store):
         with mock.patch("msbot.map_settings.load", return_value=(SAVED, "map settings")), approvals(True):
             return AC.resolve(self.store, C2_MAP, request or AC.RunRequest(), "z", list(guard))
 
+    @INERT_PIN
     def test_off_by_default_nothing_is_read_and_nothing_changes(self):
         base = self.resolve()
         self.jump_file()
@@ -928,6 +936,7 @@ class TestAppPath(_Store):
         f = r.as_features()
         self.assertEqual((f["jump_attack"], f["jump_attack_live_approved"]), ([], False))
 
+    @INERT_PIN
     def test_the_constant_alone_gives_the_same_keys_and_configuration_with_a_note(self):
         self.jump_file()
         base = self.resolve()
@@ -947,6 +956,7 @@ class TestAppPath(_Store):
             self.assertTrue(extra[0].startswith("jump attacks off (standing attacks are used): "), extra)
             self.assertEqual([n for n in r.notes if n in base.notes], list(base.notes))
 
+    @INERT_PIN
     def test_set_up_only_with_the_constant_and_the_authorization_naming_it(self):
         base = self.resolve()
         self.jump_file()
@@ -976,6 +986,7 @@ class TestAppPath(_Store):
             self.assertTrue(not r.combat or r.refusal, (r.combat, r.refusal))
             self.assertFalse(any(n.startswith("jump attacks:") for n in r.notes), r.notes)
 
+    @INERT_PIN
     def test_the_app_run_refuses_them_unapproved_and_builds_them_with_both(self):
         from msbot import geometry_catalog as GC
         from msbot.farm.input import InputEngine
@@ -1017,6 +1028,7 @@ class TestReadinessAndTexts(_Store):
         return dict(item=RD.jump_attack(self.root), use=CC.jump_use_text(),
                     page=CC.page(self.root, PROF, CAT, LAY.codes).get(CC.JUMP_FIELD), report=self.report())
 
+    @INERT_PIN
     def test_nothing_when_none_are_saved_whatever_is_approved(self):
         base = self.texts()
         self.assertIsNone(base["item"]); self.assertIsNone(base["page"])
@@ -1026,6 +1038,7 @@ class TestReadinessAndTexts(_Store):
         self.assertEqual(t["report"], base["report"])
         self.assertIsNone(RD.jump_attack(None))
 
+    @INERT_PIN
     def test_one_optional_unavailable_item_when_saved_never_blocking(self):
         base = self.report()
         self.write_combat(dict(DOC, jump_attack=["in_place", "advance"]))
@@ -1038,6 +1051,7 @@ class TestReadinessAndTexts(_Store):
         self.assertIn("the jump key Alt (fixed)", it["evidence"])
         self.assertEqual((rep["start_ok"], rep["blocking"]), (base["start_ok"], base["blocking"]))
 
+    @INERT_PIN
     def test_texts_follow_the_authorization_not_the_constant_alone(self):
         self.write_combat(dict(DOC, jump_attack=list(JA.KINDS)))
         off = self.texts()
@@ -1075,6 +1089,7 @@ class TestKeys(unittest.TestCase):
         self.assertTrue(pressed <= set(LB.bot_keys([])))                               # a batch's resolved list
         self.assertTrue(NEED | {"z"} <= set(LB.bot_keys(["z"])))
 
+    @INERT_PIN
     def test_setup_is_the_one_rule_and_fails_closed(self):
         ex = ExecConfig()
         self.assertEqual(JA.setup((), True, KEYS, KEYS, ALLOW, ex), ((), None))
@@ -1118,6 +1133,7 @@ class TestLabTool(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(SystemExit), mock.patch("sys.stderr"):
                 T.parse(["--jump-attack", bad])
 
+    @INERT_PIN
     def test_the_real_window_refuses_it_without_an_authorization_naming_it(self):
         got, note, auth = self.setup()                                                # the constant False
         self.assertEqual((got, auth), ((), None)); self.assertIn("JUMP_ATTACK_LIVE_APPROVED is False", note)
@@ -1140,6 +1156,7 @@ class TestLabTool(unittest.TestCase):
             got, note, auth = self.setup(check=lambda *a: None, guard=("ctrl", "down", "left", "right", "up"))
             self.assertEqual((got, auth), ((), None)); self.assertIn("would not release: ['alt']", note)
 
+    @INERT_PIN
     def test_injected_frames_the_constant_decides(self):
         with live():
             got, note, auth = self.setup(source=object(), check=lambda *a: self.fail("asked on injected frames"))
@@ -1240,6 +1257,7 @@ class TestIdentityPhaseB(unittest.TestCase):
     """the app's and the lab tool's real authorization paths with the constant True: the closed loop's rows and key
     events are those of a session without jump attacks (SIMULATED, JumpGame)."""
 
+    @INERT_PIN
     def test_the_app_and_lab_authorizations_change_nothing_today(self):
         from msbot.smart_patrol import app_run as AR
         from tools import smart_patrol_session as T
