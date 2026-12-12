@@ -10,6 +10,7 @@ import bisect
 from dataclasses import dataclass
 
 from . import geograph as G  # frozen static geometry baseline
+from ..wz_map import TOL as WZ_TOL
 
 WALK = 1.0           # px per tick (tick = 0.1 s) - assumption
 CLIMB = 0.5          # px per tick - assumption
@@ -39,24 +40,18 @@ class World:
         # map coverage (2026-12-06): floors whose WZ foothold forbids a down-jump (smart_patrol.map_data); without the
         # key (no WZ semantics) nothing is forbidden, as before
         nf = frozenset(j.get("no_fall_down") or ()); self.no_fall = {}
-        # 0.1.6 R1 (jump attacks): (platform, segment) -> (left end walled, right end walled) from map_data's
-        # "wall_ends" (dataset order, turned to the segment's left / right here); without the key nothing is walled
-        we = {int(k): v for k, v in (j.get("wall_ends") or {}).items()}; self.walled = {}
+        # 0.1.6 R1 (jump attacks): (min, max) x of ALL the map's WZ footholds (map_data's "x_extent", schema-3 sidecar);
+        # without the key no end is a map edge (map_edge)
+        xe = j.get("x_extent"); self.x_extent = None if xe is None else (float(xe[0]), float(xe[1]))
         for i, (x1, y1, x2, y2) in enumerate(j["floors"]):
             p = self.g["platform_of"][i]
             if x1 == x2:
                 if y1 != y2:                       # zero-length segments (a point) are neither wall nor floor
                     self.walls.setdefault(p, []).append((x1, min(y1, y2), max(y1, y2)))
             else:
-                seg = (x1, y1, x2, y2) if x1 < x2 else (x2, y2, x1, y1)
-                self.segs.setdefault(p, []).append(seg)
+                self.segs.setdefault(p, []).append((x1, y1, x2, y2) if x1 < x2 else (x2, y2, x1, y1))
                 if i in nf:
                     self.no_fall.setdefault(p, []).append((min(x1, x2), max(x1, x2)))
-                if "wall_ends" in j:               # (a segment stored twice is walled only where both copies are)
-                    f = [bool(v) for v in we.get(i, (False, False))]
-                    lr = (f[0], f[1]) if x1 < x2 else (f[1], f[0])
-                    old = self.walled.get((p, seg), lr)
-                    self.walled[(p, seg)] = (old[0] and lr[0], old[1] and lr[1])
         for p in self.segs:
             self.segs[p].sort()
         self.spans = {p: self._spans(s) for p, s in self.segs.items()}
@@ -85,17 +80,17 @@ class World:
         segment touching x counts."""
         return any(a - 1e-9 <= x <= b + 1e-9 for a, b in self.no_fall.get(p, ()))
 
-    def wall_end(self, p, x, side):
+    def map_edge(self, p, x, side):
         """0.1.6 R1 (jump attacks): the end point (x, y) on `side` ('left' | 'right') of platform p's walkable span
-        containing x when EVERY floor segment forming that end continues into a WZ wall there ("wall_ends", map_data:
-        only for a map whose foothold chain passed msbot.wz_map.wall_ends' check), else None - always None without wall
-        data. y: the highest of those segments' end points."""
-        s = self.span_at(p, x) if self.walled else None
+        containing x when that end lies within the WZ TOL of the map's foothold extent on that side (x_extent:
+        map_data, from a schema-3 sidecar; the game keeps the character within its footholds' extent [H]), else None -
+        always None without x_extent. y: the highest of the end-forming segments' end points."""
+        s = self.span_at(p, x) if self.x_extent is not None else None
         if s is None:
             return None
-        k, e = (0, s[0]) if side == "left" else (2, s[1])
+        k, e, lim = (0, s[0], self.x_extent[0]) if side == "left" else (2, s[1], self.x_extent[1])
         ends = [g for g in self.segs[p] if abs(g[k] - e) <= 1e-9]
-        if not ends or not all(self.walled.get((p, g), (False, False))[k // 2] for g in ends):
+        if abs(e - lim) > WZ_TOL + 1e-9 or not ends:
             return None
         return e, min(g[k + 1] for g in ends)
 

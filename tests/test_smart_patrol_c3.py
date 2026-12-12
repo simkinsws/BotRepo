@@ -84,7 +84,7 @@ from msbot.smart_patrol.localize import Loc  # noqa: E402
 from msbot.smart_patrol.world import State as WState, World  # noqa: E402
 
 COMBAT = SmartPatrolConfig(enabled=True, movement_only=False)
-MF1 = "100040101"     # Monkey Forest I (real catalog + WZ data): both ground ends walled, low platforms in jump reach
+MF1 = "100040101"     # Monkey Forest I (real catalog + WZ data): ground ends at the map edge, low platforms in reach
 WAIT = Decision(State.WAIT, "no monster visible")
 KEYS = ("alt", "ctrl", "down", "left", "right", "up")            # a combat session's keys (basic attack on Ctrl)
 MID, PLAT = "104030001", 1                                       # a long platform with no floor just above it
@@ -476,7 +476,7 @@ class TestChoice(unittest.TestCase):
         air), explained: no cooldown, R2 stays on, no warning."""
         self.kinds("in_place")
         self.step(self.attack(20.0)); plan = self.ctl.jattack.plan
-        self.assertEqual((plan.explained, plan.above, plan.walls), (frozenset({0}), frozenset(), ()))
+        self.assertEqual((plan.explained, plan.above, plan.edges), (frozenset({0}), frozenset(), ()))
         self.ctl.jattack.sent(self.ctl, plan, True, True, self.g.t)
         self.g.s = WState(platform=0, x=60.0)                                          # the character is elsewhere
         rows, notes = [], []
@@ -607,9 +607,9 @@ class TestChoice(unittest.TestCase):
         self.assertEqual(self.ctl._cause_t, self.g.t + 0.05)
 
 
-# --------------------------------------------------------------------- R1 (verified wall ends) + R2 (reachable floors)
+# ----------------------------------------------------------------- R1 (verified map-edge ends) + R2 (reachable floors)
 class _Mf1(unittest.TestCase):
-    """the real Controller on Monkey Forest I's geometry WITH its WZ semantics (map_data.load: the wall data comes
+    """the real Controller on Monkey Forest I's geometry WITH its WZ semantics (map_data.load: the foothold extent comes
     from the real sidecar), mock frames from SimGame on the same floors; the planner scripted as in TestChoice."""
     X0 = 20.0
 
@@ -643,25 +643,29 @@ class _Mf1(unittest.TestCase):
         return self.ctl.world.span_at(self.G, 50.0)
 
 
-class TestWallEnds(_Mf1):
-    """R1 (owner, 2026-12-12): a VERIFIED wall end - the floor forming it continues into a WZ wall, nothing lies below
-    it within the carry bound, the map's chain passed its check - needs no end or carry margin for a jump attack, and
-    the floor-above span is clipped there. Every other end is UNCERTAIN, its protection unchanged."""
+class TestMapEdges(_Mf1):
+    """R1 (owner, 2026-12-12; revised after the review): a VERIFIED map-edge end - the span's end at the map's WZ
+    foothold extent (x_extent: ALL footholds, walls included), nothing below it within max(the carry bound, BODY_PX +
+    PUSH_PX), not contradicted this session - needs no end or carry margin for a jump attack. Every other end (an
+    interior ledge, a floor below, no x_extent) is UNCERTAIN, its protection unchanged; nothing is clipped."""
 
     def test_both_ground_ends_are_verified_and_an_at_rest_in_place_jump_needs_no_margin(self):
         self.kinds("in_place")
         a, b = self.span()
+        self.assertEqual(self.ctl.world.x_extent, (2.5, 112.88))                           # the real sidecar
         for x, side, toward in ((a + 1.0, "left", "left"), (b - 1.0, "right", "right")):
             with self.subTest(side):
                 self.at(x)
-                self.assertEqual(JA.JumpAttacks.wall_ends(self.ctl, x, 11.0), ((True, True), (a, b)))
+                self.assertEqual(JA.JumpAttacks.map_edges(self.ctl, x, 11.0), ((True, True), (a, b)))
                 it = self.step(self.attack(20.0 if toward == "right" else -20.0, toward))
                 self.assertEqual((it.state, it.action), ("ATTACK", JA.ACTION))
-                self.assertRegex(self.ctl.jattack.take_note(), rf"^in_place at a wall \(WZ\): the {side} end's margin "
-                                                               rf"waived \(1\.0 < 3\.0 minimap px\)$")
+                self.assertRegex(self.ctl.jattack.take_note(), rf"^in_place at the map edge \(WZ\): the {side} end's "
+                                                               rf"margin waived \(1\.0 < 3\.0 minimap px\)$")
+                self.assertEqual(self.ctl.jattack.plan.edges, ((side, a if side == "left" else b),))
         self.at(50.0)
         self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION)
         self.assertIsNone(self.ctl.jattack.take_note())                                   # no end waived: no note
+        self.assertEqual(self.ctl.jattack.plan.edges, ())
 
     def test_moving_in_place_and_advance_within_the_old_moving_margin(self):
         a, b = self.span()
@@ -670,64 +674,68 @@ class TestWallEnds(_Mf1):
         self.ctl._marker_still = lambda: False; self.ctl.walk_speed = 10.0                 # gliding
         it = self.step(self.attack(-20.0, "left"))
         self.assertEqual((it.action, self.ctl.jattack.plan.kind), (JA.ACTION, "in_place"))
-        self.assertRegex(self.ctl.jattack.take_note(), r"^in_place at a wall \(WZ\): the left end's margin waived "
-                                                       r"\(1\.0 < 1\d\.\d minimap px\)$")
+        self.assertRegex(self.ctl.jattack.take_note(), r"^in_place at the map edge \(WZ\): the left end's margin "
+                                                       r"waived \(1\.0 < 1\d\.\d minimap px\)$")
         del self.ctl._marker_still
         self.at(a + 1.0); self.kinds("advance"); self.ctl.walk_speed = 10.0
-        it = self.step(self.approach(-100.0, "left"))                                      # toward the wall
+        it = self.step(self.approach(-100.0, "left"))                                      # toward the map edge
         self.assertEqual((it.action, self.ctl.jattack.plan.kind), (JA.ACTION, "advance"))
-        self.assertIn("advance at a wall (WZ): the left end's margin waived", self.ctl.jattack.take_note())
+        self.assertIn("advance at the map edge (WZ): the left end's margin waived", self.ctl.jattack.take_note())
 
-    def test_an_open_end_refuses_as_before(self):
+    def test_an_end_short_of_the_foothold_extent_refuses_as_before(self):
+        """the left ground end 1 px inside the footholds' extent (as on the 21 maps whose footholds reach beyond the
+        floors): an ordinary, uncertain end; the right end stays a map edge."""
         a, b = self.span()
-        j = dict(self.j, wall_ends={i: w for i, w in self.j["wall_ends"].items()
-                                    if min(self.j["floors"][i][0], self.j["floors"][i][2]) != a})   # left end open
-        self.make(j); self.kinds("in_place")
+        self.make(dict(self.j, x_extent=[a - 1.0, self.j["x_extent"][1]])); self.kinds("in_place")
         self.at(a + 1.0)
-        self.assertEqual(JA.JumpAttacks.wall_ends(self.ctl, a + 1.0, 11.0)[0], (False, True))
+        self.assertEqual(JA.JumpAttacks.map_edges(self.ctl, a + 1.0, 11.0)[0], (False, True))
         self.assertEqual(self.step(self.attack(-20.0, "left")).action, "attack")
         self.assertRegex(self.ctl.jattack.take_note(), r"^no jump attack: no room to the platform end \(1\.0 < 3\.0 ")
         self.at(b - 1.0)
-        self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION)                   # the right end: a wall
+        self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION)                   # the right end: the edge
 
-    def test_a_walled_end_with_a_floor_below_within_the_carry_bound_is_uncertain(self):
+    def test_a_map_edge_end_with_a_floor_below_within_the_bound_is_uncertain(self):
+        """M3 (review): the bound is max(the carry bound, BODY_PX + PUSH_PX) - at rest the turn margin (3 px) alone
+        was smaller than a hit's push; a lower floor 6 px beyond the end now makes it uncertain."""
         a, b = self.span()
         self.kinds("in_place"); self.at(a + 1.0)
         w, y = self.ctl.world, self.ctl.world.surface_y(self.G, a)
-        dist = self.ctl._turn_margin()                                                     # at rest: v 0 -> the margin
+        dist = max(self.ctl._turn_margin(), JA.BODY_PX + JA.PUSH_PX)                        # at rest: 9.5
+        self.assertEqual(dist, 9.5)
         for seg, verified in (((a - 2.0, y + 3.0, a + 0.5, y + 3.0), False),               # below the end
+                              ((a - 7.0, y + 3.0, a - 5.0, y + 3.0), False),               # below, 5-7 px out (M3)
                               ((a - dist - 3.0, y + 3.0, a - dist - 0.2, y + 3.0), True),  # below, beyond the bound
                               ((a - 2.0, y - 2.0, a + 0.5, y - 2.0), True)):               # above it: not below
             with self.subTest(seg=seg):
                 with mock.patch.dict(w.segs, {999: [seg]}):
-                    self.assertEqual(JA.JumpAttacks.wall_ends(self.ctl, a + 1.0, dist)[0][0], verified)
+                    self.assertEqual(JA.JumpAttacks.map_edges(self.ctl, a + 1.0, dist)[0][0], verified)
                     self.assertEqual(self.step(self.attack(-20.0, "left")).action, JA.ACTION if verified else "attack")
                     self.ctl.jattack.take_note()
 
-    def test_no_wall_data_refuses_as_before(self):
+    def test_no_x_extent_refuses_as_before(self):
         a, b = self.span()
-        self.make({k: v for k, v in self.j.items() if k != "wall_ends"})                   # e.g. a map without WZ data
+        self.make({k: v for k, v in self.j.items() if k != "x_extent"})                    # a sidecar before schema 3
         self.kinds("in_place")
         for x in (a + 1.0, b - 1.0):
             self.at(x)
-            self.assertEqual(JA.JumpAttacks.wall_ends(self.ctl, x, 11.0)[0], (False, False))
+            self.assertEqual(JA.JumpAttacks.map_edges(self.ctl, x, 11.0)[0], (False, False))
             self.assertEqual(self.step(self.attack(20.0)).action, "attack")
             self.assertRegex(self.ctl.jattack.take_note(), r"^no jump attack: no room to the platform end")
 
-    def test_a_lower_landing_after_a_wall_waived_margin_makes_that_one_end_uncertain(self):
-        """a jump attack whose margin the LEFT wall waived (the plan records it) lands on a LOWER platform: the wall
-        evidence is contradicted - that end is uncertain for the rest of the session (today's protection: it refuses),
-        ONE warning and the row note; the right end keeps its wall. The landing itself is classified by R2 as usual
-        (here explained: the lower floor is within the jump span + PUSH_PX, beyond the carry bound of the end). A level
-        or higher landing contradicts nothing."""
+    def test_a_lower_landing_after_a_map_edge_waived_margin_makes_that_one_end_uncertain(self):
+        """a jump attack whose margin the LEFT map edge waived (the plan records it) lands on a LOWER platform: the
+        map-edge evidence is contradicted - that end is uncertain for the rest of the session (today's protection: it
+        refuses), ONE warning and the row note; the right end keeps its map edge. The landing itself is classified by
+        R2 as usual (here explained: the lower floor is within the jump span + PUSH_PX, beyond the bound from the end).
+        A level or higher landing contradicts nothing."""
         a, b = self.span()
         ja, w, y = self.ctl.jattack, self.ctl.world, self.ctl.world.surface_y(self.G, a)
         self.kinds("in_place")
         self.at(50.0)
-        self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION); self.assertEqual(ja.plan.walls, ())
-        for seg, where in (((a - 8.0, y - 2.0, a - 3.5, y - 2.0), "higher"),             # nothing contradicted
-                           ((a - 8.0, y, a - 3.5, y), "level"),                          # nothing contradicted
-                           ((a - 8.0, y + 3.0, a - 3.5, y + 3.0), "lower")):             # the left end
+        self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION); self.assertEqual(ja.plan.edges, ())
+        for seg, where in (((a + 9.7, y - 2.0, a + 10.3, y - 2.0), "higher"),             # nothing contradicted
+                           ((a + 9.7, y, a + 10.3, y), "level"),                         # nothing contradicted
+                           ((a + 9.7, y + 3.0, a + 10.3, y + 3.0), "lower")):            # the left end
             lower = where == "lower"
             with self.subTest(where):
                 with mock.patch.dict(w.segs, {999: [seg]}):
@@ -735,10 +743,10 @@ class TestWallEnds(_Mf1):
                     it = self.step(self.attack(-20.0, "left"))
                     self.assertEqual(it.action, JA.ACTION); ja.take_note()
                     plan = ja.plan
-                    self.assertEqual((plan.walls, plan.y), ((("left", a),), y)); self.assertIn(999, plan.explained)
+                    self.assertEqual((plan.edges, plan.y), ((("left", a),), y)); self.assertIn(999, plan.explained)
                     ja.pending = ("in_place", self.G, self.g.t, plan)
                     self.ctl.platform = 999                                         # S4 re-planned from there
-                    landing = Loc("PLATFORM", platform=999, x=a - 5.0)
+                    landing = Loc("PLATFORM", platform=999, x=a + 10.0)
                     if lower:
                         with self.assertLogs("msbot.smart_patrol", "WARNING") as lg:
                             ja.decide(self.ctl, WAIT, None, landing, self.g.t)
@@ -754,35 +762,37 @@ class TestWallEnds(_Mf1):
                     self.assertEqual(ja.untrusted, set()); ja.cool.clear()
         warn = lg.output
         self.assertEqual(len(warn), 1)
-        self.assertIn(f"a jump attack at a wall (WZ) of platform {self.G} landed lower, on platform 999: the left end "
-                      f"(x {a:.1f}) no longer trusted as a wall for the rest of the session (uncertain)", warn[0])
-        self.assertIn("no longer trusted as a wall", note)
+        self.assertIn(f"a jump attack at the map edge (WZ) of platform {self.G} landed lower, on platform 999: the left "
+                      f"end (x {a:.1f}) no longer trusted as a map edge for the rest of the session (uncertain)",
+                      warn[0])
+        self.assertIn("no longer trusted as a map edge", note)
         self.assertEqual(ja.untrusted, {(self.G, "left", round(a, 3))})
-        self.assertEqual(ja.summary()["walls_untrusted"], [(self.G, "left", round(a, 3))])
+        self.assertEqual(ja.summary()["edges_untrusted"], [(self.G, "left", round(a, 3))])
         self.at(a + 1.0)                                                            # the same end: uncertain now
-        self.assertEqual(JA.JumpAttacks.wall_ends(self.ctl, a + 1.0, 11.0, ja.untrusted)[0], (False, True))
-        self.assertEqual(JA.JumpAttacks.wall_ends(self.ctl, a + 1.0, 11.0)[0], (True, True))   # the WZ data unchanged
+        self.assertEqual(JA.JumpAttacks.map_edges(self.ctl, a + 1.0, 11.0, ja.untrusted)[0], (False, True))
+        self.assertEqual(JA.JumpAttacks.map_edges(self.ctl, a + 1.0, 11.0)[0], (True, True))   # the WZ data unchanged
         self.assertEqual(self.step(self.attack(-20.0, "left")).action, "attack")
         self.assertRegex(ja.take_note(), r"^no jump attack: no room to the platform end \(1\.0 < 3\.0 ")
-        self.at(b - 1.0)                                                            # the other end keeps its wall
+        self.at(b - 1.0)                                                            # the other end keeps its edge
         self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION)
-        self.assertRegex(ja.take_note(), r"^in_place at a wall \(WZ\): the right end's margin waived")
-        self.assertEqual(ja.plan.walls, (("right", b),))
+        self.assertRegex(ja.take_note(), r"^in_place at the map edge \(WZ\): the right end's margin waived")
+        self.assertEqual(ja.plan.edges, (("right", b),))
 
-    def test_the_floor_above_span_is_clipped_at_the_wall(self):
-        """the strict reach rule (an advance) ignores a reachable floor beyond the wall, never one before it."""
+    def test_the_strict_reach_rule_is_not_clipped_at_the_map_edge(self):
+        """review step 4: no floor-above clip - an advance at the map edge is refused by a reachable floor over its
+        carry span on either side of the end (nothing in the geometry lies beyond a real map edge)."""
         a, b = self.span()
         self.at(a + 1.0); self.kinds("advance")
         w, y = self.ctl.world, self.ctl.world.surface_y(self.G, a)
-        for seg, decided in (((a - 6.0, y - 2.0, a - 0.1, y - 2.0), True),                # beyond the wall
-                             ((a + 4.0, y - 2.0, a + 6.0, y - 2.0), False)):              # before it
+        for seg in ((a - 6.0, y - 2.0, a - 0.1, y - 2.0), (a + 4.0, y - 2.0, a + 6.0, y - 2.0)):
             with self.subTest(seg=seg):
                 with mock.patch.dict(w.segs, {999: [seg]}):
                     self.ctl.walk_speed = 10.0
-                    self.assertEqual(self.step(self.approach(-100.0, "left")).action, JA.ACTION if decided else "left")
-                    note = self.ctl.jattack.take_note()
-                    if not decided:
-                        self.assertIn("a floor 32 px above within the carry span (within jump reach)", note)
+                    self.assertEqual(self.step(self.approach(-100.0, "left")).action, "left")
+                    self.assertIn("a floor 32 px above within the carry span (within jump reach)",
+                                  self.ctl.jattack.take_note())
+        self.ctl.walk_speed = 10.0
+        self.assertEqual(self.step(self.approach(-100.0, "left")).action, JA.ACTION)        # without it: decided
 
 
 class TestReachableFloors(_Mf1):
