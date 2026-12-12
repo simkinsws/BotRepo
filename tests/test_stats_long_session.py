@@ -319,8 +319,8 @@ class TestFiveHourSession(unittest.TestCase):
         self.assertLess(per_hour[4], 2 * per_hour[0] + 0.05, per_hour)
         print(f"\n5 h: {ch.ups} level-ups, {sim.unread_n} short unread stretches, gross {ch.gross:,}, shown at least "
               f"{lo:,} (a death in a pause hid {sim.hidden}); widest range before the first break {width}; reads "
-              f"{s.exp_reads:,}; the provider's traced memory hour 1 -> 5 {grown:+d} bytes ({mem[HOUR]:,} at hour 1); median ms per tick by hour "
-              f"{', '.join(f'{m:.4f}' for m in per_hour)} (traced)", file=sys.stderr)
+              f"{s.exp_reads:,}; the provider's traced memory hour 1 -> 5 {grown:+d} bytes ({mem[HOUR]:,} at hour 1); "
+              f"median ms per tick by hour {', '.join(f'{m:.4f}' for m in per_hour)} (traced)", file=sys.stderr)
 
 
 GAP_S = stats.GAP_MAX_S
