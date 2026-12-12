@@ -11,16 +11,17 @@ still has them. This module, the same code for every map (no map-specific value 
                           ways, counts equal). Walls (vertical footholds) are not in the dataset: counted, not compared.
   enrichment(...)         the GENERATED per-map sidecar: scale, minimap / world frame, per-rope ladder flag and WZ id,
                           per-floor WZ foothold (layer, group, id, prev, next) and flags, the map's fieldLimit bits
-                          (info; e.g. CANNOTJUMPDOWN), with provenance (the WZ file's path relative to the Cosmic root
-                          and its SHA-256, the dataset files' SHA-256, GENERATOR).
+                          (info; e.g. CANNOTJUMPDOWN), the x extent of ALL its footholds (walls included), with
+                          provenance (the WZ file's path relative to the Cosmic root and its SHA-256, the dataset files'
+                          SHA-256, GENERATOR).
 Nothing here reads the game, sends input or writes anything; the WZ files are only read. A map whose data disagree is
 reported, never forced through (msbot.map_import)."""
 import hashlib
 import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
 
-GENERATOR = "msbot.wz_map 2"
-SCHEMA = 2                # 2: + field_limit
+GENERATOR = "msbot.wz_map 3"
+SCHEMA = 3                # 2: + field_limit; 3: + x_extent
 TOL = 0.1                 # minimap px: the dataset stores 0.1 px (FSoE check: max error 0.05); a little float slack
 WZ_MAP_DIR = PurePosixPath("wz/Map.wz/Map")
 GEOMETRY_KEYS = ("x1", "y1", "x2", "y2", "prev", "next")
@@ -198,7 +199,17 @@ def enrichment(mid, wz, check, wz_rel, wz_sha, json_sha, png_sha):
         scale=float(2 ** mm["mag"]),                   # screen (= world) px per minimap px
         world=dict(left=-mm["centerX"], top=-mm["centerY"], width=mm["width"], height=mm["height"]),
         ropes=ropes, floors=floors, floor_flags=flags, walls=check["stats"]["wz_walls"], check=check["stats"],
-        field_limit=int(wz["info"].get("fieldLimit") or 0))    # the map's fieldLimit bits (0 when the WZ has none)
+        field_limit=int(wz["info"].get("fieldLimit") or 0),    # the map's fieldLimit bits (0 when the WZ has none)
+        x_extent=x_extent(wz))
+
+
+def x_extent(wz):
+    """[min, max] x (minimap px, rounded to 0.01) over ALL of the map's WZ footholds - floors and walls alike - in the
+    dataset's frame px = (world + centerX) / 2 ** mag; None for a map without footholds. The game keeps the character
+    within its footholds' extent [H]: an end of a walkable span at it has no ground beyond it."""
+    mm, fh = wz["minimap"], wz["footholds"]
+    xs = [(f[k] + mm["centerX"]) / 2 ** mm["mag"] for f in fh for k in ("x1", "x2")]
+    return [round(min(xs), 2), round(max(xs), 2)] if xs else None
 
 
 def wall_ends(floors, chain, tol=TOL):
@@ -236,8 +247,9 @@ def wall_ends(floors, chain, tol=TOL):
 
 def summary(sidecar):
     """the compact per-map join for catalog.json: scale, mag, ladder rope indexes, flagged floors, fieldLimit bits
-    (None for a schema-1 sidecar, which did not carry them: unknown, not 0)."""
+    (None for a schema-1 sidecar, which did not carry them: unknown, not 0), the footholds' x extent (None before
+    schema 3: unknown)."""
     return dict(scale=sidecar["scale"], mag=sidecar["minimap"]["mag"],
                 ladders=[i for i, r in enumerate(sidecar["ropes"]) if r["ladder"]],
                 floor_flags=sidecar["floor_flags"], walls=sidecar["walls"], generator=sidecar["generator"],
-                field_limit=sidecar.get("field_limit"))
+                field_limit=sidecar.get("field_limit"), x_extent=sidecar.get("x_extent"))

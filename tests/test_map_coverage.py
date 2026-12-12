@@ -143,6 +143,23 @@ class TestCrossCheck(_Tmp):
         old = dict(e); del old["field_limit"]                                # a schema-1 sidecar: unknown, not 0
         self.assertIsNone(WZ.summary(old)["field_limit"])
 
+    def test_the_footholds_x_extent_is_carried_walls_included(self):
+        """schema 3: the x extent (minimap px, 0.01) of ALL WZ footholds - here the floors', within the dataset's TOL -
+        and a wall foothold beyond the floors widens it; a sidecar before schema 3: unknown (None)."""
+        geo = geo_of(MG); wz = self.wz(MG)
+        c = WZ.cross_check(geo, png_size(MG), wz)
+        e = WZ.enrichment(MG, wz, c, "p", "a", "b", "c")
+        xs = [v for f in geo["floors"] for v in (f[0], f[2])]
+        lo, hi = e["x_extent"]
+        self.assertLessEqual(abs(lo - min(xs)), WZ.TOL); self.assertLessEqual(abs(hi - max(xs)), WZ.TOL)
+        self.assertEqual((e["schema"], WZ.summary(e)["x_extent"]), (3, [lo, hi]))
+        mm = wz["minimap"]; wx = round((hi + 3.0) * 2 ** mm["mag"] - mm["centerX"])         # a wall 3 px beyond
+        wz["footholds"].append(dict(layer=1, group=0, id=9999, x1=wx, y1=0, x2=wx, y2=40, prev=0, next=0, flags={}))
+        e = WZ.enrichment(MG, wz, c, "p", "a", "b", "c")
+        self.assertEqual(e["x_extent"], [lo, round((wx + mm["centerX"]) / 2 ** mm["mag"], 2)])
+        old = dict(e); del old["x_extent"]
+        self.assertIsNone(WZ.summary(old)["x_extent"])
+
     def test_the_scale_follows_mag(self):
         geo = geo_of(MG); wz = self.wz(MG, mag=5)
         c = WZ.cross_check(geo, png_size(MG), wz)
@@ -284,7 +301,25 @@ class TestRepositoryCatalog(unittest.TestCase):
             self.assertEqual(w["scale"], 2.0 ** w["mag"], mid)
             self.assertEqual(len(self.cat.ladders(mid)), self.cat.maps[mid]["ropes"], mid)
             self.assertIsNotNone(self.cat.field_limit(mid), mid)
+            self.assertIsNotNone(self.cat.x_extent(mid), mid)
         self.assertEqual([i for i, v in enumerate(self.cat.ladders(FSOE)) if v], [2])
+
+    def test_the_footholds_x_extent_is_the_floors_extent_on_278_maps(self):
+        """the real WZ data (schema 3): on 278 of the 299 maps the extent of ALL footholds equals the dataset floors'
+        extent within TOL (Monkey Forest I and HHG II included); on 21 the footholds (walls) reach beyond the floors -
+        why it is taken from the WZ data, never from the floors."""
+        same, beyond = 0, []
+        for mid in self.cat.valid():
+            xs = [v for f in geo_of(mid)["floors"] for v in (f[0], f[2])]
+            lo, hi = self.cat.x_extent(mid)
+            self.assertTrue(lo <= min(xs) + WZ.TOL and hi >= max(xs) - WZ.TOL, mid)   # never inside the floors
+            if abs(min(xs) - lo) <= WZ.TOL + 1e-9 and abs(max(xs) - hi) <= WZ.TOL + 1e-9:
+                same += 1
+            else:
+                beyond.append(mid)
+        self.assertEqual((same, len(beyond)), (278, 21))
+        self.assertIn(AT1, beyond)                                           # its left floor end is not the extent
+        self.assertEqual((self.cat.x_extent(MF1), self.cat.x_extent(HHG2)), ((2.5, 112.88), (2.56, 114.31)))
 
     def test_sidecars_name_no_developer_path(self):
         for mid in self.cat.valid():
@@ -341,7 +376,9 @@ class TestSmartPatrolUse(unittest.TestCase):
                                  dict(wz=1, ladder=True, uf=1, page=1))),
                              ("floor flag key", put("floor_flags", {"x": {"forbidFallDown": 1}})),
                              ("floor flag range", put("floor_flags", {"99999": {"forbidFallDown": 1}})),
-                             ("field limit", put("field_limit", "big")), ("not json", lambda sc: "{not json")):
+                             ("field limit", put("field_limit", "big")), ("x extent order", put("x_extent", [9.0, 1.0])),
+                             ("x extent text", put("x_extent", "wide")), ("x extent short", put("x_extent", [1.0])),
+                             ("not json", lambda sc: "{not json")):
             with self.subTest(name):
                 d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
                 idx, cat = one_map_catalog(d, MG, mutate)
@@ -350,12 +387,25 @@ class TestSmartPatrolUse(unittest.TestCase):
                 self.assertTrue(any(w.startswith("WZ enrichment ignored: unreadable")
                                     for w in cat.maps[MG]["warnings"]))
                 self.assertIsNone(cat.scale(MG)); self.assertIsNone(cat.field_limit(MG))
+                self.assertIsNone(cat.x_extent(MG))
                 with self.assertLogs("msbot.smart_patrol", "WARNING"):
                     j, fc, info = map_data.load(cat, MG, FarmConfig())
                 self.assertEqual((fc, info["scale_source"]), (FarmConfig(), "default")); self.assertNotIn("ladder", j)
         d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
         idx, cat = one_map_catalog(d, MG)                                    # the unchanged sidecar is served
         self.assertEqual((idx["report"]["enrichment_unreadable"], cat.scale(MG)), ([], 16.0))
+
+    def test_an_unknown_or_unusable_x_extent_is_none(self):
+        """a schema-2 sidecar (no x_extent) keeps the rest of its WZ data; the accessor never raises on an index value
+        it cannot use (NIT: TypeError / ValueError / KeyError / AttributeError -> None)."""
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        _, cat = one_map_catalog(d, MG, lambda sc: sc.pop("x_extent"))
+        self.assertIsNone(cat.x_extent(MG)); self.assertEqual(cat.scale(MG), 16.0)
+        bad = ({}, {"wz": None}, {"wz": "text"}, {"wz": {}}, {"wz": {"x_extent": 5}}, {"wz": {"x_extent": ["a", 1]}},
+               {"wz": {"x_extent": [2.0, 1.0]}}, {"wz": {"x_extent": [1.0, 2.0, 3.0]}})
+        cat.maps = {str(k): v for k, v in enumerate(bad + ({"wz": {"x_extent": [1, 2]}},))}
+        self.assertEqual([cat.x_extent(m) for m in sorted(cat.maps)], [None] * 8 + [(1.0, 2.0)])
+        self.assertIsNone(cat.x_extent("999999999"))
 
     def test_an_unknown_field_limit_applies_no_map_wide_limit_and_says_unknown(self):
         """review m3: a schema-1 sidecar (no field_limit) keeps its scale, ladder and foothold flags; the unknown
