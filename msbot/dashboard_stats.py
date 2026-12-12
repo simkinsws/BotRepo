@@ -91,7 +91,8 @@ class DashboardStats:
         self._state = IDLE
         self._t_start = self._t_first = self._t_last = self._t_stop = self._next_exp = None
         self._hp = self._mp = self._hp_status = self._mp_status = None
-        self._run_key = self._run_t = self._acct_from = None
+        self._run_key = self._run_front = self._late = None
+        self._front_s, self._front = 0.0, False   # O-1: time with frames before the first EXP value; the last frame
         self._errors = 0
         self._tracker.reset()
 
@@ -137,9 +138,12 @@ class DashboardStats:
                     return False                   # stopped or restarted meanwhile
                 first_error = bool(errors) and self._errors == 0
                 self._errors += len(errors)
-                self._t_last = max(self._t_last, now)
                 if self._t_first is None:
-                    self._t_first = now                # the session's first frame: the start-side rule counts from it
+                    self._t_first = now                # the session's first update: the start-side rule counts from it
+                elif self._late is None and (usable or self._front):
+                    self._front_s += now - self._t_last    # before the first EXP value, with a frame at either end
+                self._front = usable
+                self._t_last = max(self._t_last, now)
                 (self._hp, self._hp_status), (self._mp, self._mp_status) = vit
                 if reading is not None:
                     self._feed(now, reading)
@@ -183,27 +187,37 @@ class DashboardStats:
 
     def _feed(self, now, reading):
         """Under the lock. The tracker gets every read, failed ones too (an unread reading before a fall is evidence).
-        The run of identical values mirrors the tracker's candidate: its first read is when the accounting began."""
+        The run of identical values mirrors the tracker's candidate: its first read is when the accounting began, and
+        the time with frames before it is the start value's `_late`."""
         if reading.exp is not None and reading.pct_h is not None:
             key = (reading.exp, reading.pct_h)
             if key != self._run_key:
-                self._run_key, self._run_t = key, now
+                self._run_key, self._run_front = key, self._front_s
         self._tracker.update(now, reading)
-        if self._acct_from is None and self._tracker.start is not None:
-            self._acct_from = self._run_t
+        if self._late is None and self._tracker.start is not None:
+            self._late = self._run_front
 
     # ------------------------------------------------------------------------------------------------ snapshot
     def snapshot(self, now=None):
         """The current figures (any thread). `now` (host clock) extends a running session's duration past the latest
         update. Passed on from the tracker unchanged, except at the two ends of the session it cannot see, where an
         unaccounted stretch over the tracker's own GAP_MAX_S makes the figures partial (lower bounds), never exact:
-        - the first confirmed EXP value was first read more than GAP_MAX_S after the session's FIRST update (not
-          start(): a host may start before its first frame): gains before it are unknown;
-        - the current EXP value was last read more than GAP_MAX_S before the session's end (now, or the stop):
+        - START (owner decision O-1, 2026-12-12): the session's EXP baseline is its FIRST VALID (confirmed) EXP
+          reading, however long after start() it comes. A late first reading does not by itself make a figure a
+          bound: time without a frame (the host gives None while the game is not in front, its B2 rule, and the bot
+          sends no key then; or no update at all) counts nothing. The bound stays only where frames reached the reader
+          for more than GAP_MAX_S in total before the first read of the start value with the EXP bar unread (the game
+          in front, e.g. a menu over the status bar, while the bot may fight): gains then are unknown, for the whole
+          session. The provider tells the two apart by the frame alone (None or not), with no host change: a gap
+          between updates counts when a frame came at either end of it, and a frame given while the foreground is
+          unknown counts as in front (both conservative). Neither the session duration (from start()) nor EXP per
+          hour by it changes;
+        - END: the current EXP value was last read more than GAP_MAX_S before the session's end (now, or the stop):
           gains since are unknown. Not latched: it clears when the value is read again (as the tracker's own flag).
         RESIDUAL, not handled: a stretch of GAP_MAX_S or less at either end is taken as accounted. At the start there
-        is no previous value, so a gain between the first update and the first read of the start value (or in the
-        last GAP_MAX_S before the end) is missing from a figure shown as exact: an exact UNDER-count by that gain."""
+        is no previous value, so a gain while frames came before the first read of the start value (or in the last
+        GAP_MAX_S before the end) is missing from a figure shown as exact: an exact UNDER-count by that gain. A gain
+        with no frame before the first reading (the game not in front: the bot is paused) is ASSUMED not to happen."""
         with self._lock:
             if self._state == IDLE:
                 return DashboardSnapshot(IDLE, None, None, None, None, None, None, None, None, None, None, None, None,
@@ -216,13 +230,14 @@ class DashboardStats:
             s = self._tracker.summary(now=end)
             last_read = None if self._tracker.current is None else self._tracker.current[3]
             hp, mp, hps, mps, errors = self._hp, self._mp, self._hp_status, self._mp_status, self._errors
-            late = None if self._acct_from is None else self._acct_from - self._t_first
+            late = self._late
         known = s.start is not None
         rng, exact, levels, partial = s.exp_gained_range, s.exp_gained, s.levels_gained, s.partial
         reasons = [s.unresolved] if s.unresolved else []
         if known:
             stale = end - last_read
-            ends = ([f"EXP first read {late:.1f} s after the session's first frame"] if late > GAP_MAX_S else []) + \
+            ends = ([f"EXP bar unread for {late:.1f} s with the game in front before its first reading"]
+                    if late > GAP_MAX_S else []) + \
                    ([f"EXP not read for the last {stale:.1f} s"] if stale > GAP_MAX_S else [])
             if ends:
                 rng, exact, levels, partial = (rng[0], None), None, None, True
