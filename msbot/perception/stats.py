@@ -323,7 +323,10 @@ LEVELUP_DROP_H = 5000    # a fall of the EXP % by >= 50.00 points is a level-up:
                          # LUK >= 50, need / 100 in towns, or all the EXP when it is less)
 REQ_GROWTH_PCT = 2       # ASSUMED: every level needs at least 2 % more EXP than the one before. MEASURED in Cosmic's
                          # ExpTable.java: >= 5.4 % at every level except 162 -> 163, whose requirements are equal
-GAP_MAX_S = 5.0          # a step whose EXP text went unread longer than this (last read of P -> first read of N) may
+REQ_SHARED = (223_471_711,)   # server data, MEASURED in Cosmic's ExpTable.java: the requirement levels 162 AND 163
+                              # share (REQ_GROWTH_PCT's only exception). A break whose chains can both hold it cannot
+                              # rule out 162 -> 163, so its level change is unknown (ExpTracker._decide)
+GAP_MAX_S = 5.0         # a step whose EXP text went unread longer than this (last read of P -> first read of N) may
                          # hide a death and the gains before it: only its visible rise counts, as a lower bound
 
 
@@ -351,6 +354,11 @@ def _meet(a, b):
 def _can_follow(prev, nxt):
     """True when a requirement in `nxt` can be the next level's after one in `prev` (REQ_GROWTH_PCT)."""
     return nxt[1] is None or 100 * nxt[1] >= (100 + REQ_GROWTH_PCT) * prev[0]
+
+
+def _holds_shared(bounds):
+    """True when need bounds can hold a requirement two consecutive levels share (REQ_SHARED)."""
+    return any(bounds[0] <= v and (bounds[1] is None or v <= bounds[1]) for v in REQ_SHARED)
 
 
 def _per_hour(v, elapsed):
@@ -403,9 +411,10 @@ class ExpTracker:
       inside the step took back, so the bound never becomes exact again. N starts a new chain. The step's LEVEL change
       (after a gap or a fall after hidden readings; the other breaks contradict an assumption: unknown) is decided
       from the EXP as an open fall's is (`_decide`): NONE once N's chain shares P's requirement and lies below what the
-      next level would need (the two chains are then one, and levels_gained stays given); a level-up (their count
-      unknown: levels_gained None) once N's chain cannot share P's requirement; still undecided at the next fall or
-      break: unknown (levels_gained None);
+      next level would need (the two chains are then one, and levels_gained stays given), unless that shared
+      requirement can be REQ_SHARED (Cosmic's 162 -> 163: unknown); a level-up (their count unknown: levels_gained
+      None) once N's chain cannot share P's requirement; still undecided at the next fall or break: unknown
+      (levels_gained None);
     - a rise: N.exp - P.exp, exact (S3: the same level);
     - a fall of >= LEVELUP_DROP_H points: one level-up (S4). Gain need(L) - P.exp + N.exp, with need(L) inside the
       chain's bounds: exact when they pin one integer, otherwise a range. N starts a new chain;
@@ -419,8 +428,9 @@ class ExpTracker:
     requirement (`need_bounds`); S3 one accounted step holds either gains or one loss, never both (no EXP for over
     GAP_MAX_S after a death: the respawn), and less than one whole level; S6 REQ_GROWTH_PCT. MEASURED: S4 (see
     LEVELUP_DROP_H). Exact figures and ranges hold under these; a break's lower bound needs S1 and S2 only. Known
-    exception to S6: Cosmic's 162 -> 163, where a level-up with a fall under 50 points (one step gaining over 111 M
-    EXP) would read as a death: an exact UNDER-count with a level missing. S4 is server data (the v83 / Cosmic death
+    exception to S6: Cosmic's 162 -> 163 (REQ_SHARED), where a level-up in ONE accounted step with a fall under 50
+    points (one step gaining over 111 M EXP) would read as a death: an exact UNDER-count with a level missing (a break
+    is guarded against it: below). S4 is server data (the v83 / Cosmic death
     penalty): a server whose death costs 50 % or more of a level could read a death as a level-up, so the supported
     servers are a packaging assumption. Level-up steps are verified on composed values; the app's log of one live
     session (S7, 2026-12-12) shows one level-up accounted (28 -> 29: levels gained 1, a range 3 EXP wide), with no
@@ -430,14 +440,26 @@ class ExpTracker:
     level L', then need(L') >= need(L + 1) >= (1 + REQ_GROWTH_PCT / 100) * need(L) (S6 for each level in between)
     >= (1 + REQ_GROWTH_PCT / 100) * lo(P's chain) > hi(N's chain) >= need(L'), a contradiction; levels never decrease
     (S2), so N is at P's level whatever the step held (a death changes no level). It is the rule that decides an open
-    fall to be a death, with its known exception (162 -> 163: a level-up hidden in a break there reads as none, an
-    exact UNDER-count by one level). It never makes an EXP figure exact.
+    fall to be a death. Its one known exception, Cosmic's 162 -> 163 (equal requirements: REQ_SHARED), is excluded
+    for a break: where the merged chain can hold that requirement, the level change is unknown (levels_gained None).
+    It never makes an EXP figure exact.
+
+    CLIENT: the tracker gets readings only and does not know which client it reads (nothing passes the client to it
+    or to the dashboard's provider). S6, and with it "no level change across a break", is MEASURED for Cosmic
+    (ExpTable.java) and applied unchanged to the other client (1366x768), where it is an UNVALIDATED ASSUMPTION: that
+    client's requirements are unmeasured beyond level 8 (840). REQ_SHARED is Cosmic data; elsewhere it can only make a
+    level change unknown.
 
     RESIDUAL, not a break: an unread stretch of any length that ends on the value it began with has no step, so it
     counts nothing. Gains followed by a death that takes back exactly them would hide there: from EXP 0 (a death takes
     all the EXP when it is less than the penalty) any gain below the penalty, then a death; above 0 only a gain equal
     to the penalty. An exact UNDER-count by those gains. Treating every such stretch as a break would make any focus
-    pause over GAP_MAX_S (the bot sends nothing then) a lower bound for the rest of the session.
+    pause over GAP_MAX_S (the bot sends nothing then) a lower bound for the rest of the session. A LEVEL can hide
+    there too: on 0 [0.00%], unread, a whole level gained, then a death back to 0 (the EXP is less than the penalty
+    just after a level-up) shows 0 [0.00%] again. So an unread stretch longer than GAP_MAX_S that starts and ends on
+    0 [0.00%] makes the levels unknown (levels_gained None); the EXP is not affected (no step, nothing counted).
+    Above 0 a hidden level-up needs the death to land on exactly the same displayed value at the next level's
+    requirement: taken as accounted (an UNDER-count by one level, with the gains).
 
     Host requirements: call reset() at every session start and character change (not detectable: another character
     reads like a death or a level-up); feed readings at about 1 Hz or more (a value needs `confirm` readings, and a
@@ -474,6 +496,10 @@ class ExpTracker:
         self.frames_read += 1
         key = (reading.exp, reading.pct_h)
         if self.current is not None and key == self.current[1:3]:
+            unread = t - self.current[3]
+            if key == (0, 0) and unread > GAP_MAX_S:     # a whole level, then a death back to 0, may hide there
+                self.levels_open = True
+                self.unresolved = f"EXP 0 [0.00%] not read for {unread:.1f} s: a level-up may hide there"
             level = self.current[0] if reading.level is None else reading.level
             self.current = (level,) + key + (t,)         # the time the current value was last read
             if self.start[0] is None and self.start[1:3] == key:
@@ -541,13 +567,17 @@ class ExpTracker:
     def _decide(self):
         """Decide the open fall from the EXP: a level-up once N's chain cannot share P's requirement (S2, S3); a death
         once N's chain lies below the next level's (S6); a break when it can be neither. A break's level change
-        (level_q) by the same two tests: none (one chain) / a level-up, count unknown / neither (unknown)."""
+        (level_q) by the same two tests: none (one chain) / a level-up, count unknown / neither (unknown); and unknown
+        where the shared requirement can be REQ_SHARED (162 -> 163 there would pass as none)."""
         if self.level_q is not None:
             prev = self.level_q
-            same, up = _meet(prev, self.need) is not None, _can_follow(prev, self.need)
+            both, up = _meet(prev, self.need), _can_follow(prev, self.need)
+            same = both is not None
             if same and not up:
                 self.level_q = None
-                self.need = _meet(prev, self.need)       # the same level: one chain
+                self.need = both                         # one requirement: one chain (also 162 -> 163, which share it)
+                if _holds_shared(both):
+                    self.levels_open = True              # it may be 162 -> 163: the level change is unknown
             elif not same:
                 self.level_q = None
                 self.levels_open = True                  # a level-up (their count unknown), or neither fits

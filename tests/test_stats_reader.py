@@ -775,6 +775,13 @@ class TestTracker(unittest.TestCase):
         s = run(early)
         self.assertEqual((s.partial, s.levels_gained, s.levels_gained_min), (True, None, 0))
         self.assert_partial(run(early + [(21.5, at(5_000, need, 30)), (22, at(5_000, need, 30))]), 4_955, levels=0)
+        # review MINOR-1 b: the same opening at the NEXT level (45 is 0.04 % of 106,000 too: the same reading),
+        # revealed by its next value (5.00 % of 106,000 cannot share 100,000): a level-up, their count unknown
+        early_up = early[:2] + [(20.5, at(45, nxt, 31)), (21, at(45, nxt, 31))]
+        self.assertEqual(at(45, nxt, 31)[:2], at(45, need, 30)[:2])
+        s = run(early_up + [(21.5, at(5_300, nxt, 31)), (22, at(5_300, nxt, 31))])
+        self.assert_partial(s, 5_255)
+        self.assertEqual(s.levels_gained_min, 0)
         # still undecided at the next fall: unknown for the session
         s = run(early + [(21.5, at(30, need, 30)), (22, at(30, need, 30))])
         self.assert_partial(s, 0)
@@ -784,6 +791,60 @@ class TestTracker(unittest.TestCase):
                  (61, at(20_000, nxt, 31))])
         self.assert_partial(s, 0)
         self.assertEqual(s.levels_gained_min, 0)
+
+    def run_at(self, items):
+        """(t, item) readings at the given times."""
+        tr = stats.ExpTracker()
+        for t, item in items:
+            tr.update(float(t), reading(*item))
+        return tr.summary()
+
+    def test_break_across_the_shared_requirement(self):
+        # review MAJOR-1 / MINOR-1 a: Cosmic's levels 162 and 163 both need 223,471,711 (REQ_SHARED, ExpTable.java),
+        # so S6 cannot rule out a level-up hidden in a break there. 95.00 % of level 162, 20 s unread, then 1.00 % of
+        # level 163 (the level-up's gain hidden) reads as one requirement: the level change is unknown, never "none"
+        need = stats.REQ_SHARED[0]
+        self.assertEqual(at(212_298_126, need, 162)[1], 9500)
+        self.assertEqual(at(2_234_718, need, 163)[1], 100)
+        s = self.run_at([(0, at(212_298_126, need, 162)), (0.5, at(212_298_126, need, 162)),
+                         (20.5, at(2_234_718, need, 163)), (21, at(2_234_718, need, 163))])
+        self.assert_partial(s, 0)
+        self.assertEqual(s.levels_gained_min, 0)
+        # the reviewer's numbers (both requirements 222,000,000: not a requirement two Cosmic levels share) cannot
+        # hold REQ_SHARED: "none", as before (S6)
+        s = self.run_at([(0, (210_900_000, 9500, 162)), (0.5, (210_900_000, 9500, 162)), (20.5, (2_220_000, 100, 163)),
+                         (21, (2_220_000, 100, 163))])
+        self.assert_partial(s, 0, levels=0)
+
+    def test_break_onto_zero_stays_undecided(self):
+        # review MINOR-1 d: 0 [0.00%] after a break fits every requirement, so the level change stays undecided (the
+        # levels unknown) while it is read, until a value shows the requirement (5.00 % of 100,000: P's, none)
+        need = 100_000
+        pre = [(0, at(50_000, need, 30)), (0.5, at(50_000, need, 30))]
+        zero = [(20.5 + 0.5 * k, (0, 0, 30)) for k in range(20)]       # 10 s on 0 [0.00%], read every 0.5 s
+        s = self.run_at(pre + zero)
+        self.assert_partial(s, 0)
+        self.assertEqual(s.levels_gained_min, 0)
+        s = self.run_at(pre + zero + [(31, at(5_000, need, 30)), (31.5, at(5_000, need, 30))])
+        self.assert_partial(s, 5_000, levels=0)
+
+    def test_unread_stretch_on_zero_makes_the_levels_unknown(self):
+        # review MINOR-2: on 0 [0.00%] a whole level, then a death back to 0, can hide in an unread stretch that ends
+        # on 0 [0.00%] again. Longer than GAP_MAX_S, the levels are unknown for the session; the EXP is not affected
+        need = 10_000
+        for unread, levels in ((4.0, 0), (20.0, None)):
+            with self.subTest(unread=unread):
+                s = self.run_at([(0, (0, 0, 30)), (0.5, (0, 0, 30)), (0.5 + unread, (0, 0, 30)),
+                                 (1 + unread, (0, 0, 30)), (1.5 + unread, at(500, need, 30)),
+                                 (2 + unread, at(500, need, 30))])
+                self.assertEqual((s.exp_gained, s.exp_gained_range, s.partial), (500, (500, 500), False))
+                self.assertEqual((s.levels_gained, s.levels_gained_min), (levels, 0))
+                if levels is None:
+                    self.assertIn("a level-up may hide there", s.unresolved)
+        # the same stretch on another value: a level hides there only if a death lands on exactly it (accounted)
+        s = self.run_at([(0, at(5_000, need, 30)), (0.5, at(5_000, need, 30)), (20.5, at(5_000, need, 30)),
+                         (21, at(5_000, need, 30))])
+        self.assert_exact(s, 0, 0)
 
     def test_unexplained_changes_are_breaks(self):
         cases = {
