@@ -19,6 +19,7 @@ thread ended), B10 (closed loop on FSoE and HHG I: movement / + combat / + HP po
 (native active / DEGRADED / fault), B22 (text-only bounded evidence, evidence_room, release scan)."""
 import ast
 import json
+import logging
 import os
 import shutil
 import sys
@@ -123,7 +124,7 @@ class Lab:
     changes the published observation; score: the registration score the patched register returns."""
 
     def __init__(self, test, mid, seed=1, game=None, request=None, saved=SAVED, rb8=None, root=None, hook=None,
-                 obs_filter=None, score=None, safety_age=None, res=None):
+                 obs_filter=None, score=None, safety_age=None, res=None, detailed=None):
         self.test, self.mid = test, mid
         self.g = game or CombatGame(mid, seed, contact_dmg=0.0, **CombatGame.MEASURED)
         self.kb, self.es, self.lock = FakeKeyboard(), FastEStop(), threading.RLock()
@@ -136,7 +137,7 @@ class Lab:
         self.hook, self.obs_filter, self.score, self.steps, self.n_ev = hook, obs_filter, score, 0, 0
         self.cur = None
         self.run = AR.SmartPatrolRun(self.latest, GC.Catalog(GC.ROOT), mid, self.es, notify=self.notes.append,
-                                     clock=self.clock, log_root=root, safety_age=safety_age)
+                                     clock=self.clock, log_root=root, safety_age=safety_age, detailed=detailed)
         self._decide = self.run.decide
         self.run.decide = self.decide                                  # the run thread calls the instance attribute
         down = self.kb.down
@@ -659,7 +660,8 @@ class TestEvidence(unittest.TestCase):
 
     def test_the_caps_stop_both_logs_together_and_the_end_row_is_written(self):
         root = tmpdir(self)
-        with mock.patch.object(AR, "SESSION_LOG_CAP", 400_000), mock.patch.object(AR, "ROW_MARGIN", 8_192):
+        with mock.patch.object(AR, "SESSION_LOG_CAP", 400_000), mock.patch.object(AR, "ROW_MARGIN", 8_192), \
+                mock.patch.object(AR, "SESSION_LOG_PER_MIN", 0):        # 0.1.6: the minimum cap alone decides here
             lab = Lab(self, FSOE, 1, request=replace(AC.RunRequest(), seconds=60.0), root=root)
             snap = lab.go()
         d = lab.run.log_dir
@@ -712,7 +714,7 @@ class TestEvidence(unittest.TestCase):
                     from msbot import release
                     self.assertFalse(release.may_write_screen_images())
                     self.assertEqual(list(root.iterdir()), [])          # before
-                    lab = Lab(self, FSOE, 1, rb8=diag, root=root,
+                    lab = Lab(self, FSOE, 1, rb8=diag, root=root, detailed=True,    # 0.1.6 D-2: detailed (admin)
                               request=replace(AC.RunRequest(), combat=False, hp_potions=False, seconds=60.0),
                               hook=lambda lab: lab.g.t >= 6.0 and threading.Thread(
                                   target=lab.run.stop, args=("test end",)).start())
@@ -726,6 +728,79 @@ class TestEvidence(unittest.TestCase):
                 self.assertTrue(any("/rb8/" in f and f.endswith("metrics.jsonl") for f in files), files)
                 self.assertEqual([p for p in root.rglob("evidence")], [])
                 self.assertIsNone(diag._thread)
+
+    def test_v016_a_standard_run_writes_only_its_summary_and_events_log(self):
+        """0.1.6 D-3: a STANDARD input run (the customer default) writes only its marked run_<ts>/ folder - the marker,
+        summary.json and events.log: the run's start, a guard pause with its length, every level change, warnings
+        (never the periodic recognition lines), potion lines and its stop. No session.jsonl, rb8_log.jsonl or R-B8
+        metrics; the summary keeps the R-B8 statistics (from RAM) and names the mode, the cap and the retention, which
+        ran first: 30 marked standard folders before -> the oldest deleted, nothing else touched."""
+        root = tmpdir(self)
+        for i in range(30):                                             # the app's older standard runs
+            old = root / f"run_20260101-0000{i:02d}"; old.mkdir()
+            (old / AR.STANDARD_MARK).write_text(AR.STANDARD_MARK_TEXT, encoding="utf-8")
+            (old / "summary.json").write_text("{}", encoding="utf-8")
+        (root / "session_20250101-000000").mkdir()                     # a detailed run: never deleted
+        (root / "run_20250101-000000").mkdir()                         # no marker: never deleted
+        msbot_log = logging.getLogger("msbot")
+        self.addCleanup(msbot_log.setLevel, msbot_log.level); msbot_log.setLevel(logging.INFO)
+        said = {}
+
+        def hook(lab):
+            if lab.g.t >= 5.0 and not said:
+                said["t"] = lab.g.t
+                logging.getLogger("msbot.smart_patrol").warning("v016 test warning")
+                logging.getLogger("msbot.engine").warning("HP_RECOGNITION NOT_FOUND ")    # periodic: never written
+                logging.getLogger("msbot.farm").info("HP potion worked (v016 test)")
+                logging.getLogger("msbot.farm").info("attack burst (v016 test)")        # routine INFO: not written
+        background = lambda lab, o: replace(o, foreground=False) if 20.0 <= lab.g.t < 21.0 else o  # noqa: E731
+        lab = Lab(self, FSOE, 1, root=root, detailed=False, hook=hook, obs_filter=background,
+                  request=replace(AC.RunRequest(), combat=False, hp_potions=False, seconds=60.0))
+        snap = lab.go()
+        lab.assert_clean_stop("session time limit")
+        d = lab.run.log_dir
+        self.assertEqual(d.parent, root); self.assertTrue(d.name.startswith("run_2"), d.name)
+        self.assertEqual(sorted(p.name for p in d.iterdir()), sorted([AR.STANDARD_MARK, AR.EVENTS_LOG, "summary.json"]))
+        self.assertEqual(AR.standard_run_size(d), sum(p.stat().st_size for p in d.iterdir()))
+        self.assertFalse((root / "run_20260101-000000").exists())      # retention: the oldest marked one only
+        self.assertTrue((root / "run_20260101-000001").exists())
+        self.assertTrue((root / "session_20250101-000000").is_dir()); self.assertTrue((root / "run_20250101-000000").is_dir())
+        self.assertEqual(len([p for p in root.iterdir() if AR.standard_run_size(p) is not None]), 30)
+        self.assertIsNone(lab.rb8.started[0]["record_dir"])
+        self.assertEqual([p for p in root.rglob("*.jsonl")], [])
+        ev = (d / AR.EVENTS_LOG).read_text(encoding="utf-8")
+        self.assertIn("run: retention: 1 old standard run folder(s) deleted", ev)
+        self.assertIn("run: started WITH GAME INPUT", ev); self.assertIn("run logs standard", ev)
+        self.assertIn("v016 test warning", ev); self.assertIn("HP potion worked (v016 test)", ev)
+        self.assertNotIn("HP_RECOGNITION", ev); self.assertNotIn("attack burst", ev)
+        self.assertRegex(ev, r"guard pause \d+\.\d s: game window not in front: paused, keys released")
+        self.assertGreaterEqual(snap.verified, 1)
+        self.assertEqual(ev.count("run: level change "), snap.verified + snap.unverified)
+        last = ev.strip().splitlines()[-1]
+        self.assertIn(" STOP ", last); self.assertTrue(last.endswith(f"run: stopped: {snap.stopped_reason}"), last)
+        s = summary(lab.run)
+        e = s["app"]["evidence"]
+        self.assertEqual((e["text_only"], e["diagnostics"], e["caps"], e["truncated"]),
+                         (True, "standard", {"events_log": AR.EVENTS_LOG_CAP}, {AR.EVENTS_LOG: None}))
+        self.assertEqual(e["retention"], {"keep": 30, "total_bytes": 64 * 2**20,
+                                          "deleted_at_start": ["run_20260101-000000"]})
+        self.assertEqual(s["rb8_log"]["ticks"], s["app"]["ticks"])
+        self.assertFalse(any(isinstance(h, AR._EventsLog) for h in logging.getLogger("msbot").handlers))
+
+    def test_v016_a_detailed_run_scales_its_caps_with_the_length(self):
+        """0.1.6 D-2: a detailed run of N minutes gets caps = the per-minute rates x N, never below today's caps; the
+        R-B8 recorder gets its scaled byte cap and the summary names the caps the run used."""
+        lab = Lab(self, FSOE, 1, root=tmpdir(self), detailed=True,
+                  request=replace(AC.RunRequest(), combat=False, hp_potions=False, seconds=60.0))
+        with mock.patch.object(AR, "RB8_METRICS_PER_MIN", 64 * 2**20):  # one minute already above the minimum
+            lab.go()
+        self.assertEqual(lab.rb8.started[0]["record_limits"], {"series": AR.RB8_SERIES, "bytes": 64 * 2**20})
+        s = summary(lab.run)
+        self.assertEqual(s["app"]["evidence"]["diagnostics"], "detailed")
+        self.assertEqual(s["app"]["evidence"]["caps"], dict(session_log=AR.SESSION_LOG_CAP, rb8_log=AR.RB8_LOG_CAP,
+                                                            rb8_metrics=64 * 2**20))
+        self.assertTrue(lab.run.log_dir.name.startswith("session_"))
+        self.assertFalse((lab.run.log_dir / AR.EVENTS_LOG).exists())
 
 
 if __name__ == "__main__":

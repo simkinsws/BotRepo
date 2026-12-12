@@ -208,6 +208,7 @@ def rb8_preparation():
 
 from ..confirmations import RequestBroker
 from .. import release
+from .. import diagnostics
 from ..settings_model import INPUT_MODES, NO_KEY_MODES, SettingsModel, mode_allowed
 SP_INPUT = "smart_patrol"                       # the Smart Patrol run WITH game input (app_run.INPUT_MODE)
 from . import prompts as P
@@ -1110,7 +1111,7 @@ class FarmPanel(QGroupBox):
             return None if n is None else n[0].upper() + n[1:] + ("" if n.endswith(".") else ".")
         test_build = getattr(AC, "TEST_BUILD", None)
         lines = ([f"{str(test_build).upper()}."] if test_build else [])            # 0.1.6: a TEST BUILD only
-        lines += [f"Smart Patrol WITH GAME INPUT on {self._map_label(mid)} for {res.seconds / 60:g} minutes.",
+        lines += [f"Smart Patrol WITH GAME INPUT on {self._map_label(mid)} for {AC.duration_text(res.seconds)}.",
                   f"Movement keys: {', '.join(move)}."]
         for cap, _, label in AC.CAPABILITIES:
             on = getattr(res, cap)
@@ -1138,7 +1139,7 @@ class FarmPanel(QGroupBox):
             lines.append("MP potions: off (not authorized - outstanding V1 requirement).")
         else:
             lines.append("MP potions: off (" + AC.MP_UNUSED_NOTE[len("MP potions off: "):] + ").")
-        lines.append(f"It stops by itself after {res.seconds / 60:g} minutes. F12 or the red button stops it at once and "
+        lines.append(f"It stops by itself after {AC.duration_text(res.seconds)}. F12 or the red button stops it at once and "
                      f"sends a release for every held key.")
         return nl.join(lines) + nl + nl + "Start?"
 
@@ -1414,6 +1415,20 @@ class FarmPanel(QGroupBox):
             return f"the input check failed ({type(e).__name__}). No input is sent."
         return f"Smart Patrol could not start ({step}: {type(e).__name__}: {e}). No input is sent."
 
+    def _sp_detailed(self):
+        """0.1.6 D-2: the Smart Patrol input run's evidence mode, read ONCE per Start by THE rule
+        (msbot.release.detailed_diagnostics): the saved choice (Settings) first, then a development checkout, then an
+        administrator account (the lab verification's existing account check; unknown = not one), else standard. A
+        failure here gives standard (never detailed logs without a reason)."""
+        try:
+            on, why = release.detailed_diagnostics(release.load_detailed(self.main.store),
+                                                   lab_verification.admin_account())
+        except Exception as e:
+            log.exception("Smart Patrol run logs: the mode could not be read")
+            on, why = False, f"the mode could not be read ({type(e).__name__})"
+        log.info("Smart Patrol run logs: %s (%s)", "detailed" if on else "standard", why)
+        return bool(on)
+
     def _start_smart_patrol(self, w, src, hwnd_gate):
         """F-13 completion: the start chain of the Smart Patrol run WITH GAME INPUT after the window source, the lab
         verification pre-check, S1 (development), watching and the E-stop latch (module docstring). Each refusal is
@@ -1436,7 +1451,8 @@ class FarmPanel(QGroupBox):
         if res.refusal:
             return self._sp_refuse(f"Smart Patrol cannot start: {res.refusal}. No input is sent.")
         root = self.main.store.root / "smart_patrol_runs"   # text-only, bounded evidence (app_run), every configuration
-        ok, why = AR.evidence_room(root)
+        detailed = self._sp_detailed()                  # 0.1.6 D-2: the run's evidence mode, decided ONCE, here
+        ok, why = AR.evidence_room(root, detailed=detailed, seconds=res.seconds)
         if not ok:
             return self._sp_refuse(why)
         why = self._sp_not_ready(res, mid)              # 0.1.3 C1: readiness, the last check before the guard
@@ -1516,7 +1532,9 @@ class FarmPanel(QGroupBox):
             run = (self.sp_run_factory or AR.SmartPatrolRun)(
                 latest, self._sp_catalog(), mid, self.estop, minimap_cfg=self.main.profile.minimap,
                 notify=self._sp_notify, log_root=root, rb8_interval_s=self.main.profile.monster_interval_s,
-                safety_age=self._safety_age, profile=self.main.profile)   # measurement only: summary.json's calibration
+                safety_age=self._safety_age, profile=self.main.profile,   # measurement only: summary.json's calibration
+                detailed=detailed)                      # 0.1.6 D-2 / D-3: detailed or standard evidence
+            diagnostics.set_detailed_log(detailed)      # msbot.log: standard filters only its periodic lines
             run.start(AR.INPUT_MODE, engine=engine, resolved=res, rb8=rb8)
         except _NotStarted as e:
             return self._sp_abort(e.why, run)

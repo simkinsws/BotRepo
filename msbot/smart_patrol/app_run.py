@@ -36,7 +36,10 @@ INPUT_MODE "smart_patrol" (F-13 completion, package A3): the VALIDATED lab confi
     msbot.smart_patrol.session_checks) and the R-B8 metrics (rb8/diagnostics.Recorder in its TEXT-ONLY form: never an
     image, in any configuration). TEXT ONLY and BOUNDED: per-file byte caps (a capped file stops growing and says so;
     the summary names it) and evidence_room(root) for the caller's Start check when the folder is full. The program
-    never deletes evidence.
+    never deletes detailed evidence. 0.1.6 D-2 / D-3: that is the DETAILED evidence (msbot.release.detailed_diagnostics,
+    decided once at Start; its caps scale with the session length). An input run in STANDARD mode writes only
+    summary.json and a capped events.log in a marked run_<ts>/ folder; retention (prune_standard_runs) deletes only
+    those marked folders beyond the newest STANDARD_KEEP / STANDARD_TOTAL_CAP.
   - Measurement only (0.1.3 D-P0; no decision reads it): each rb8_log row also carries the age of the observation the
     tick decided on (obs_age_ms = decision time - capture time) and the character's facing / player_x; the profile
     has the value "decision: observation age ms", the thread groups of the app ("loop thread" = this run's thread,
@@ -55,7 +58,9 @@ outside it. snapshot() reads a copy under its own lock (any thread); the status'
 never changed in place, so a snapshot may share them."""
 import json
 import logging
+import math
 import os
+import re
 import shutil
 import threading
 import time
@@ -94,6 +99,24 @@ SUMMARY_RESERVE = 2**20         # summary.json + the recorder's summary.json (bo
 SESSION_MAX_BYTES = SESSION_LOG_CAP + RB8_LOG_CAP + RB8_METRICS_CAP + SUMMARY_RESERVE   # one session, at most
 RUNS_TOTAL_CAP = 2 * 2**30      # the whole runs folder: a Start is refused once one more session might not fit
 MIN_FREE_BYTES = 2**30          # free disk space kept beyond one session
+# 0.1.6 D-1 / D-2: a DETAILED run's caps scale with its length (up to 300 minutes); the caps above stay the minimums.
+# Measured (owner's plan): session.jsonl about 0.5-0.6 MB per minute, rb8_log.jsonl about 0.08 MB per minute, the R-B8
+# metrics about 0.12 MB per minute (V3: 0.6 MB per 300 s). Each rate below is about twice the measured one.
+SESSION_LOG_PER_MIN = 2**20             # session.jsonl
+RB8_LOG_PER_MIN = 160 * 2**10           # rb8_log.jsonl
+RB8_METRICS_PER_MIN = 256 * 2**10       # the R-B8 metrics
+# 0.1.6 D-3: a STANDARD run (customer builds by default) writes only summary.json and a small events log in its own
+# run_<ts>/ folder, marked as the app's (STANDARD_MARK). Retention (prune_standard_runs) keeps the newest STANDARD_KEEP
+# of THOSE folders within STANDARD_TOTAL_CAP and deletes nothing else.
+STANDARD_PREFIX = "run_"
+STANDARD_MARK = ".msbot_standard_run"   # the marker file, written first in a folder this app created
+STANDARD_MARK_TEXT = "MSFarmBot standard run folder: the app deletes it automatically (newest 30 kept).\n"
+EVENTS_LOG = "events.log"
+EVENTS_LOG_CAP = 2 * 2**20              # events.log: stops, safety events, warnings, potions, level changes, statistics
+STANDARD_MAX_BYTES = EVENTS_LOG_CAP + SUMMARY_RESERVE + 4096   # one standard run, at most (+ the marker)
+STANDARD_KEEP = 30                      # standard run folders kept (the new one included)
+STANDARD_TOTAL_CAP = 64 * 2**20         # and their total size (the new one's maximum included)
+STANDARD_FILES = frozenset((STANDARD_MARK, "summary.json", EVENTS_LOG))   # all a standard folder may hold
 ROW_MARGIN = 64 * 2**10         # a tick's rows are written only while BOTH logs have this much room left (so the
                                 # two files always hold the same ticks: one row each, joined by session_checks)
 RUN_THREAD = "smart-patrol-app"  # the decision loop's thread (the profile's "loop thread")
@@ -162,6 +185,173 @@ def _new_log_dir(root, prefix="app_session_"):
     raise OSError(f"no free session log folder for {base} in {root}")
 
 
+# ------------------------------------------------------------------ 0.1.6 D-2 / D-3: detailed caps, standard runs
+def detailed_caps(seconds=None):
+    """A detailed run's byte caps for a session of `seconds` (None: the minimums, today's caps): each file's per-minute
+    rate x the length, never below its minimum, the length bounded by app_config.MAX_SECONDS (300 minutes). A length
+    that is not a finite number counts as the longest allowed."""
+    from . import app_config as AC
+    try:
+        s = 0.0 if seconds is None else float(seconds)
+    except (TypeError, ValueError):
+        s = AC.MAX_SECONDS
+    if not math.isfinite(s):
+        s = AC.MAX_SECONDS
+    m = min(max(0.0, s), AC.MAX_SECONDS) / 60.0
+    return dict(session_log=max(SESSION_LOG_CAP, int(m * SESSION_LOG_PER_MIN)),
+                rb8_log=max(RB8_LOG_CAP, int(m * RB8_LOG_PER_MIN)),
+                rb8_metrics=max(RB8_METRICS_CAP, int(m * RB8_METRICS_PER_MIN)))
+
+
+def detailed_max_bytes(seconds=None):
+    """One detailed run of `seconds`, at most (every cap full + the summaries); = SESSION_MAX_BYTES up to 64 minutes."""
+    return sum(detailed_caps(seconds).values()) + SUMMARY_RESERVE
+
+
+def _new_standard_dir(root):
+    """A NEW standard run folder run_<ts>/ with its marker written FIRST (retention deletes only marked folders)."""
+    d = _new_log_dir(root, STANDARD_PREFIX)
+    (d / STANDARD_MARK).write_text(STANDARD_MARK_TEXT, encoding="utf-8")
+    return d
+
+
+def _standard_stamp(name):
+    """(stamp, n) of a standard run folder name run_YYYYmmdd-HHMMSS[_n], or None for any other name."""
+    m = re.fullmatch(re.escape(STANDARD_PREFIX) + r"(\d{8}-\d{6})(?:_(\d{1,3}))?", name)
+    return None if m is None else (m.group(1), int(m.group(2) or 1))
+
+
+def standard_run_size(d):
+    """The size in bytes of `d` when it is a standard run folder THIS APP created, else None (never delete it):
+    a real folder (not a link or junction) named run_<ts>[_n], holding the marker with its exact text and nothing but
+    STANDARD_FILES, each a regular file (not a link)."""
+    from ..release import _is_link
+    try:
+        if _standard_stamp(d.name) is None or _is_link(d) or not d.is_dir():
+            return None
+        mark = d / STANDARD_MARK
+        if _is_link(mark) or not mark.is_file() or mark.read_text(encoding="utf-8") != STANDARD_MARK_TEXT:
+            return None
+        size = 0
+        for p in d.iterdir():
+            if p.name not in STANDARD_FILES or _is_link(p) or not p.is_file():
+                return None
+            size += p.stat().st_size
+        return size
+    except (OSError, UnicodeError):
+        return None
+
+
+def prune_standard_runs(root, keep=None, total=None):
+    """0.1.6 D-3 retention, before a NEW standard run folder is made under `root`: the newest standard run folders
+    (standard_run_size: made and marked by this app) are kept while they number at most keep - 1 AND their size + one
+    new standard run (STANDARD_MAX_BYTES) stays within `total`; the first that does not fit and every older one are
+    deleted (their files, the marker last, then the empty folder). Nothing else is ever deleted: detailed session_*
+    folders, unmarked or changed folders, any other file. Errors are logged, never raised (the Start goes on).
+    -> the names of the deleted folders."""
+    keep = STANDARD_KEEP if keep is None else int(keep)
+    total = STANDARD_TOTAL_CAP if total is None else int(total)
+    root = Path(root)
+    gone = []
+    try:
+        if not root.is_dir():
+            return gone
+        runs = []
+        for d in root.iterdir():
+            size = standard_run_size(d)
+            if size is not None:
+                runs.append((_standard_stamp(d.name), d, size))
+    except OSError as e:
+        log.warning("standard run logs: retention skipped (%s)", e)
+        return gone
+    runs.sort(key=lambda r: r[0], reverse=True)               # newest first
+    kept, used, full = 0, STANDARD_MAX_BYTES, False
+    for _, d, size in runs:
+        if not full and kept + 1 < keep and used + size <= total:
+            kept += 1; used += size
+            continue
+        full = True
+        try:
+            for name in (EVENTS_LOG, "summary.json", STANDARD_MARK):
+                p = d / name
+                if p.is_file() and not p.is_symlink():
+                    p.unlink()
+            d.rmdir()
+            gone.append(d.name)
+        except OSError as e:
+            log.warning("standard run logs: %s not deleted (%s)", d.name, e)
+    if gone:
+        log.info("standard run logs: %d old run folder(s) deleted (the newest %d are kept)", len(gone), kept)
+    return gone
+
+
+def events_line(record):
+    """0.1.6 D-3: does a log record go to a standard run's events.log? Warnings and errors (never the periodic
+    recognition / measurement lines: diagnostics.periodic_line), the potion lines of the farm loop's potion step, and
+    the 60 s session statistics line. The run writes its own lines (start, stop, pauses, level changes) itself."""
+    from ..diagnostics import periodic_line
+    try:
+        if periodic_line(record):
+            return False
+        if record.levelno >= logging.WARNING:
+            return True
+        if record.levelno < logging.INFO:
+            return False
+        if record.name.startswith("msbot.farm") and isinstance(record.msg, str) and " potion" in record.msg:
+            return True
+        return record.name == "msbot.ui.dashboard_commands" and record.getMessage().startswith("session statistics (")
+    except Exception:
+        return False
+
+
+class _EventsLog(logging.Handler):
+    """A standard run's events.log (0.1.6 D-3): attached to the "msbot" logger from the run's start to its end,
+    events_line records plus the run's own lines (note), behind ONE byte cap (EVENTS_LOG_CAP; then one truncation
+    line). Thread-safe (the handler's lock); a write error never reaches the caller."""
+
+    FMT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"
+
+    def __init__(self, path, cap=None):
+        super().__init__(logging.INFO)
+        self.out = _CappedText(open(path, "w", encoding="utf-8"), EVENTS_LOG_CAP if cap is None else cap, EVENTS_LOG)
+        self.setFormatter(logging.Formatter(self.FMT))
+        self.addFilter(events_line)
+
+    def _write(self, line):
+        try:
+            self.out.write(line + "\n"); self.out.flush()
+        except Exception:
+            pass
+
+    def emit(self, record):
+        try:
+            line = self.format(record)
+        except Exception:
+            return
+        self._write(line)                               # Handler.handle holds the lock
+
+    def note(self, text, level="EVENT"):
+        """one line of the run itself (no logger needed, so it is written whatever the logging level)."""
+        self.acquire()
+        try:
+            self._write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {level:<7} run: {text}")
+        finally:
+            self.release()
+
+    @property
+    def truncated(self):
+        return self.out.truncated
+
+    def close(self):
+        self.acquire()
+        try:
+            if not self.out.closed:
+                self.out.close()
+        finally:
+            self.release()
+        super().close()
+
+
 class _CappedText:
     """A text file that stops growing at `cap` bytes: the write that would pass it - and every later one - is dropped
     and ONE truncation line (no 't' field, so the session checks ignore it) says so. final(): exactly one more write
@@ -209,24 +399,30 @@ class _CappedText:
         self.f.close()
 
 
-def evidence_room(root):
-    """(ok, reason): may a new run write its evidence under `root`? False when the folder already holds so much that one
-    more session (SESSION_MAX_BYTES, every cap full) could pass RUNS_TOTAL_CAP, when the disk has less than one session
-    + MIN_FREE_BYTES free, or when the check itself fails (fail closed). The caller refuses the Start with the reason:
-    the program never deletes evidence."""
+def evidence_room(root, detailed=True, seconds=None):
+    """(ok, reason): may a new run write its evidence under `root`?
+    DETAILED (the default; 0.1.6 D-2: msbot.release.detailed_diagnostics): False when the folder already holds so much
+    that one more session of `seconds` (detailed_max_bytes, every cap full; None: SESSION_MAX_BYTES) could pass
+    RUNS_TOTAL_CAP - the program never deletes detailed evidence -, when the disk has less than that session +
+    MIN_FREE_BYTES free, or when the check itself fails (fail closed).
+    STANDARD (0.1.6 D-3): the folder's size never refuses (retention bounds the standard runs); only the free disk
+    space (one standard run + MIN_FREE_BYTES) and a failed check (fail closed). The caller refuses the Start with the
+    reason."""
     try:
         root = Path(root)
-        used = sum(p.stat().st_size for p in root.rglob("*") if p.is_file()) if root.exists() else 0
-        if used + SESSION_MAX_BYTES > RUNS_TOTAL_CAP:
-            return False, (f"The Smart Patrol evidence folder is full: {used / 2**20:.0f} MiB used of "
-                           f"{RUNS_TOTAL_CAP / 2**20:.0f} MiB, and one session may need {SESSION_MAX_BYTES / 2**20:.0f} "
-                           f"MiB. The program never deletes evidence: move or delete old session folders in {root}, "
-                           f"then press Start again.")
+        one = detailed_max_bytes(seconds) if detailed else STANDARD_MAX_BYTES
+        if detailed:
+            used = sum(p.stat().st_size for p in root.rglob("*") if p.is_file()) if root.exists() else 0
+            if used + one > RUNS_TOTAL_CAP:
+                return False, (f"The Smart Patrol evidence folder is full: {used / 2**20:.0f} MiB used of "
+                               f"{RUNS_TOTAL_CAP / 2**20:.0f} MiB, and one session may need {one / 2**20:.0f} "
+                               f"MiB. The program never deletes evidence: move or delete old session folders in "
+                               f"{root}, then press Start again.")
         probe = root
         while not probe.exists() and probe.parent != probe:
             probe = probe.parent
         free = shutil.disk_usage(probe).free
-        need = SESSION_MAX_BYTES + MIN_FREE_BYTES
+        need = one + MIN_FREE_BYTES
         if free < need:
             return False, (f"Not enough free disk space for the Smart Patrol evidence: {free / 2**30:.2f} GiB free, "
                            f"{need / 2**30:.2f} GiB needed. Free some space, then press Start again.")
@@ -279,7 +475,7 @@ class SmartPatrolStatus(FarmStatus):
 
 class SmartPatrolRun:
     def __init__(self, latest, catalog, map_id, estop, minimap_cfg=None, notify=None, clock=time.monotonic,
-                 log_root=None, rb8_interval_s=0.2, safety_age=None, profile=None):
+                 log_root=None, rb8_interval_s=0.2, safety_age=None, profile=None, detailed=None):
         """latest() -> the capture's newest result (obs, image) or None (VisionWorker.latest); catalog: the geometry
         catalog; map_id: a catalog map id WITH geometry (the caller checked it); estop: the application's emergency
         stop; minimap_cfg: the profile's minimap settings (reference marker); notify(text): the panel's stop notice
@@ -287,7 +483,14 @@ class SmartPatrolRun:
         detection period (the profile's monster_interval_s); safety_age() (input mode, optional): seconds since the
         panel's UI-side safety checks last ran, or None - older than the farm loop's SAFETY_STALE_S stops the run with
         the farm loop's text (FarmLoop parity); profile (optional, measurement only): the perception profile, whose
-        character calibration summary.json records (calibration_facts) - nothing else reads it."""
+        character calibration summary.json records (calibration_facts) - nothing else reads it. detailed (0.1.6 D-2):
+        the input run's evidence mode, decided ONCE by the caller at Start (msbot.release.detailed_diagnostics); None =
+        that rule without a saved choice or an administrator account (development detailed, release standard). It
+        never changes while the run lives. The no-key run (development only) always writes the detailed evidence."""
+        if detailed is None:
+            from ..release import detailed_diagnostics
+            detailed = detailed_diagnostics()[0]
+        self.detailed = bool(detailed)
         self.latest, self.catalog, self.map_id, self.estop = latest, catalog, str(map_id), estop
         self.minimap_cfg, self.notify, self.clock, self.log_root = minimap_cfg, notify, clock, log_root
         self.rb8_interval_s, self.safety_age, self.profile = rb8_interval_s, safety_age, profile
@@ -313,6 +516,8 @@ class SmartPatrolRun:
         self._off_level = None          # W1 C.5: (first, latest) decision time of the current off-level stretch
         self._wall0 = time.monotonic(); self._cpu0 = time.process_time(); self._ram = None
         self._calibration = None
+        self._caps = detailed_caps(None)                # the detailed caps (input mode: scaled by the length)
+        self._events = None; self._pause = None; self._pruned = None    # 0.1.6 D-3: the standard run's events.log
 
     # ---------------------------------------------------------------- control (UI thread)
     def prepare(self, mode=NO_KEY_MODE, engine=None, resolved=None, rb8=None):
@@ -396,11 +601,19 @@ class SmartPatrolRun:
                                                                             # behaviour: no climb TEST cap (= resolve)
         if limits.max_climb_attempts != resolved.climb_cap or limits.max_seconds != resolved.seconds:
             raise ValueError("the session limits differ from the resolved configuration - nothing was built")
+        self._close_events()                            # never a previous run's events.log left attached
         self._reset_input()
-        log_dir = None if self.log_root is None else _new_log_dir(self.log_root, "session_")
+        if self.log_root is None:
+            log_dir = None
+        elif self.detailed:                             # detailed: today's evidence, the caps scaled by the length
+            self._caps = detailed_caps(resolved.seconds)
+            log_dir = _new_log_dir(self.log_root, "session_")
+        else:                                           # 0.1.6 D-3 standard: retention first, then the marked folder
+            self._pruned = prune_standard_runs(self.log_root)
+            log_dir = _new_standard_dir(self.log_root)
         self.session, self.ctl, _, self.map_info = assembly.build(
-            self.catalog, self.map_id, resolved.farm_cfg, engine, self.estop, log_dir, sp_cfg, ex_cfg, limits,
-            clock=self.clock)
+            self.catalog, self.map_id, resolved.farm_cfg, engine, self.estop, log_dir if self.detailed else None,
+            sp_cfg, ex_cfg, limits, clock=self.clock)       # standard: no session.jsonl
         self._reg, self.engine, self.resolved, self.rb8, self.log_dir = reg, engine, resolved, rb8, log_dir
         self.mode = INPUT_MODE
         from ..stage_profile import WEBENGINE_EXE
@@ -412,8 +625,9 @@ class SmartPatrolRun:
             rb8.profiler = sp
         self._cap_session_log()
         if log_dir is not None and rb8 is not None:
-            self._rlog = _CappedText(open(log_dir / "rb8_log.jsonl", "w", encoding="utf-8"), RB8_LOG_CAP,
-                                     "rb8_log.jsonl")
+            if self.detailed:                           # standard: the summary's R-B8 statistics only (in RAM)
+                self._rlog = _CappedText(open(log_dir / "rb8_log.jsonl", "w", encoding="utf-8"),
+                                         self._caps["rb8_log"], "rb8_log.jsonl")
             self._rb8_rows = deque(maxlen=RB8_ROWS_MAX)
         for n in self.map_info["notes"]:
             log.info("smart patrol run: %s", n)
@@ -427,16 +641,67 @@ class SmartPatrolRun:
             self._ld_image = None
         self._ended = False; self._done = threading.Event()
 
+    # ---------------------------------------------------------------- 0.1.6 D-3: a standard run's events.log
+    def _open_events(self):
+        """A STANDARD input run with evidence writes events.log (events_line records of the "msbot" logger and the
+        run's own notes) from its start to its end; detailed runs and the no-key run write none. A failure is logged and
+        the run goes on without it."""
+        if self.mode != INPUT_MODE or self.detailed or self.log_dir is None or self._events is not None:
+            return
+        try:
+            ev = _EventsLog(self.log_dir / EVENTS_LOG)
+        except Exception as e:
+            log.warning("smart patrol run: events.log not opened (%s: %s)", type(e).__name__, e)
+            return
+        self._events = ev
+        logging.getLogger("msbot").addHandler(ev)
+        if self._pruned:
+            self._note(f"retention: {len(self._pruned)} old standard run folder(s) deleted")
+
+    def _note(self, text, level="EVENT"):
+        """one line of the run itself in a standard run's events.log (nothing otherwise; never raises)."""
+        ev = self._events
+        if ev is not None:
+            try:
+                ev.note(text, level)
+            except Exception:
+                pass
+
+    def _pause_note(self, pause, now):
+        """ONE events.log line per guard pause (the executor's paused texts: focus, stale, character missing, HP not
+        readable), written when it ends (a decision, another pause, the run's end) with its length."""
+        old = self._pause
+        if old is not None and pause != old[0]:
+            self._note(f"guard pause {max(0.0, now - old[1]):.1f} s: {old[0]}", "WARNING")
+        if pause is None:
+            self._pause = None
+        elif old is None or pause != old[0]:
+            self._pause = (pause, now)
+
+    def _close_events(self):
+        """detach and close events.log (idempotent) -> its truncation reason (None: complete, or no events.log)."""
+        ev, self._events = self._events, None
+        if ev is None:
+            return None
+        logging.getLogger("msbot").removeHandler(ev)
+        try:
+            ev.close()
+        except Exception:
+            pass
+        return ev.truncated
+
     def _cap_session_log(self):
         """the executor's session.jsonl behind its byte cap (same file, same rows; it stops growing at the cap)."""
         lg = None if self.session is None else getattr(self.session, "log", None)
         if lg is not None and not isinstance(lg, _CappedText):
-            self._slog = self.session.log = _CappedText(lg, SESSION_LOG_CAP, "session.jsonl")
+            self._slog = self.session.log = _CappedText(lg, max(SESSION_LOG_CAP, self._caps["session_log"]),
+                                                        "session.jsonl")
 
     def start(self, mode, engine=None, resolved=None, rb8=None):
         """Build the session and start the decision thread (input mode: and R-B8 on the run's frames). Arguments as
         prepare()."""
         self.prepare(mode, engine, resolved, rb8)
+        self._open_events()                             # 0.1.6 D-3: a standard input run's events.log, from here on
         # C1 (decision D-2): an input run asks the host for the run rate (MainWindow._paced_run) and ticks every paced
         # frame; the switch is read once, here. "0": the capture's full rate during the run, exactly as before.
         self.paced = self.mode == INPUT_MODE and os.environ.get(PACED_ENV, "1").strip() != "0"
@@ -444,10 +709,11 @@ class SmartPatrolRun:
         self.engine.start_watchdog()                    # releases held keys when their lease runs out
         if self.mode == INPUT_MODE and self.rb8 is not None:
             try:                                        # as the lab tool: the map's profile, then the thread
-                rec_dir = None if self.log_dir is None else self.log_dir / "rb8"
+                rec_dir = None if self.log_dir is None or not self.detailed else self.log_dir / "rb8"
                 self.rb8.map_profile(self.map_id)       # the map's R-B8 references (cached; the caller loaded R-B8)
                 self.rb8.start(self._rb8_source, lambda: self.map_id, interval_s=self.rb8_interval_s,
-                               record_dir=rec_dir, record_limits={"series": RB8_SERIES, "bytes": RB8_METRICS_CAP},
+                               record_dir=rec_dir, record_limits={"series": RB8_SERIES,
+                                                                  "bytes": self._caps["rb8_metrics"]},
                                record_text_only=True)
                 self._rb8_started = True
                 st = self._native_status()
@@ -466,6 +732,8 @@ class SmartPatrolRun:
         if self.mode == INPUT_MODE:
             log.info("smart patrol run started WITH GAME INPUT: map %s, %.0f s, keys %s", self.map_id,
                      self.resolved.seconds, list(self.resolved.session_keys))
+            self._note(f"started WITH GAME INPUT: map {self.map_id}, {self.resolved.seconds:.0f} s, run logs "
+                       f"{'detailed' if self.detailed else 'standard'}")
         else:
             log.info("smart patrol run started (no keys are sent): map %s", self.map_id)
 
@@ -654,6 +922,11 @@ class SmartPatrolRun:
                     s.verified += 1
                 else:
                     s.unverified += 1
+        if inp and self._events is not None:            # 0.1.6 D-3: the standard run's events.log
+            self._pause_note(None if rec.get("state") else str(rec.get("sent") or "paused"), self.clock())
+            if lc:
+                self._note(f"level change {lc}: " + ("verified" if rec.get("verified") else
+                                                     "NOT verified (never counted as a success)"))
 
     def _native_status(self):
         f = None if self.rb8 is None else getattr(self.rb8, "native_status", None)
@@ -707,6 +980,9 @@ class SmartPatrolRun:
                 if self.status.running:
                     self.status.running = False; self.status.stopped_reason = why
         log.info("smart patrol run stopped: %s", why)
+        if self._pause is not None:                     # 0.1.6 D-3: a pause open at the stop, then the stop itself
+            self._pause_note(None, self.clock())
+        self._note(f"stopped: {why}", "STOP")
         if own and self.notify is not None:             # the run stopped BY ITSELF: the panel's notice (farm parity)
             try:
                 self.notify(why)
@@ -718,6 +994,7 @@ class SmartPatrolRun:
         except Exception:
             log.exception("smart patrol run teardown failed")
         finally:
+            self._close_events()                        # 0.1.6 D-3 (idempotent: the teardown closed it already)
             self._done.set()
 
     def _teardown(self, why):
@@ -740,10 +1017,11 @@ class SmartPatrolRun:
             self._rb8_started = False
         if self._rlog is not None and not self._rlog.closed:
             self._rlog.close()
+        ev_cut = self._close_events()                   # 0.1.6 D-3: events.log complete before the summary names it
         if self.log_dir is not None:
-            self._write_summary(why)
+            self._write_summary(why, ev_cut)
 
-    def _write_summary(self, why):
+    def _write_summary(self, why, events_truncated=None):
         """summary.json in the lab session tool's field names (tools/smart_patrol_session.py), text only."""
         ses, res = self.session, self.resolved
         wall = max(0.1, time.monotonic() - self._wall0)
@@ -763,11 +1041,7 @@ class SmartPatrolRun:
                    app=dict(run=INPUT_MODE, ticks=self._ticks, verified=self.status.verified,
                             unverified=self.status.unverified, attacks=self.status.attacks,
                             hp_potions=self.status.hp_potions, calibration=self._calibration,
-                            evidence=dict(text_only=True, caps=dict(session_log=SESSION_LOG_CAP, rb8_log=RB8_LOG_CAP,
-                                                                    rb8_metrics=RB8_METRICS_CAP),
-                                          truncated={"session.jsonl": None if self._slog is None else self._slog.truncated,
-                                                     "rb8_log.jsonl": None if self._rlog is None else self._rlog.truncated,
-                                                     "rb8 metrics": getattr(rec, "truncated", None)})))
+                            evidence=self._evidence_facts(rec, events_truncated)))
         try:
             out["profile"] = self.profiler.summary()    # measurement only (msbot/stage_profile.py)
         except Exception as e:                          # a profile never costs the session's record
@@ -780,6 +1054,19 @@ class SmartPatrolRun:
                                   thread_alive_after_stop=self._rb8_alive, error=self._rb8_err,
                                   native_requested=res.native, native_note=None, native=self._native_status())
         (self.log_dir / "summary.json").write_text(json.dumps(out, indent=1, default=str), encoding="utf-8")
+
+    def _evidence_facts(self, rec, events_truncated):
+        """summary.json app.evidence: text only, the run's evidence mode (0.1.6 D-2 / D-3), its caps and what was cut.
+        rec: the R-B8 recorder (detailed runs only write its metrics)."""
+        if self.detailed:
+            return dict(text_only=True, diagnostics="detailed", caps=dict(self._caps),
+                        truncated={"session.jsonl": None if self._slog is None else self._slog.truncated,
+                                   "rb8_log.jsonl": None if self._rlog is None else self._rlog.truncated,
+                                   "rb8 metrics": getattr(rec, "truncated", None)})
+        return dict(text_only=True, diagnostics="standard", caps=dict(events_log=EVENTS_LOG_CAP),
+                    truncated={EVENTS_LOG: events_truncated},
+                    retention=dict(keep=STANDARD_KEEP, total_bytes=STANDARD_TOTAL_CAP,
+                                   deleted_at_start=list(self._pruned or ())))
 
     # ---------------------------------------------------------------- the run thread
     def _gate(self):

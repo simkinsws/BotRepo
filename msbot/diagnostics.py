@@ -3,6 +3,7 @@ import json
 import logging
 import logging.handlers
 import queue
+import re
 import time
 from pathlib import Path
 
@@ -21,14 +22,56 @@ class _QueueHandler(logging.Handler):
             pass
 
 
+# 0.1.6 (owner decision D-2): the PERIODIC diagnostic lines. In the standard (customer) mode they are treated as below
+# INFO in msbot.log, so a long run does not rotate the start-up and safety lines out of the bounded file (2 MB x 4):
+# the 5 s measurement lines and the recognition components' state-change lines (the vision worker logs every change of
+# the character / monster / minimap / marker / HP / MP reading: INFO when it reads, WARNING when it does not). Never an
+# ERROR, never another WARNING (safety, stops, errors), never the capture's own state, never another line.
+PERIODIC_PREFIXES = ("POLL_STATS ", "VISION_STATS ", "MONSTER_STATS ")
+PERIODIC_RECOGNITION = re.compile(r"(?:CHARACTER|MONSTERS|MINIMAP|MARKER|HP|MP)_RECOGNITION ")
+_log_mode = {"detailed": True}       # set_detailed_log; setup_logging starts it from the configuration
+
+
+def periodic_line(record):
+    """True for a periodic diagnostic line (PERIODIC_PREFIXES, PERIODIC_RECOGNITION) at INFO or WARNING."""
+    if record.levelno > logging.WARNING:
+        return False
+    try:
+        msg = record.getMessage()
+    except Exception:
+        return False
+    return msg.startswith(PERIODIC_PREFIXES) or PERIODIC_RECOGNITION.match(msg) is not None
+
+
+class PeriodicFilter(logging.Filter):
+    """msbot.log's one filter: in the standard mode (set_detailed_log(False)) a periodic_line is not written - as if it
+    were logged below INFO. Detailed mode and every other line: unchanged. The UI log panel is not filtered."""
+
+    def filter(self, record):
+        return _log_mode["detailed"] or not periodic_line(record)
+
+
+def set_detailed_log(on):
+    """The msbot.log mode: True = every line as before (detailed diagnostics), False = standard (PeriodicFilter). Set by
+    the Smart Patrol Start from msbot.release.detailed_diagnostics (read once per run)."""
+    _log_mode["detailed"] = bool(on)
+
+
+def detailed_log():
+    return _log_mode["detailed"]
+
+
 def setup_logging(log_dir, level=logging.INFO):
     log_dir = Path(log_dir); log_dir.mkdir(parents=True, exist_ok=True)
     root = logging.getLogger("msbot")
     if getattr(root, "_msbot_configured", False):
         return root
+    from . import release
+    set_detailed_log(not release.is_release())          # until a run decides: development detailed, release standard
     fmt = logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s", "%H:%M:%S")
     fh = logging.handlers.RotatingFileHandler(log_dir / "msbot.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8")
     fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)-7s %(threadName)s %(name)s: %(message)s"))
+    fh.addFilter(PeriodicFilter())
     qh = _QueueHandler(); qh.setFormatter(fmt)
     root.addHandler(fh); root.addHandler(qh); root.setLevel(level)
     root._msbot_configured = True

@@ -325,7 +325,7 @@ class TestCalibrationFacts(unittest.TestCase):
         self.assertIn("KeyError", AR.calibration_facts(Broken())["error"])
 
 
-def decided(test, ages, profile=None, hide=()):
+def decided(test, ages, profile=None, hide=(), detailed=None):
     """The input run with a FakeKeyboard behind a real InputEngine and a fake R-B8 (tests/test_smart_patrol_app_run_
     input.py; nothing reaches the OS), prepared without its thread: one decision per age in `ages` on the closed-loop
     mock's observation, delivered that late (the run's clock is a fake); `hide`: decisions without the character.
@@ -343,7 +343,7 @@ def decided(test, ages, profile=None, hide=()):
     es = FastEStop()
     eng = InputEngine(FakeKeyboard(), lambda: True, es, clock=clock)
     run = AR.SmartPatrolRun(lambda: None, GC.Catalog(GC.ROOT), IN.FSOE, es, clock=clock, log_root=root,
-                            profile=profile)
+                            profile=profile, detailed=detailed)     # 0.1.6 D-2: None = the rule (development: on)
     rb8 = IN.FakeRb8(); rb8.mid = IN.FSOE
     run.prepare(AR.INPUT_MODE, engine=eng, resolved=IN.resolved(IN.FSOE), rb8=rb8)
     test.addCleanup(run.stop, "test cleanup")
@@ -448,7 +448,8 @@ class TestReleaseWritesNoImage(unittest.TestCase):
                 st.enter_context(mock.patch.object(cv2, name, (lambda real, name: lambda *a, **k: (
                     calls.append(name), real(*a, **k))[1])(real, name)))
             self.assertFalse(release.may_write_screen_images())
-            rows, _, s, root = decided(self, (0.0, 0.1, 0.2), profile=calibrated_profile())
+            rows, _, s, root = decided(self, (0.0, 0.1, 0.2), profile=calibrated_profile(),
+                                       detailed=True)                 # 0.1.6 D-2: the detailed (administrator) run
         self.assertEqual(calls, [])                                                   # no image call
         self.assertEqual(len(rows), 3); self.assertIn("obs_age_ms", rows[0])
         self.assertEqual(s["app"]["calibration"]["head_left"], "10x8")              # sizes only
