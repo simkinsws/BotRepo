@@ -68,9 +68,12 @@ height (T1's rule for jumps), a fresh frame (max_obs_age_s), no jump attack stil
               into a WZ wall (the foothold chain's prev / next is no floor: msbot.wz_map.wall_ends, map_data
               "wall_ends", World.wall_end), (2) no floor lies lower than that end point within the carry bound (the
               turn margin + measured speed x (AIR_S + AIR_MARGIN_S + age)) of it horizontally, (3) the map's chain
-              passed its per-map orientation check (else the map has no wall data). Every other end - open, a floor
-              below, no or unchecked wall data - is UNCERTAIN: its margin is unchanged. The floor-above span is clipped
-              at a verified wall end. The row note says "at a wall (WZ)" when a wall end waived a margin. Navigation,
+              passed its per-map orientation check (else the map has no wall data), (4) the end was not contradicted
+              in this session: a jump attack whose end or carry margin it waived (the plan records which end) that
+              landed on a LOWER platform makes that one floor end UNCERTAIN for the rest of the session (per end, not
+              map-wide; one warning in msbot.log and the row note). Every other end - open, a floor below, no or
+              unchecked wall data - is UNCERTAIN: its margin is unchanged. The floor-above span is clipped at a
+              verified wall end. The row note says "at a wall (WZ)" when a wall end waived a margin. Navigation,
               patrol turns, drops and walk-offs are unchanged (they never read it);
   overhead    REACH, not proximity (S3 revision 2): a floor of another platform blocks only when, over the span the
               character occupies during the jump (in place at rest: +- BODY_PX; moving: the carry span), it lies more
@@ -92,13 +95,16 @@ within AIR_S give no key (WAIT 'landing'; the policy reads them as 'jump air': t
 airborne ticks read off the platform and pause through the existing pipeline (no key). The first FARM tick on the
 SAME platform after AIR_S - three consecutive genuine platform readings (Controller._confirm) - verifies the landing; a landing on another platform goes through the EXISTING S4 path
 (Controller._displaced: re-plan from there) and is counted as 'landed elsewhere', never verified. No new recovery path.
-R2's landing rules (amended): a landing elsewhere is EXPLAINED when the landed platform has a floor within the jump's
-reach above the take-off floor over the jump span (+- BODY_PX at rest in place, else the carry bound) widened by
-PUSH_PX (a hit's sideways push in the air): that platform cools down. It is UNEXPLAINED - R2 off for the rest of the
-session (the strict rule everywhere), ONE warning in msbot.log and the row note - when it is any other platform, or,
-on any controller tick while the jump attack is landing (watch), the localization or the registration is lost (no
-valid sensing) or uncertain (carried over), or the position is farther sideways from the take-off than that widened
-span. The existing safety responses (displaced path, pauses, stops) are exactly those without R2.
+R2's landing rules (amended): a landing elsewhere is EXPLAINED when the landed platform has a floor over the jump span
+(+- BODY_PX at rest in place, else the carry bound) widened by PUSH_PX (a hit's sideways push in the air) at any height
+from below the take-off floor up to the jump's reach above it (floors_near: ordinary knock-back includes a push off an
+edge onto a lower or level floor). Only a landed platform ABOVE the take-off floor there (floors_above) cools down; an
+explained landing below or level is the displaced path alone (never verified, no cooldown). It is UNEXPLAINED - R2 off
+for the rest of the session (the strict rule everywhere), ONE warning in msbot.log and the row note - when it is any
+other platform, or, on any controller tick while the jump attack is landing (watch), the localization or the
+registration is lost (no valid sensing) or uncertain (carried over), or the position is farther sideways from the
+take-off than that widened span. The existing safety responses (displaced path, pauses, stops) are exactly those
+without R2.
 Policy: the row 'jump_attack' (policy.permit): RECOGNIZED, combat profile, patrol, read on a verified platform, and this
 tick's jump attack decided with its room (Activity.jump_room). Never LOCATED / MISSING, on a rope, in a jump leg, in a
 recovery episode or paused (airborne). The session re-checks the live constant, the named authorization, the decided
@@ -264,9 +270,12 @@ class Plan:
     decision: object              # the Decision the Intent carries (identity: this tick's plan only)
     t: float
     x: float = None               # R2: the take-off's map x (Loc.x), the jump span's half-width (minimap px: BODY_PX at
-    half: float = None            # rest in place, else the carry bound) and the platforms whose floor lies within reach
-    explained: frozenset = None   # above the take-off floor over that span widened by PUSH_PX (None: unknown - nothing
-    #                               explains a landing elsewhere)
+    half: float = None            # rest in place, else the carry bound) and the platforms with a floor over that span
+    explained: frozenset = None   # widened by PUSH_PX at any height up to the jump's reach above the take-off floor
+    #                               (floors_near; None: unknown - nothing explains a landing elsewhere), the subset
+    above: frozenset = None       # ABOVE that floor (floors_above: a landing there cools it), the take-off floor's y,
+    y: float = None               # and R1's verified wall ends (side, end x) that waived an end or carry margin
+    walls: tuple = ()
 
 
 class JumpAttacks:
@@ -280,12 +289,14 @@ class JumpAttacks:
         self.landed, self.elsewhere = 0, 0
         self.cool, self.explained, self.r2_off = {}, 0, None   # R2 (session-long): platform -> end of its landed
         #   cooldown; explained landings elsewhere; why R2 is off (the strict reach rule everywhere), None while on
+        self.untrusted = set()   # R1 (session-long): (platform, side, end x) of wall ends a lower landing contradicted
         self.reset()
 
     def reset(self):
         self.plan = None; self.pending = None; self._note = None   # pending: (kind, platform, t of the jump, Plan)
         self._wait = None                                           # the reason of this tick's landing WAIT
         self._half = None                                           # _choose: the chosen kind's jump span half-width
+        self._walls = ()                                            # ... and the wall ends that waived its margin
 
     def _add(self, text):
         """one more part of this tick's row note (take_note)."""
@@ -305,11 +316,21 @@ class JumpAttacks:
                 self._add(f"{kind} jump attack from platform {p0}: landed on platform {q} - displaced, re-planned "
                           f"(not verified)")
                 if pl is not None and pl.explained is not None and q in pl.explained:
-                    self.cool[q], self.explained = now + LANDED_COOLDOWN_S, self.explained + 1   # R2: a later landing
-                    self._add(f"explained (a floor within the jump's reach): no in-place jump attack under platform "
-                              f"{q} for {LANDED_COOLDOWN_S:.0f} s")                              # restarts it
+                    self.explained += 1
+                    if q in (pl.above or ()):                          # R2: above - a later landing restarts it
+                        self.cool[q] = now + LANDED_COOLDOWN_S
+                        self._add(f"explained (a floor above within the jump's reach): no in-place jump attack under "
+                                  f"platform {q} for {LANDED_COOLDOWN_S:.0f} s")
+                    else:                                                        # knock-back: below or level
+                        self._add("explained (a floor level with or below the take-off, beside the jump): ordinary "
+                                  "knock-back - no cooldown")
                 else:
-                    self._unexplained(f"landed on platform {q}, not a floor within the jump's reach")
+                    self._unexplained(f"landed on platform {q}, no floor of it over the jump span + push up to the "
+                                      f"jump's reach")
+                if pl is not None and pl.walls and pl.y is not None:            # R1: a wall end it waived, contradicted
+                    xq = loc.x if loc is not None and loc.x is not None else pl.x
+                    if ctl.world.surface_y(q, xq) > pl.y + 0.05:                # by a LOWER landing
+                        self._contradicted(p0, q, pl.walls)
             elif now - t0 < AIR_S:
                 self._wait = f"jump attack: landing ({now - t0:.2f} of {AIR_S:.2f} s airtime) - no key"
                 return Decision(State.WAIT, self._wait, frame_id=d.frame_id, obs_t=d.obs_t)
@@ -332,7 +353,8 @@ class JumpAttacks:
         toward = ("right" if d.dx > 0 else "left") if kind == "retreat" else d.direction   # F6: the observed side
         span = self._half + PUSH_PX           # R2: what explains a landing elsewhere (unclipped: a wall's height is
         self.plan = Plan(kind, toward, "left" if toward == "right" else "right", d, now, loc.x, self._half,   # unknown)
-                         frozenset(self.floors_above(ctl, loc.x, span)))
+                         frozenset(self.floors_near(ctl, loc.x, span)), frozenset(self.floors_above(ctl, loc.x, span)),
+                         ctl.world.surface_y(ctl.platform, loc.x), self._walls)
         return d
 
     def _choose(self, ctl, d, obs, loc, now):
@@ -365,7 +387,7 @@ class JumpAttacks:
         turn = ctl._turn_margin()
         v = max(ctl.walk_speed, ctl.walk_speed_steady)                     # measured, never assumed
         move = turn + v * (AIR_S + AIR_MARGIN_S + age)
-        (wl, wr), gs = self.wall_ends(ctl, x, move)                        # R1: verified wall ends need no margin
+        (wl, wr), gs = self.wall_ends(ctl, x, move, self.untrusted)        # R1: verified wall ends need no margin
         room = min(math.inf if wl else x - a, math.inf if wr else b - x)
         clip = (gs[0] if wl else None, gs[1] if wr else None)              # ... and clip the floor-above span
         carry = self._carry(ctl, x, v, room, move, clip, now)              # None: a moving jump has room (the carry)
@@ -375,6 +397,7 @@ class JumpAttacks:
             """the chosen kind; R1's note when a wall end waived the margin `need` (an uncertain end never does)."""
             self._half = half
             ends = [side for side, r in (("left", x - a), ("right", b - x)) if r < need]
+            self._walls = tuple((side, gs[0] if side == "left" else gs[1]) for side in ends)   # the plan records them
             return kind, (f"{kind} at a wall (WZ): the {' and '.join(ends)} end's margin waived "
                           f"({min(x - a, b - x):.1f} < {need:.1f} minimap px)" if ends else None)
         if d.state == State.ATTACK:
@@ -470,6 +493,24 @@ class JumpAttacks:
                     out[q] = min(out.get(q, h), h)
         return out
 
+    @staticmethod
+    def floors_near(ctl, x, half):
+        """R2's landing window: the other platforms with a floor over x +- half at ANY height from below the current
+        floor up to the jump's reach above it (floors_above's reach; lower and level floors included: a hit that pushes
+        the character off an edge in the air is ordinary knock-back). A superset of floors_above."""
+        w, p = ctl.world, ctl.platform
+        top, lo, hi = w.surface_y(p, x) - (ctl.jump_px + JM.MARGIN), x - half, x + half
+        out = set()
+        for q, segs in w.segs.items():
+            if q == p:
+                continue
+            for sa, ya, sb, yb in segs:
+                l, r = max(sa, lo), min(sb, hi)
+                if l <= r and max(ya + (yb - ya) * ((u - sa) / (sb - sa) if sb > sa else 0.0) for u in (l, r)) > top:
+                    out.add(q)
+                    break
+        return out
+
     @classmethod
     def blocker(cls, ctl, x, half, lo_clip=None, hi_clip=None):
         """the lowest height of floors_above, or None when there is none (the strict reach rule)."""
@@ -482,18 +523,21 @@ class JumpAttacks:
         return cls.blocker(ctl, x, half) is None
 
     @staticmethod
-    def wall_ends(ctl, x, dist):
+    def wall_ends(ctl, x, dist, untrusted=()):
         """R1: ((left, right), span) - True on a side whose end of the current platform's walkable span (the
         geometry's: World.span_at; returned as span) is a VERIFIED wall end: (1) every floor segment forming that end
         continues into a WZ wall there (World.wall_end) - which (3) exists only for a map whose foothold chain passed
-        map_data's check -, and (2) no floor lies lower than that end point anywhere within dist (this tick's carry
+        map_data's check -, (2) no floor lies lower than that end point anywhere within dist (this tick's carry
         bound: a jump attack carries no farther) of it horizontally - any other platform's, or this platform's
-        outside this span. Else False: the end is UNCERTAIN and its margins are unchanged."""
+        outside this span -, and (4) (platform, side, end x) is not in untrusted (a lower landing contradicted it:
+        _contradicted). Else False: the end is UNCERTAIN and its margins are unchanged."""
         w, p = ctl.world, ctl.platform
         span = w.span_at(p, x)
         out = []
         for side in ("left", "right"):
             e = w.wall_end(p, x, side)
+            if e is not None and (p, side, round(e[0], 3)) in untrusted:
+                e = None                                                    # contradicted this session: uncertain
             if e is not None:
                 lo, hi = e[0] - dist, e[0] + dist
                 for q, segs in w.segs.items():
@@ -524,6 +568,20 @@ class JumpAttacks:
         if pl is not None and pl.x is not None and loc.x is not None and abs(loc.x - pl.x) > pl.half + PUSH_PX:
             self._unexplained(f"position {abs(loc.x - pl.x):.1f} minimap px sideways of the take-off "
                               f"(> {pl.half + PUSH_PX:.1f})")
+
+    def _contradicted(self, p, q, walls):
+        """R1: a jump attack from platform p whose end or carry margin the verified wall ends `walls` ((side, end x))
+        waived landed on the LOWER platform q - the wall evidence is contradicted: those floor ends are UNCERTAIN for
+        the rest of the session (per end, not map-wide; today's protection there). ONE warning and the row note."""
+        ends = [(p, side, round(e, 3)) for side, e in walls if (p, side, round(e, 3)) not in self.untrusted]
+        if not ends:
+            return
+        self.untrusted.update(ends)
+        why = (f"a jump attack at a wall (WZ) of platform {p} landed lower, on platform {q}: "
+               + " and ".join(f"the {side} end (x {e:.1f})" for _, side, e in ends)
+               + " no longer trusted as a wall for the rest of the session (uncertain)")
+        log.warning("jump attacks: %s", why)
+        self._add(why)
 
     def _unexplained(self, why):
         """R2 off for the rest of the session (the strict reach rule everywhere): ONE warning, and the row note. The
@@ -571,6 +629,7 @@ class JumpAttacks:
     def summary(self):
         return {"kinds": list(self.kinds), "counts": self.counts, "landed": self.landed, "landed_elsewhere": self.elsewhere,
                 "landed_elsewhere_explained": self.explained, "reachable_floors_off": self.r2_off,
+                "walls_untrusted": sorted(self.untrusted),
                 "pending": None if self.pending is None else self.pending[0]}
 
 
