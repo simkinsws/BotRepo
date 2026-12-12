@@ -17,8 +17,10 @@ Customer / release - an installed, frozen build (V1 product decision of the user
     Calibration the user saves explicitly (character head, name tag and monster templates; map titles) is a local
     setting, not a recording, and is unchanged.
 
-Detailed run diagnostics (0.1.6, owner decision D-2): detailed_diagnostics() below is the ONE rule for how much TEXT a
-Smart Patrol run writes (detailed per-tick logs, or a summary and a small events log). It never allows an image.
+Detailed run diagnostics (0.1.6, owner decisions D-2 and option 1): detailed_diagnostics() below is the ONE rule for how
+much TEXT a Smart Patrol run writes (detailed per-tick logs, or a summary and a small events log). It never allows an
+image. A development checkout is always detailed; a frozen build is detailed only after the user switched it on in
+Settings with the recorded consent (off by default).
 
 The rule lives in this one module, so the eventual installer needs no setting of its own and cannot forget one: a
 frozen build IS the release configuration, whatever the environment says. MSBOT_RELEASE=1 selects it from source, to
@@ -360,58 +362,84 @@ def recording_room(root=None, env=None, frozen=None):
 
 # ------------------------------------------------------------------ detailed run diagnostics (0.1.6, owner D-2)
 DETAILED_KEY = "detailed_diagnostics"         # config.json (msbot.config.OWN_APP_KEYS: written only by save_detailed)
-DETAILED_CONSENT = "Writes detailed text logs of every run on this PC. No pictures."
+# What switching "Detailed run logs" on means, shown by the Settings page before it is saved and saved with the choice.
+# Its figures come from msbot.smart_patrol.app_run (tests/test_v016_duration_logs pins them): about half the per-minute
+# caps x 60 (the measured rates), detailed_max_bytes(app_config.MAX_SECONDS) (443.4 MB), RUNS_TOTAL_CAP (2 GiB; a
+# detailed Start is refused when one more run might not fit: evidence_room). The detailed files are never pictures.
+DETAILED_CONSENT = ("Detailed run logs: every Smart Patrol run also writes detailed text logs (each decision, the "
+                    "monster detection and its timing) to the smart_patrol_runs folder in the app's data folder on "
+                    "this PC. About 45 MB per hour of play; at most 445 MB for a 300-minute run. Text only, never "
+                    "pictures. The app never deletes them: delete old runs yourself. When that folder has no room for "
+                    "one more run within about 2 GB, Start is refused until you do.")
 
 
-def detailed_diagnostics(setting=None, admin=None, env=None, frozen=None):
-    """THE rule (0.1.6, owner decision D-2, 2026-12-12): does a Smart Patrol run write DETAILED text diagnostics (the
-    per-tick session.jsonl, rb8_log.jsonl and the R-B8 metrics) or only the STANDARD ones (summary.json and a small
-    events log)? -> (on, why). In this order:
-      1. setting: the user's explicit, saved choice (load_detailed: True only when it was switched on with
-         DETAILED_CONSENT, or False) wins;
-      2. a development checkout (not is_release) -> on;
-      3. admin is True: the signed-in administrator account by the app's EXISTING account rule (the caller asks
-         msbot.farm.lab_verification.admin_account, V2's own check) -> on. Anything else (False, None = unknown) is
-         not an administrator;
-      4. otherwise off (a customer build).
+def detailed_diagnostics(setting=None, env=None, frozen=None):
+    """THE rule (0.1.6, owner decisions D-2 and option 1, 2026-12-12): does a Smart Patrol run write DETAILED text
+    diagnostics (the per-tick session.jsonl, rb8_log.jsonl and the R-B8 metrics) or only the STANDARD ones
+    (summary.json and a small events log)? -> (on, why). In this order:
+      1. a development checkout (not is_release) -> on, ALWAYS: development / lab diagnostics are never removed or
+         limited (AGENTS.md), so a saved Off is ignored there. MSBOT_RELEASE=1 from source exercises the release rule;
+      2. a frozen (customer or test) build, or MSBOT_RELEASE=1: on ONLY when setting is True - the user's saved choice,
+         switched on in Settings with its recorded consent (load_detailed). Anything else - a saved Off, never chosen,
+         an unreadable saved value (load_detailed gives None) - is off: standard. There is no other way on: no account,
+         role or environment variable turns it on.
     Text only in both modes: may_write_screen_images is a separate rule, unchanged. The caller reads this ONCE when a
     run starts; a running run never changes its mode."""
+    if not is_release(env, frozen):
+        return True, "development checkout"
     if setting is True:
         return True, "your setting"
     if setting is False:
         return False, "your setting"
-    if not is_release(env, frozen):
-        return True, "development checkout"
-    if admin is True:
-        return True, "administrator account"
     return False, "standard (default)"
 
 
-def load_detailed(store):
-    """The user's saved choice in the data folder's config.json: True (switched on, with its consent text), False, or
-    None (never chosen; an unreadable value is ignored and logged). Never raises."""
+def _read_detailed(store):
+    """-> (choice, value): load_detailed's choice and the saved value it came from (a dict, or None)."""
     try:
         v = store.load_app().get(DETAILED_KEY)
     except Exception as e:
         log.warning("detailed diagnostics setting unreadable (%s: %s): the default applies", type(e).__name__, e)
-        return None
+        return None, None
     if v is None:
-        return None
+        return None, None
     if isinstance(v, dict) and v.get("on") is False:
-        return False
+        return False, v
     if isinstance(v, dict) and v.get("on") is True and isinstance(v.get("consent"), str) and v["consent"].strip():
-        return True
+        return True, v
     log.warning("detailed diagnostics setting %r ignored: the default applies", v)
-    return None
+    return None, None
+
+
+def load_detailed(store):
+    """The user's saved choice in the data folder's config.json: True (switched on, with its consent text), False, or
+    None (never chosen; an unreadable value is ignored and logged). Never raises. A value saved before the app version
+    was recorded with it (consent without "version") stays valid."""
+    return _read_detailed(store)[0]
+
+
+def detailed_at_start(store, env=None, frozen=None):
+    """The Smart Patrol Start's ONE reading of THE rule -> (on, text): the saved choice (load_detailed) through
+    detailed_diagnostics, and the ONE log text naming the mode and its reason, e.g. "detailed run logs: on (your
+    setting, consented 2026-12-12 10:00:00)", "detailed run logs: on (development checkout)", "standard run logs
+    (your setting)", "standard run logs (default)". Never raises for an unreadable saved value (standard)."""
+    choice, value = _read_detailed(store)
+    on, why = detailed_diagnostics(choice, env, frozen)
+    if not on:
+        return False, f"standard run logs ({'default' if why == 'standard (default)' else why})"
+    when = value.get("time") if why == "your setting" and isinstance(value, dict) else None
+    return True, f"detailed run logs: on ({why}" + (f", consented {when})" if isinstance(when, str) else ")")
 
 
 def save_detailed(store, on):
-    """Save the user's choice (config.json, msbot.config.OWN_APP_KEYS). Switching on records the consent text the user
-    confirmed (DETAILED_CONSENT); the caller checked it. Raises ValueError for anything but True / False, OSError when
-    the file cannot be written."""
+    """Save the user's choice (config.json, msbot.config.OWN_APP_KEYS: the per-user data folder, which Auto Update keeps
+    and the first release start copies from the checkout). Switching on records the consent text the user confirmed
+    (DETAILED_CONSENT; the caller checked it); every choice records its time and the app version (msbot.version).
+    Raises ValueError for anything but True / False, OSError when the file cannot be written."""
+    from .version import VERSION
     if on is not True and on is not False:
         raise ValueError(f"detailed diagnostics: expected True or False, not {on!r}")
-    value = {"on": on, "time": time.strftime("%Y-%m-%d %H:%M:%S")}
+    value = {"on": on, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "version": VERSION}
     if on:
         value["consent"] = DETAILED_CONSENT
     store.set_app_value(DETAILED_KEY, value)

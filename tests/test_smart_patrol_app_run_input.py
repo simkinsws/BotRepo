@@ -714,7 +714,7 @@ class TestEvidence(unittest.TestCase):
                     from msbot import release
                     self.assertFalse(release.may_write_screen_images())
                     self.assertEqual(list(root.iterdir()), [])          # before
-                    lab = Lab(self, FSOE, 1, rb8=diag, root=root, detailed=True,    # 0.1.6 D-2: detailed (admin)
+                    lab = Lab(self, FSOE, 1, rb8=diag, root=root, detailed=True,    # 0.1.6 D-2: detailed (switched on)
                               request=replace(AC.RunRequest(), combat=False, hp_potions=False, seconds=60.0),
                               hook=lambda lab: lab.g.t >= 6.0 and threading.Thread(
                                   target=lab.run.stop, args=("test end",)).start())
@@ -750,7 +750,9 @@ class TestEvidence(unittest.TestCase):
             if lab.g.t >= 5.0 and not said:
                 said["t"] = lab.g.t
                 logging.getLogger("msbot.smart_patrol").warning("v016 test warning")
-                logging.getLogger("msbot.engine").warning("HP_RECOGNITION NOT_FOUND ")    # periodic: never written
+                logging.getLogger("msbot.engine").warning("MONSTERS_RECOGNITION NOT_FOUND ")   # periodic: not written
+                logging.getLogger("msbot.engine").info("HP_RECOGNITION OK 80 ")                # periodic: not written
+                logging.getLogger("msbot.engine").warning("HP_RECOGNITION NOT_FOUND ")    # n-5: a lost reading: kept
                 logging.getLogger("msbot.farm").info("HP potion worked (v016 test)")
                 logging.getLogger("msbot.farm").info("attack burst (v016 test)")        # routine INFO: not written
         background = lambda lab, o: replace(o, foreground=False) if 20.0 <= lab.g.t < 21.0 else o  # noqa: E731
@@ -772,7 +774,9 @@ class TestEvidence(unittest.TestCase):
         self.assertIn("run: retention: 1 old standard run folder(s) deleted", ev)
         self.assertIn("run: started WITH GAME INPUT", ev); self.assertIn("run logs standard", ev)
         self.assertIn("v016 test warning", ev); self.assertIn("HP potion worked (v016 test)", ev)
-        self.assertNotIn("HP_RECOGNITION", ev); self.assertNotIn("attack burst", ev)
+        self.assertIn("WARNING msbot.engine: HP_RECOGNITION NOT_FOUND", ev)
+        self.assertNotIn("MONSTERS_RECOGNITION", ev); self.assertNotIn("HP_RECOGNITION OK", ev)
+        self.assertNotIn("attack burst", ev)
         self.assertRegex(ev, r"guard pause \d+\.\d s: game window not in front: paused, keys released")
         self.assertGreaterEqual(snap.verified, 1)
         self.assertEqual(ev.count("run: level change "), snap.verified + snap.unverified)
@@ -801,6 +805,100 @@ class TestEvidence(unittest.TestCase):
                                                             rb8_metrics=64 * 2**20))
         self.assertTrue(lab.run.log_dir.name.startswith("session_"))
         self.assertFalse((lab.run.log_dir / AR.EVENTS_LOG).exists())
+
+    @staticmethod
+    def stop_at(t):
+        """a Lab hook that stops the run (from another thread, as the panel does) once the game time reaches t."""
+        once = []
+
+        def hook(lab):
+            if lab.g.t >= t and not once:
+                once.append(1); threading.Thread(target=lab.run.stop, args=("test end",)).start()
+        return hook
+
+    def test_v016_detailed_and_no_key_runs_never_delete_standard_folders(self):
+        """review m-3: only a STANDARD input run prunes. With 35 marked standard folders present, a DETAILED input run
+        and the no-key run delete nothing."""
+        root = tmpdir(self)
+        names = [f"run_20260101-0000{i:02d}" for i in range(35)]
+        for n in names:
+            d = root / n; d.mkdir()
+            (d / AR.STANDARD_MARK).write_text(AR.STANDARD_MARK_TEXT, encoding="utf-8")
+            (d / "summary.json").write_text("{}", encoding="utf-8")
+
+        def marked():
+            return sorted(p.name for p in root.iterdir() if AR.standard_run_size(p) is not None)
+        self.assertEqual(marked(), names)
+        lab = Lab(self, FSOE, 1, root=root, detailed=True, hook=self.stop_at(3.0),
+                  request=replace(AC.RunRequest(), combat=False, hp_potions=False, seconds=60.0))
+        lab.go()
+        lab.assert_clean_stop("test end")
+        self.assertTrue(lab.run.log_dir.name.startswith("session_")); self.assertTrue((lab.run.log_dir / "summary.json").is_file())
+        self.assertEqual(marked(), names)                               # the detailed input run: nothing deleted
+        run = AR.SmartPatrolRun(lambda: None, GC.Catalog(GC.ROOT), FSOE, FastEStop(), log_root=root, detailed=False)
+        self.addCleanup(run.stop, "test cleanup")
+        run.start(AR.NO_KEY_MODE)
+        run.stop("test end")
+        self.assertTrue(list(root.glob("app_session_*")))               # the no-key run wrote its own evidence
+        self.assertEqual(marked(), names)                               # ... and deleted nothing
+        self.assertFalse(any(isinstance(h, AR._EventsLog) for h in logging.getLogger("msbot").handlers))
+
+    def test_v016_the_stop_line_survives_a_full_events_log(self):
+        """review m-1 / m-3: a standard run whose events.log fills up (warnings) still ends it with its own stop line,
+        from the reserve; the file stays within its cap and the summary names the truncation."""
+        root = tmpdir(self)
+        cap = AR.EVENTS_STOP_RESERVE + 400
+        msbot_log = logging.getLogger("msbot")
+        self.addCleanup(msbot_log.setLevel, msbot_log.level); msbot_log.setLevel(logging.INFO)
+        stop = self.stop_at(4.0)
+
+        def hook(lab):
+            if 2.0 <= lab.g.t < 2.2:
+                for i in range(20):
+                    logging.getLogger("msbot.smart_patrol").warning("v016 filler warning %d %s", i, "z" * 40)
+            stop(lab)
+        lab = Lab(self, FSOE, 1, root=root, detailed=False, hook=hook,
+                  request=replace(AC.RunRequest(), combat=False, hp_potions=False, seconds=60.0))
+        with mock.patch.object(AR, "EVENTS_LOG_CAP", cap):
+            snap = lab.go()
+        lab.assert_clean_stop("test end")
+        p = lab.run.log_dir / AR.EVENTS_LOG
+        self.assertLessEqual(p.stat().st_size, cap)
+        ev = p.read_text(encoding="utf-8")
+        self.assertNotIn("v016 filler warning 19", ev)                  # full: the later lines were dropped
+        self.assertEqual(ev.count('"truncated"'), 1)
+        last = ev.strip().splitlines()[-1]
+        self.assertIn(" STOP ", last); self.assertTrue(last.endswith(f"run: stopped: {snap.stopped_reason}"), last)
+        self.assertTrue(summary(lab.run)["app"]["evidence"]["truncated"][AR.EVENTS_LOG].startswith("byte cap"))
+
+    def test_v016_the_events_log_is_detached_whatever_the_end_raises(self):
+        """review m-2: the call that ends a standard run detaches events.log even when its locked section raises; and a
+        new standard run first detaches (and closes) any events.log handler an earlier run left attached."""
+        msbot_log = logging.getLogger("msbot")
+        mine = lambda: [h for h in msbot_log.handlers if isinstance(h, AR._EventsLog)]   # noqa: E731
+        self.addCleanup(lambda: [msbot_log.removeHandler(h) for h in mine()])
+        request = replace(AC.RunRequest(), combat=False, hp_potions=False, seconds=60.0)
+        lab = Lab(self, FSOE, 1, root=tmpdir(self), detailed=False, request=request)
+        run = lab.run
+        self.addCleanup(run.stop, "test cleanup")
+        run.prepare(AR.INPUT_MODE, engine=lab.eng, resolved=lab.res, rb8=lab.rb8)
+        run._open_events()
+        self.assertEqual(mine(), [run._events])
+        with mock.patch.object(run.engine, "stop_watchdog", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                run._end("test end")
+        self.assertEqual(mine(), []); self.assertTrue(run._done.is_set())
+        stale = AR._EventsLog(tmpdir(self) / AR.EVENTS_LOG)                # an earlier run's handler left attached
+        msbot_log.addHandler(stale)
+        lab2 = Lab(self, FSOE, 1, root=tmpdir(self), detailed=False, request=request)
+        self.addCleanup(lab2.run.stop, "test cleanup")
+        lab2.run.prepare(AR.INPUT_MODE, engine=lab2.eng, resolved=lab2.res, rb8=lab2.rb8)
+        with self.assertLogs("msbot.smart_patrol", "WARNING") as cm:
+            lab2.run._open_events()
+        self.assertIn("still attached", cm.output[0])
+        self.assertEqual(mine(), [lab2.run._events]); self.assertTrue(stale.out.closed)
+        lab2.run.stop("test end")
+        self.assertEqual(mine(), [])
 
 
 if __name__ == "__main__":

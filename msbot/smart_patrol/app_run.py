@@ -95,6 +95,9 @@ RB8_LOG_CAP = 16 * 2**20        # rb8_log.jsonl
 RB8_METRICS_CAP = 32 * 2**20    # the R-B8 recorder's metrics.jsonl
 RB8_SERIES = 30_000             # R-B8 recorder samples kept in RAM per measure (2,400 s x 10 Hz = 24,000)
 RB8_ROWS_MAX = 30_000           # rb8_log statistics rows kept in RAM (one per tick)
+# Review n-6, a known limitation (0.1.6 D-1, up to 300 minutes): these windows (and stage_profile.MAX_SAMPLES) were sized
+# for 40 minutes, so RAM stays bounded but on a long run summary.json's R-B8 and profile statistics cover only about the
+# last 50 / 33 minutes (`logged` < `ticks` shows it). No decision reads them. RAM over 300 minutes is not measured live.
 SUMMARY_RESERVE = 2**20         # summary.json + the recorder's summary.json (both written once, about 12 KB)
 SESSION_MAX_BYTES = SESSION_LOG_CAP + RB8_LOG_CAP + RB8_METRICS_CAP + SUMMARY_RESERVE   # one session, at most
 RUNS_TOTAL_CAP = 2 * 2**30      # the whole runs folder: a Start is refused once one more session might not fit
@@ -110,9 +113,12 @@ RB8_METRICS_PER_MIN = 256 * 2**10       # the R-B8 metrics
 # of THOSE folders within STANDARD_TOTAL_CAP and deletes nothing else.
 STANDARD_PREFIX = "run_"
 STANDARD_MARK = ".msbot_standard_run"   # the marker file, written first in a folder this app created
-STANDARD_MARK_TEXT = "MSFarmBot standard run folder: the app deletes it automatically (newest 30 kept).\n"
+# The marker's exact text (standard_run_size compares it). Version-free (review n-3): no count or bound in it, so a later
+# change of STANDARD_KEEP / STANDARD_TOTAL_CAP never orphans older folders outside the retention.
+STANDARD_MARK_TEXT = "MSFarmBot standard run folder: the app deletes old ones automatically.\n"
 EVENTS_LOG = "events.log"
 EVENTS_LOG_CAP = 2 * 2**20              # events.log: stops, safety events, warnings, potions, level changes, statistics
+EVENTS_STOP_RESERVE = 4 * 2**10         # of it, kept for the run's own stop line (review m-1: it always gets in)
 STANDARD_MAX_BYTES = EVENTS_LOG_CAP + SUMMARY_RESERVE + 4096   # one standard run, at most (+ the marker)
 STANDARD_KEEP = 30                      # standard run folders kept (the new one included)
 STANDARD_TOTAL_CAP = 64 * 2**20         # and their total size (the new one's maximum included)
@@ -217,7 +223,7 @@ def _new_standard_dir(root):
 
 def _standard_stamp(name):
     """(stamp, n) of a standard run folder name run_YYYYmmdd-HHMMSS[_n], or None for any other name."""
-    m = re.fullmatch(re.escape(STANDARD_PREFIX) + r"(\d{8}-\d{6})(?:_(\d{1,3}))?", name)
+    m = re.fullmatch(re.escape(STANDARD_PREFIX) + r"([0-9]{8}-[0-9]{6})(?:_([0-9]{1,3}))?", name)   # ASCII digits
     return None if m is None else (m.group(1), int(m.group(2) or 1))
 
 
@@ -264,13 +270,18 @@ def prune_standard_runs(root, keep=None, total=None):
     except OSError as e:
         log.warning("standard run logs: retention skipped (%s)", e)
         return gone
-    runs.sort(key=lambda r: r[0], reverse=True)               # newest first
+    # Newest first, by the folder names' LOCAL time (review n-4, a known limitation): after a clock change or the end of
+    # daylight saving time a newer folder can sort older and be deleted first. Only standard run logs are affected.
+    runs.sort(key=lambda r: r[0], reverse=True)
     kept, used, full = 0, STANDARD_MAX_BYTES, False
     for _, d, size in runs:
         if not full and kept + 1 < keep and used + size <= total:
             kept += 1; used += size
             continue
         full = True
+        if standard_run_size(d) is None:                        # review n-1: checked again right before the delete
+            log.warning("standard run logs: %s changed since the scan: not deleted", d.name)
+            continue
         try:
             for name in (EVENTS_LOG, "summary.json", STANDARD_MARK):
                 p = d / name
@@ -304,16 +315,29 @@ def events_line(record):
         return False
 
 
+def _clip(text, limit):
+    """`text` cut to at most `limit` UTF-8 bytes (whole characters; "..." marks a cut)."""
+    b = text.encode("utf-8")
+    if len(b) <= limit:
+        return text
+    return b[:max(0, limit - 3)].decode("utf-8", "ignore") + "..."
+
+
 class _EventsLog(logging.Handler):
     """A standard run's events.log (0.1.6 D-3): attached to the "msbot" logger from the run's start to its end,
-    events_line records plus the run's own lines (note), behind ONE byte cap (EVENTS_LOG_CAP; then one truncation
-    line). Thread-safe (the handler's lock); a write error never reaches the caller."""
+    events_line records plus the run's own lines (note), behind ONE byte cap (EVENTS_LOG_CAP). Every line but the run's
+    own stop line stops at the cap minus EVENTS_STOP_RESERVE (then one truncation line); the FIRST stop line
+    (note(level="STOP")) is written from that reserve, clipped to fit, so it always gets in and the file never passes
+    the cap (review m-1). Thread-safe (the handler's lock); a write error never reaches the caller."""
 
     FMT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"
+    STOP = "STOP"
 
     def __init__(self, path, cap=None):
         super().__init__(logging.INFO)
-        self.out = _CappedText(open(path, "w", encoding="utf-8"), EVENTS_LOG_CAP if cap is None else cap, EVENTS_LOG)
+        cap = EVENTS_LOG_CAP if cap is None else int(cap)
+        self.out = _CappedText(open(path, "w", encoding="utf-8"), max(0, cap - EVENTS_STOP_RESERVE), EVENTS_LOG)
+        self._stop_written = False
         self.setFormatter(logging.Formatter(self.FMT))
         self.addFilter(events_line)
 
@@ -331,10 +355,20 @@ class _EventsLog(logging.Handler):
         self._write(line)                               # Handler.handle holds the lock
 
     def note(self, text, level="EVENT"):
-        """one line of the run itself (no logger needed, so it is written whatever the logging level)."""
+        """one line of the run itself (no logger needed, so it is written whatever the logging level). The first STOP
+        line comes from the reserve (always written, clipped to EVENTS_STOP_RESERVE - 256 bytes: the rest of the
+        reserve covers the one truncation line)."""
+        line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {level:<7} run: {text}"
         self.acquire()
         try:
-            self._write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {level:<7} run: {text}")
+            if level == self.STOP and not self._stop_written:
+                self._stop_written = True
+                try:
+                    self.out.write_reserved(_clip(line, EVENTS_STOP_RESERVE - 257) + "\n"); self.out.flush()
+                except Exception:
+                    pass
+            else:
+                self._write(line)
         finally:
             self.release()
 
@@ -390,6 +424,14 @@ class _CappedText:
 
     def final(self):
         self._final = True
+
+    def write_reserved(self, s):
+        """ONE write past the cap, whatever was truncated: the events log's stop line, which its caller bounds by its
+        reserve (_EventsLog). Nothing once closed."""
+        if self.f.closed:
+            return 0
+        self.n += len(s.encode("utf-8"))
+        return self.f.write(s)
 
     def flush(self):
         if not self.f.closed:
@@ -484,9 +526,9 @@ class SmartPatrolRun:
         panel's UI-side safety checks last ran, or None - older than the farm loop's SAFETY_STALE_S stops the run with
         the farm loop's text (FarmLoop parity); profile (optional, measurement only): the perception profile, whose
         character calibration summary.json records (calibration_facts) - nothing else reads it. detailed (0.1.6 D-2):
-        the input run's evidence mode, decided ONCE by the caller at Start (msbot.release.detailed_diagnostics); None =
-        that rule without a saved choice or an administrator account (development detailed, release standard). It
-        never changes while the run lives. The no-key run (development only) always writes the detailed evidence."""
+        the input run's evidence mode, decided ONCE by the caller at Start (msbot.release.detailed_at_start); None =
+        that rule without a saved choice (development detailed, release standard). It never changes while the run
+        lives. The no-key run (development only) always writes the detailed evidence."""
         if detailed is None:
             from ..release import detailed_diagnostics
             detailed = detailed_diagnostics()[0]
@@ -645,16 +687,25 @@ class SmartPatrolRun:
     def _open_events(self):
         """A STANDARD input run with evidence writes events.log (events_line records of the "msbot" logger and the
         run's own notes) from its start to its end; detailed runs and the no-key run write none. A failure is logged and
-        the run goes on without it."""
+        the run goes on without it. Review m-2: an events.log handler still attached to the "msbot" logger (an earlier
+        run whose end failed) is detached and closed first, so it never writes into an old run folder or holds it open."""
         if self.mode != INPUT_MODE or self.detailed or self.log_dir is None or self._events is not None:
             return
+        root = logging.getLogger("msbot")
+        for old in [h for h in root.handlers if isinstance(h, _EventsLog)]:
+            root.removeHandler(old)
+            try:
+                old.close()
+            except Exception:
+                pass
+            log.warning("smart patrol run: an earlier run's events.log was still attached: detached and closed")
         try:
             ev = _EventsLog(self.log_dir / EVENTS_LOG)
         except Exception as e:
             log.warning("smart patrol run: events.log not opened (%s: %s)", type(e).__name__, e)
             return
         self._events = ev
-        logging.getLogger("msbot").addHandler(ev)
+        root.addHandler(ev)
         if self._pruned:
             self._note(f"retention: {len(self._pruned)} old standard run folder(s) deleted")
 
@@ -669,7 +720,8 @@ class SmartPatrolRun:
 
     def _pause_note(self, pause, now):
         """ONE events.log line per guard pause (the executor's paused texts: focus, stale, character missing, HP not
-        readable), written when it ends (a decision, another pause, the run's end) with its length."""
+        readable), written when it ends (a decision, another pause, the run's end) with its length. Review n-7: the
+        caller holds self._tick_lock (decide -> _show, and _end), the one lock for self._pause."""
         old = self._pause
         if old is not None and pause != old[0]:
             self._note(f"guard pause {max(0.0, now - old[1]):.1f} s: {old[0]}", "WARNING")
@@ -959,43 +1011,47 @@ class SmartPatrolRun:
         """Stuck-key Part A: the FIRST step (before waiting for a decision in progress) clears the engine's `accepting`
         flag; after every key is released the stop reason names any key whose release may not have reached the game,
         with the remedy, instead of "all keys released" (input.stop_text: unchanged when nothing is pending), and the
-        pending keys are kept for the summary (unconfirmed_at_stop)."""
+        pending keys are kept for the summary (unconfirmed_at_stop). Review m-2: the call that ends the run ALWAYS
+        detaches events.log and sets the teardown event at its end (outer finally), whatever raised before."""
         from ..farm.input import pending_report, stop_accepting, stop_text
         stop_accepting(self.engine)
-        with self._tick_lock:
-            if self._ended:
-                return
-            self._ended = True
-            self._stop_ev.set()
-            if self.session is not None:
-                if self._slog is not None:
-                    self._slog.final()                  # the session log's end row is always written
-                self.session.stop(why)                  # keeps the session's own first reason; releases every key
-                why = self.session.stopped or why
-            if self.engine is not None:
-                self.engine.stop_watchdog()             # also releases every held key
-            why = stop_text(why, self.engine)           # Level 0: the release claim only with nothing pending
-            self._unconfirmed = pending_report(self.engine)
-            with self._status_lock:
-                if self.status.running:
-                    self.status.running = False; self.status.stopped_reason = why
-        log.info("smart patrol run stopped: %s", why)
-        if self._pause is not None:                     # 0.1.6 D-3: a pause open at the stop, then the stop itself
-            self._pause_note(None, self.clock())
-        self._note(f"stopped: {why}", "STOP")
-        if own and self.notify is not None:             # the run stopped BY ITSELF: the panel's notice (farm parity)
-            try:
-                self.notify(why)
-            except Exception:
-                log.exception("smart patrol stop notice failed")
+        owner = False
         try:
-            if self.mode == INPUT_MODE and self.session is not None:
-                self._teardown(why)                     # after every key is released
-        except Exception:
-            log.exception("smart patrol run teardown failed")
+            with self._tick_lock:
+                if self._ended:
+                    return
+                self._ended = owner = True
+                self._stop_ev.set()
+                if self.session is not None:
+                    if self._slog is not None:
+                        self._slog.final()              # the session log's end row is always written
+                    self.session.stop(why)              # keeps the session's own first reason; releases every key
+                    why = self.session.stopped or why
+                if self.engine is not None:
+                    self.engine.stop_watchdog()         # also releases every held key
+                why = stop_text(why, self.engine)       # Level 0: the release claim only with nothing pending
+                self._unconfirmed = pending_report(self.engine)
+                with self._status_lock:
+                    if self.status.running:
+                        self.status.running = False; self.status.stopped_reason = why
+                if self._pause is not None:             # 0.1.6 D-3: a pause open at the stop (n-7: under this lock)
+                    self._pause_note(None, self.clock())
+            log.info("smart patrol run stopped: %s", why)
+            self._note(f"stopped: {why}", _EventsLog.STOP)      # then the stop itself (always written: its reserve)
+            if own and self.notify is not None:         # the run stopped BY ITSELF: the panel's notice (farm parity)
+                try:
+                    self.notify(why)
+                except Exception:
+                    log.exception("smart patrol stop notice failed")
+            try:
+                if self.mode == INPUT_MODE and self.session is not None:
+                    self._teardown(why)                 # after every key is released
+            except Exception:
+                log.exception("smart patrol run teardown failed")
         finally:
-            self._close_events()                        # 0.1.6 D-3 (idempotent: the teardown closed it already)
-            self._done.set()
+            if owner:
+                self._close_events()                    # 0.1.6 D-3 (idempotent: the teardown closed it already)
+                self._done.set()
 
     def _teardown(self, why):
         """Input mode, after every key was released: the profile, R-B8 stopped and joined, the R-B8 log closed, then

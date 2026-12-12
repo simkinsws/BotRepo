@@ -108,19 +108,6 @@ def _account_reason(provider, running):
     return None
 
 
-def admin_account():
-    """Read only (0.1.6 D-2, msbot.release.detailed_diagnostics): True only when the signed-in account passes V2's OWN
-    account rule for new access (_account_reason, running=False: signed in, the role read from the server is admin,
-    and entitlement allows it as administrator with a fresh server check). False otherwise: no account connected,
-    signed out, not an administrator, not verified, unknown, or any error. Grants nothing and changes no gate."""
-    with _lock:
-        provider = _account
-    try:
-        return _account_reason(provider, False) is None
-    except Exception:
-        return False
-
-
 # ------------------------------------------------------------------ the target window (Windows API)
 def _process_name(hwnd):
     from ..capture import window_process_name

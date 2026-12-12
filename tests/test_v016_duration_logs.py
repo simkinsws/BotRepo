@@ -16,7 +16,6 @@ from unittest import mock
 
 from msbot import diagnostics as D
 from msbot import release as R
-from msbot.account import entitlement as E
 from msbot.config import OWN_APP_KEYS, ConfigStore
 from msbot.farm import lab_verification as LV
 from msbot.settings_model import SPEC
@@ -57,27 +56,74 @@ class TestDuration(unittest.TestCase):
 
 # ------------------------------------------------------------------------------------------------------------ D-2
 class TestDetailedRule(unittest.TestCase):
-    """THE rule, in its order: the saved choice, a development checkout, an administrator account, otherwise off."""
+    """THE rule (owner option 1, 2026-12-12): a development checkout is always detailed; a frozen build (or
+    MSBOT_RELEASE=1) is detailed ONLY with the user's saved On, otherwise standard. No account or role turns it on."""
 
     def test_the_order(self):
         rule = R.detailed_diagnostics
-        self.assertEqual(rule(False, True, env=DEV, frozen=False), (False, "your setting"))   # 1. the choice wins
-        self.assertEqual(rule(True, False, env=REL, frozen=True), (True, "your setting"))
-        self.assertEqual(rule(None, None, env=DEV, frozen=False), (True, "development checkout"))   # 2.
-        self.assertEqual(rule(None, False, env=DEV, frozen=False), (True, "development checkout"))
-        self.assertEqual(rule(None, True, env=REL, frozen=False), (True, "administrator account"))  # 3.
-        self.assertEqual(rule(None, True, env=DEV, frozen=True), (True, "administrator account"))   # frozen = release
-        for admin in (None, False, "admin", 1):                                                     # 4. unknown = off
-            self.assertEqual(rule(None, admin, env=REL, frozen=False), (False, "standard (default)"), admin)
+        for setting in (None, False, True, "x"):                         # 1. development: always on (m-4)
+            self.assertEqual(rule(setting, env=DEV, frozen=False), (True, "development checkout"), setting)
+        for env, frozen in ((REL, False), (DEV, True), (REL, True)):    # 2. MSBOT_RELEASE=1 or frozen = release
+            self.assertEqual(rule(True, env=env, frozen=frozen), (True, "your setting"))
+            self.assertEqual(rule(False, env=env, frozen=frozen), (False, "your setting"))
+            for unknown in (None, "on", 1, {"on": True}):                # never chosen / unreadable: standard
+                self.assertEqual(rule(unknown, env=env, frozen=frozen), (False, "standard (default)"), unknown)
+        self.assertFalse(hasattr(LV, "admin_account"))                   # M-1: no administrator default exists
+
+    def test_the_start_reads_the_rule_once_with_one_log_text(self):
+        st = ConfigStore(tmpdir(self))
+        self.assertEqual(R.detailed_at_start(st, env=REL, frozen=True), (False, "standard run logs (default)"))
+        self.assertEqual(R.detailed_at_start(st, env=DEV, frozen=False), (True, "detailed run logs: on (development "
+                                                                                 "checkout)"))
+        R.save_detailed(st, False)
+        self.assertEqual(R.detailed_at_start(st, env=REL, frozen=True), (False, "standard run logs (your setting)"))
+        self.assertEqual(R.detailed_at_start(st, env=DEV, frozen=False)[0], True)   # a saved Off: ignored there
+        R.save_detailed(st, True)
+        when = json.loads((st.root / "config.json").read_text(encoding="utf-8"))[R.DETAILED_KEY]["time"]
+        self.assertEqual(R.detailed_at_start(st, env=REL, frozen=True),
+                         (True, f"detailed run logs: on (your setting, consented {when})"))
+        st.set_app_value(R.DETAILED_KEY, {"on": True, "consent": "an older text"})    # an old value: no time, valid
+        self.assertEqual(R.detailed_at_start(st, env=REL, frozen=True), (True, "detailed run logs: on (your setting)"))
+        st.set_app_value(R.DETAILED_KEY, {"on": "false"})                 # unreadable: standard, logged once
+        with self.assertLogs("msbot.release", "WARNING") as cm:
+            self.assertEqual(R.detailed_at_start(st, env=REL, frozen=True), (False, "standard run logs (default)"))
+        self.assertEqual(len(cm.output), 1)
+
+    def test_the_consent_text_states_what_the_code_does(self):
+        """The text the Settings page shows before On is saved: per-run text logs in the local data folder, the size
+        per hour (about half the caps' per-minute rates x 60: the measured rates) and at most for a 300-minute run
+        (detailed_max_bytes), never pictures, never deleted by the app, Start refused when the folder is full."""
+        c = R.DETAILED_CONSENT
+        for words in ("every Smart Patrol run", "text logs", "smart_patrol_runs folder", "app's data folder on this PC",
+                      "never pictures", "never deletes them", "Start is refused"):
+            self.assertIn(words, c)
+        self.assertLess(len(c), 2000)                                     # the bridge's argument limit
+        per_hour = 60 * (AR.SESSION_LOG_PER_MIN + AR.RB8_LOG_PER_MIN + AR.RB8_METRICS_PER_MIN) / 1e6   # the caps
+        self.assertIn("About 45 MB per hour", c); self.assertAlmostEqual(per_hour / 2, 45, delta=2)
+        self.assertIn("at most 445 MB for a 300-minute run", c)
+        top = AR.detailed_max_bytes(AC.MAX_SECONDS)
+        self.assertEqual(AC.MAX_SECONDS, 300 * 60)
+        self.assertTrue(440e6 < top <= 445e6, top)
+        self.assertTrue(all(AR.detailed_max_bytes(m * 60) <= top for m in range(1, 301)))   # the longest is the most
+        self.assertIn("within about 2 GB", c); self.assertEqual(AR.RUNS_TOTAL_CAP, 2 * 2**30)
+        root = tmpdir(self)                                               # "Start is refused when ... full": the code
+        with mock.patch.object(AR, "RUNS_TOTAL_CAP", AR.detailed_max_bytes(60) + 10):
+            (root / "session_old").mkdir(); (root / "session_old" / "session.jsonl").write_bytes(b"x" * 11)
+            self.assertFalse(AR.evidence_room(root, detailed=True, seconds=60)[0])
 
     def test_the_saved_choice_needs_its_consent_and_survives_the_controllers_save(self):
+        from msbot.version import VERSION
         self.assertIn(R.DETAILED_KEY, OWN_APP_KEYS)
         st = ConfigStore(tmpdir(self))
         self.assertIsNone(R.load_detailed(st))                              # never chosen
         R.save_detailed(st, True)
         saved = json.loads((st.root / "config.json").read_text(encoding="utf-8"))[R.DETAILED_KEY]
-        self.assertEqual((saved["on"], saved["consent"]), (True, R.DETAILED_CONSENT))
+        self.assertEqual((saved["on"], saved["consent"], saved["version"]), (True, R.DETAILED_CONSENT, VERSION))
+        self.assertRegex(saved["time"], r"^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$")
         self.assertIs(R.load_detailed(st), True)
+        st.set_app_value(R.DETAILED_KEY, {"on": True, "time": "2026-12-12 09:00:00", "consent": "an older text"})
+        self.assertIs(R.load_detailed(st), True)                            # saved before the version: still valid
+        R.save_detailed(st, True)
         st.save_app({"window_title": "MapleStory", R.DETAILED_KEY: {"on": False}})   # a stale controller copy
         self.assertIs(R.load_detailed(st), True)                            # ... never undoes it
         R.save_detailed(st, False)
@@ -93,24 +139,25 @@ class TestDetailedRule(unittest.TestCase):
         with self.assertLogs("msbot.release", "WARNING"):
             self.assertIsNone(R.load_detailed(broken))                      # never raises
 
-    def test_the_administrator_is_the_lab_verifications_own_account_rule(self):
-        self.addCleanup(LV.set_account, None)
-        facts = dict(signed_in=True, verified=True, role="admin", trial_started=None, server_now=None, check_age=1.0,
-                     check_failed=False, running=True)
-        cases = ((None, False), (lambda: E.Facts(**facts), True),
-                 (lambda: E.Facts(**{**facts, "role": "user"}), False),
-                 (lambda: E.Facts(**{**facts, "signed_in": False}), False),
-                 (lambda: E.Facts(**{**facts, "check_failed": True}), False),      # new access: a fresh check needed
-                 (lambda: E.Facts(**{**facts, "check_age": E.FRESH_S + 1}), False),
-                 (lambda: "not facts", False), (mock.Mock(side_effect=RuntimeError("down")), False))
-        for provider, want in cases:
-            LV.set_account(provider)
-            self.assertIs(LV.admin_account(), want, provider)
+    def test_the_choice_is_kept_in_the_data_folders_config_json(self):
+        """Preserved across updates: the choice lives in the per-user data folder's config.json (OWN_APP_KEYS: the
+        controller's own save never rewrites it), which an update never touches - tests/test_update_apply.py
+        (ApplyCase.assert_unchanged: the data folder's config.json unchanged) and tests/test_update_recovery.py
+        (assert_data_kept, also after a rollback). Here: a new store on the same data root (a restart, or the
+        updated version's first start) loads the same choice back."""
+        root = tmpdir(self)
+        R.save_detailed(ConfigStore(root), True)
+        again = ConfigStore(root)
+        self.assertEqual(again.root, root)
+        self.assertIs(R.load_detailed(again), True)
+        self.assertEqual(R.detailed_at_start(again, env=REL, frozen=True)[0], True)
+        R.save_detailed(again, False)
+        self.assertIs(R.load_detailed(ConfigStore(root)), False)
 
     def test_a_run_without_a_decision_uses_the_rule(self):
         args = (lambda: None, None, "100040000", None)
         with mock.patch.dict(os.environ, REL):
-            self.assertIs(AR.SmartPatrolRun(*args).detailed, False)         # release, no admin given: standard
+            self.assertIs(AR.SmartPatrolRun(*args).detailed, False)         # release, no saved choice: standard
             self.assertIs(AR.SmartPatrolRun(*args, detailed=True).detailed, True)
         with mock.patch.dict(os.environ, DEV):
             self.assertIs(AR.SmartPatrolRun(*args).detailed, True)
@@ -134,6 +181,29 @@ class TestStandardRuns(unittest.TestCase):
         self.assertEqual(AR.standard_run_size(d), (d / AR.STANDARD_MARK).stat().st_size)
         self.assertEqual((d / AR.STANDARD_MARK).read_text(encoding="utf-8"), AR.STANDARD_MARK_TEXT)
         self.assertNotEqual(AR._new_standard_dir(root), d)                 # the same second: another folder
+        self.assertNotRegex(AR.STANDARD_MARK_TEXT, r"[0-9]")              # n-3: version-free (no count, no bound)
+
+    def test_the_folder_name_has_ascii_digits_only(self):
+        self.assertEqual(AR._standard_stamp("run_20261201-120000_2"), ("20261201-120000", 2))
+        for name in ("run_٢٠٢٦١٢٠١-120000",      # n-2: Arabic-Indic digits
+                     "run_20261201-12000０", "run_20261201-120000_٢"):         # a full-width zero
+            self.assertIsNone(AR._standard_stamp(name), name)
+
+    def test_a_folder_changed_after_the_scan_is_not_deleted(self):
+        """n-1: each folder is checked again right before its delete; one that no longer passes is kept."""
+        root = tmpdir(self)
+        for i in range(3):
+            standard(root, f"run_20261201-1200{i:02d}")
+        real, seen = AR.standard_run_size, []
+
+        def size(d):                                                        # the oldest changes after the scan
+            seen.append(d.name)
+            return None if d.name == "run_20261201-120000" and seen.count(d.name) > 1 else real(d)
+        with mock.patch.object(AR, "standard_run_size", size), self.assertLogs("msbot.smart_patrol", "WARNING"):
+            gone = AR.prune_standard_runs(root, keep=2)                     # keeps the newest, deletes the rest
+        self.assertEqual(gone, ["run_20261201-120001"])
+        self.assertTrue((root / "run_20261201-120000").is_dir()); self.assertTrue((root / "run_20261201-120002").is_dir())
+        self.assertEqual(seen.count("run_20261201-120000"), 2)
 
     def test_retention_keeps_the_newest_30_including_the_new_one(self):
         root = tmpdir(self)
@@ -244,9 +314,12 @@ class TestEventsLog(unittest.TestCase):
                                                                      name="msbot.farm"),
                record("session statistics (60 s): EXP +10", name="msbot.ui.dashboard_commands"),
                record("CAPTURE_RECOGNITION FAILED window gone", logging.WARNING, "msbot.engine"),
-               record("HP_RECOGNITION FAILED x", logging.ERROR, "msbot.engine"))   # an ERROR is never periodic
+               record("HP_RECOGNITION FAILED x", logging.ERROR, "msbot.engine"),   # an ERROR is never periodic
+               record("HP_RECOGNITION NOT_FOUND ", logging.WARNING, "msbot.engine"),   # n-5: a lost reading is kept
+               record("CHARACTER_RECOGNITION NOT_FOUND ", logging.WARNING, "msbot.engine"))
         no = (record("an info line"), record("attack burst", name="msbot.farm"), record("debug", logging.DEBUG),
-              record("POLL_STATS last 5.0s: polls 150"), record("HP_RECOGNITION NOT_FOUND ", logging.WARNING),
+              record("POLL_STATS last 5.0s: polls 150"), record("MONSTERS_RECOGNITION NOT_FOUND ", logging.WARNING),
+              record("MINIMAP_RECOGNITION FAILED ", logging.WARNING), record("HP_RECOGNITION OK 80"),
               record("MONSTERS_RECOGNITION OK 3"), record("VISION_STATS last 5.0s", logging.WARNING),
               record("potion worked", logging.DEBUG, "msbot.farm"))
         for r in yes:
@@ -255,8 +328,11 @@ class TestEventsLog(unittest.TestCase):
             self.assertFalse(AR.events_line(r), r.msg)
 
     def test_one_byte_cap_and_the_runs_own_notes(self):
+        """m-1: ordinary lines stop at the cap minus EVENTS_STOP_RESERVE (then ONE truncation line); the run's first
+        STOP line still gets in from the reserve, and the file never passes the cap."""
         p = tmpdir(self) / AR.EVENTS_LOG
-        h = AR._EventsLog(p, cap=600)
+        cap = AR.EVENTS_STOP_RESERVE + 600
+        h = AR._EventsLog(p, cap=cap)
         lg = logging.getLogger("msbot.test_v016_events"); lg.setLevel(logging.INFO); lg.propagate = False
         lg.addHandler(h); self.addCleanup(lg.removeHandler, h)
         h.note("started")
@@ -264,13 +340,31 @@ class TestEventsLog(unittest.TestCase):
         lg.warning("first warning")
         for i in range(50):
             lg.warning("filler %d %s", i, "x" * 20)
-        h.note("stopped: never past the cap")
+        h.note("a guard pause after the cap", "WARNING")                    # an ordinary note: dropped
+        h.note("stopped: kept by its reserve", "STOP")
+        h.note("stopped: a second one", "STOP")                             # only the first uses the reserve
         self.assertTrue(h.truncated.startswith("byte cap 600"))
         h.close(); h.close()                                                # idempotent
         text = p.read_text(encoding="utf-8")
         self.assertIn("run: started", text); self.assertIn("first warning", text); self.assertNotIn("routine", text)
+        self.assertNotIn("after the cap", text); self.assertNotIn("a second one", text)
         self.assertEqual(text.count('"truncated"'), 1)
-        self.assertLessEqual(len(text.encode("utf-8")), 600 + 200)          # + the one truncation line
+        last = text.strip().splitlines()[-1]
+        self.assertIn(" STOP ", last); self.assertTrue(last.endswith("run: stopped: kept by its reserve"), last)
+        self.assertLessEqual(len(text.encode("utf-8")), cap)                # the reserve included: never past the cap
+
+    def test_a_long_stop_line_is_clipped_to_the_reserve(self):
+        p = tmpdir(self) / AR.EVENTS_LOG
+        cap = AR.EVENTS_STOP_RESERVE + 200
+        h = AR._EventsLog(p, cap=cap)
+        for i in range(20):
+            h.note(f"filler {i} " + "y" * 30)
+        h.note("stopped: " + "é" * 5000, "STOP")                      # 10,000 bytes: clipped, whole characters
+        h.close()
+        b = p.read_bytes()
+        self.assertLessEqual(len(b), cap)
+        last = b.decode("utf-8").strip().splitlines()[-1]
+        self.assertIn("run: stopped: ", last); self.assertTrue(last.endswith("..."), last[-20:])
 
 
 class TestMsbotLogFilter(unittest.TestCase):
@@ -280,10 +374,15 @@ class TestMsbotLogFilter(unittest.TestCase):
     def test_standard_mode_drops_only_the_periodic_lines(self):
         f = D.PeriodicFilter()
         periodic = (record("POLL_STATS last 5.0s"), record("VISION_STATS last 5.0s"), record("MONSTER_STATS last 5.0s"),
-                    record("CHARACTER_RECOGNITION OK "), record("HP_RECOGNITION NOT_FOUND ", logging.WARNING),
-                    record("MP_RECOGNITION OK "), record("MARKER_RECOGNITION FAILED x", logging.WARNING),
-                    record("MINIMAP_RECOGNITION OK "), record("MONSTERS_RECOGNITION OK 2"))
+                    record("POLL_STATS slow", logging.WARNING),
+                    record("CHARACTER_RECOGNITION OK "), record("HP_RECOGNITION OK 80"), record("MARKER_RECOGNITION OK "),
+                    record("MP_RECOGNITION OK "), record("MINIMAP_RECOGNITION OK "), record("MONSTERS_RECOGNITION OK 2"),
+                    record("MINIMAP_RECOGNITION NOT_FOUND ", logging.WARNING),
+                    record("MONSTERS_RECOGNITION FAILED x", logging.WARNING))
         kept = (record("CAPTURE_RECOGNITION FAILED window gone", logging.WARNING),     # the capture's own state
+                record("CHARACTER_RECOGNITION NOT_FOUND ", logging.WARNING),          # n-5: a lost reading, on change
+                record("HP_RECOGNITION NOT_FOUND ", logging.WARNING), record("MP_RECOGNITION FAILED x", logging.WARNING),
+                record("MARKER_RECOGNITION FAILED x", logging.WARNING),
                 record("HP_RECOGNITION FAILED", logging.ERROR), record("POLL_STATS broke", logging.ERROR),
                 record("POLL_STATS boom", logging.CRITICAL), record("smart patrol run stopped: HP 20% below 30%"),
                 record("SAFETY CHECKS DELAYED", logging.WARNING), record("LIE DETECTOR on screen", logging.ERROR),

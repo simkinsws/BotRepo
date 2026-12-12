@@ -135,7 +135,7 @@ function Rb8Row({ on, r }: { on: boolean; r: any }) {
    result). Text logs only, never pictures. Switching on asks for the app's consent text first; refused while running
    (a run keeps the logs it started with). Existing components only (Switch, ReplyNote). */
 export const DIAG_WHY: Record<string, string> = { "your setting": "your setting", "development checkout": "development copy",
-  "administrator account": "administrator account", "standard (default)": "default" };
+  "standard (default)": "default" };
 export function diagnosticsText(g: any): string {
   if (!g || typeof g.on !== "boolean") return "Shown after the app reports it";
   return `${g.on ? "On" : "Off"} (${DIAG_WHY[g.why] ?? g.why})`;

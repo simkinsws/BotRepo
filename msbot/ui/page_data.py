@@ -173,7 +173,6 @@ class PageData:
         NEXT Start uses by msbot.release.detailed_diagnostics ("on", "why"), the consent text the switch asks for, and
         whether a run is going (it keeps the mode it started with). None when it cannot be read."""
         from .. import release
-        from ..farm import lab_verification
         try:
             c = self.w.classic
             f = c.store.root / "config.json"
@@ -184,7 +183,7 @@ class PageData:
             if getattr(self, "_diag_key", ()) != key:             # config.json read again only when it changed
                 self._diag_key, self._diag_setting = key, release.load_detailed(c.store)
             setting = self._diag_setting
-            on, why = release.detailed_diagnostics(setting, lab_verification.admin_account())
+            on, why = release.detailed_diagnostics(setting)
             loop = c.farm.loop
             return {"on": on, "why": why, "setting": setting, "consent": release.DETAILED_CONSENT,
                     "running": bool(loop is not None and loop.snapshot().running)}

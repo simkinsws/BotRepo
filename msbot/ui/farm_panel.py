@@ -1416,18 +1416,17 @@ class FarmPanel(QGroupBox):
         return f"Smart Patrol could not start ({step}: {type(e).__name__}: {e}). No input is sent."
 
     def _sp_detailed(self):
-        """0.1.6 D-2: the Smart Patrol input run's evidence mode, read ONCE per Start by THE rule
-        (msbot.release.detailed_diagnostics): the saved choice (Settings) first, then a development checkout, then an
-        administrator account (the lab verification's existing account check; unknown = not one), else standard. A
-        failure here gives standard (never detailed logs without a reason)."""
+        """0.1.6 D-2 (owner option 1): the Smart Patrol input run's evidence mode, read ONCE per Start by THE rule
+        (msbot.release.detailed_at_start: a development checkout always detailed; a frozen build detailed only when the
+        user switched it on in Settings with the recorded consent, else standard). ONE log line names the mode and its
+        reason. A failure here gives standard (never detailed logs without a reason)."""
         try:
-            on, why = release.detailed_diagnostics(release.load_detailed(self.main.store),
-                                                   lab_verification.admin_account())
+            on, text = release.detailed_at_start(self.main.store)
         except Exception as e:
             log.exception("Smart Patrol run logs: the mode could not be read")
-            on, why = False, f"the mode could not be read ({type(e).__name__})"
-        log.info("Smart Patrol run logs: %s (%s)", "detailed" if on else "standard", why)
-        return bool(on)
+            on, text = False, f"standard run logs (the mode could not be read: {type(e).__name__})"
+        log.info("Smart Patrol run: %s", text)
+        return on is True
 
     def _start_smart_patrol(self, w, src, hwnd_gate):
         """F-13 completion: the start chain of the Smart Patrol run WITH GAME INPUT after the window source, the lab

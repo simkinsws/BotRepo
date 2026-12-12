@@ -449,7 +449,7 @@ class TestReleaseWritesNoImage(unittest.TestCase):
                     calls.append(name), real(*a, **k))[1])(real, name)))
             self.assertFalse(release.may_write_screen_images())
             rows, _, s, root = decided(self, (0.0, 0.1, 0.2), profile=calibrated_profile(),
-                                       detailed=True)                 # 0.1.6 D-2: the detailed (administrator) run
+                                       detailed=True)                 # 0.1.6 D-2: a detailed run (switched on)
         self.assertEqual(calls, [])                                                   # no image call
         self.assertEqual(len(rows), 3); self.assertIn("obs_age_ms", rows[0])
         self.assertEqual(s["app"]["calibration"]["head_left"], "10x8")              # sizes only

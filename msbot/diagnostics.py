@@ -27,20 +27,28 @@ class _QueueHandler(logging.Handler):
 # the 5 s measurement lines and the recognition components' state-change lines (the vision worker logs every change of
 # the character / monster / minimap / marker / HP / MP reading: INFO when it reads, WARNING when it does not). Never an
 # ERROR, never another WARNING (safety, stops, errors), never the capture's own state, never another line.
+# Review n-5: the CHARACTER / MARKER / HP / MP state-change WARNING lines (that reading was lost) are KEPT in the standard
+# mode too: logged only on change, they are the text context before a character-lost or HP-unreadable pause or stop.
 PERIODIC_PREFIXES = ("POLL_STATS ", "VISION_STATS ", "MONSTER_STATS ")
 PERIODIC_RECOGNITION = re.compile(r"(?:CHARACTER|MONSTERS|MINIMAP|MARKER|HP|MP)_RECOGNITION ")
+KEPT_RECOGNITION_WARNINGS = re.compile(r"(?:CHARACTER|MARKER|HP|MP)_RECOGNITION ")
 _log_mode = {"detailed": True}       # set_detailed_log; setup_logging starts it from the configuration
 
 
 def periodic_line(record):
-    """True for a periodic diagnostic line (PERIODIC_PREFIXES, PERIODIC_RECOGNITION) at INFO or WARNING."""
+    """True for a periodic diagnostic line at INFO or WARNING: PERIODIC_PREFIXES, and PERIODIC_RECOGNITION except a
+    KEPT_RECOGNITION_WARNINGS line at WARNING."""
     if record.levelno > logging.WARNING:
         return False
     try:
         msg = record.getMessage()
     except Exception:
         return False
-    return msg.startswith(PERIODIC_PREFIXES) or PERIODIC_RECOGNITION.match(msg) is not None
+    if msg.startswith(PERIODIC_PREFIXES):
+        return True
+    if PERIODIC_RECOGNITION.match(msg) is None:
+        return False
+    return not (record.levelno >= logging.WARNING and KEPT_RECOGNITION_WARNINGS.match(msg) is not None)
 
 
 class PeriodicFilter(logging.Filter):
