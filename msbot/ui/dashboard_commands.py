@@ -16,7 +16,11 @@ timer on the UI thread every FEED_MS:
 - the HP / MP regions follow the controller's profile (DashboardStats.vitals), so a recalibration applies at once;
 - channel "dash": the full state (payload()), at most once per PUSH_S and only while a map is open (phase "main"). A
   snapshot that cannot be taken or sent is skipped (logged once), never raised.
-Never a key, never a disk write, no frame kept: the provider's guarantees, and nothing here adds a reference.
+Never a key, never a disk write of its own, no frame kept: the provider's guarantees, and nothing here adds a reference.
+0.1.6 settings (A4): the session's figures go to the app's EXISTING log (logger "msbot", msbot.diagnostics.setup_logging:
+a RotatingFileHandler on msbot.log, 2,000,000 bytes x 3 backups - size-bounded) as ONE INFO line when the farm session's
+statistics stop (the run stopped, the map changed, a new run replaced it, the shell closed) and one every LOG_S while it
+runs: the snapshot's own figures unchanged (stats_line; None stays None, nothing rounded or composed).
 
 Channel "dash" (schema 1), JSON-safe (None for unknown or a non-finite number, lists for ranges):
   {schema, state: "idle"|"running"|"stopped", session_s, hp_pct, mp_pct, hp_status, mp_status (Status names or null),
@@ -76,6 +80,9 @@ INPUT_MODE = "smart_patrol"   # msbot.smart_patrol.app_run.INPUT_MODE (not impor
 FEED_MS = 250          # the timer period: frames fed at about 4 Hz (the provider reads the status bar at most ~3 Hz and
                        # needs >= 1 Hz), the farm state polled; the same period as the shell's session tick
 PUSH_S = 1.0           # at most one "dash" push per second
+LOG_S = 60.0           # 0.1.6 settings (A4): one INFO line of the running session's figures per minute
+LOG_FIGURES = ("session_s", "exp_gained", "exp_gained_range", "partial", "levels_gained", "levels_gained_min",
+               "exp_per_hour", "exp_per_hour_range", "level", "exp_pct")
 
 
 def _num(v):
@@ -130,6 +137,12 @@ def resources_payload(on, reading=None):
             "cpu_pct": _num(r.get("cpu_pct")) if on else None, "ram_mb": _num(r.get("ram_mb")) if on else None,
             "processes": _num(r.get("processes")) if on else None, "cpus": _num(r.get("cpus")) if on else None,
             "interval_s": RESOURCE_INTERVAL_S, "reason": (str(r["reason"]) if on and r.get("reason") else None)}
+
+
+def stats_line(s, what):
+    """0.1.6 settings (A4): the log line of one DashboardSnapshot - `what` ("running" / "stopped" / ...) and LOG_FIGURES
+    exactly as the snapshot holds them (repr: None stays None, a range stays its tuple, nothing rounded)."""
+    return f"session statistics ({what}): " + ", ".join(f"{k}={getattr(s, k)!r}" for k in LOG_FIGURES)
 
 
 def payload(s, seq=0, wall_ms=None, run=(None, None)):
@@ -244,6 +257,7 @@ class Dashboard:
         self.farming = False
         self._fed = None               # frame id of the last frame given to the provider (no frame is kept)
         self._pushed = None            # clock time of the last push
+        self._log_at = None            # A4: clock time of the next running-session log line
         self.errors, self._logged = 0, False
         self.ticker = (ticker or _qt_ticker)(self.tick)
         self.ticker.start(FEED_MS)
@@ -254,7 +268,9 @@ class Dashboard:
         if self.ticker is not None:
             self.ticker.stop(); self.ticker = None
         if self.stats is not None and self.farming:
-            self.stats.stop(self.clock())
+            now = self.clock()
+            self.stats.stop(now)
+            self._log_stats(now, "stopped")
         self.farming = False
 
     # ------------------------------------------------------------------ the timer
@@ -267,6 +283,9 @@ class Dashboard:
                 return
             if self.farming:
                 self._feed()
+                if self._log_at is not None and now >= self._log_at:
+                    self._log_at = now + LOG_S
+                    self._log_stats(now, "running")
             if self._pushed is None or now - self._pushed >= PUSH_S:
                 self._push(now)
             self._push_resources()
@@ -299,13 +318,23 @@ class Dashboard:
             self._logged = True
             log.exception("%s (counted, the figures stay as they are)", what)
 
+    def _log_stats(self, now, what):
+        """A4: one INFO line of the session's figures (stats_line) to the app's log. Never raises (a failure is counted
+        as any other, and the figures stay as they are)."""
+        try:
+            log.info(stats_line(self.stats.snapshot(now), what))
+        except Exception:
+            self._failed("dashboard statistics could not be logged")
+
     def _sync(self, now):
         """Follow the open map and its farm session."""
         c = self.ctx.controller
         if c is not self.controller:              # Change map (or closed): a new session object for the new map
             if self.stats is not None and self.farming:
                 self.stats.stop(now)
+                self._log_stats(now, "stopped")
             self.controller, self._loop, self.farming, self._fed, self._pushed = c, None, False, None, None
+            self._log_at = None
             self.stats = self.factory(_vitals(c)) if c is not None else None
         if c is None:
             return
@@ -315,11 +344,14 @@ class Dashboard:
         except Exception:                         # unknown farm state: no change
             return
         if running and (not self.farming or loop is not self._loop):
+            if self.farming:                      # a new run replaced the one the session followed: its last figures
+                self._log_stats(now, "ended, a new run started")
             self.stats.start(now)
-            self.farming, self._loop, self._fed = True, loop, None
+            self.farming, self._loop, self._fed, self._log_at = True, loop, None, now + LOG_S
         elif not running and self.farming:
             self.stats.stop(now)
-            self.farming = False
+            self.farming, self._log_at = False, None
+            self._log_stats(now, "stopped")
 
     def _feed(self):
         v = _vitals(self.controller)

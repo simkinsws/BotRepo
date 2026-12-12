@@ -560,6 +560,76 @@ class TestCommands(unittest.TestCase):
         self.assertEqual((p["state"], p["unknown"], p["session_s"], p["exp"]), ("idle", True, None, None))
 
 
+class TestSessionLog(unittest.TestCase):
+    """0.1.6 settings (A4): the session's figures in the app's existing log (logger msbot.ui.dashboard_commands, under
+    "msbot": msbot.diagnostics.setup_logging's size-bounded RotatingFileHandler) - one INFO line when the session's
+    statistics stop and one every LOG_S while it runs, the snapshot's own figures unchanged."""
+
+    def lines(self, cm):
+        return [r.getMessage() for r in cm.records if r.name == DC.log.name and r.levelname == "INFO"]
+
+    def test_one_line_a_minute_while_running_and_one_at_the_stop_with_the_snapshots_figures(self):
+        r = Rig(farming=True)
+        with self.assertLogs(DC.log, "INFO") as cm:
+            r.step(value=(1000, 1000, 50))
+            for _ in range(int(DC.LOG_S / 0.5) - 2):                       # just under a minute: nothing yet
+                r.step(frame=False)
+            DC.log.info("marker")                                           # (assertLogs needs one record)
+            self.assertEqual(self.lines(cm), ["marker"])
+            r.step(frame=False); r.step(value=(1500, 1500, 50))             # a minute after the start
+            running = self.lines(cm)[1:]
+            self.assertEqual(len(running), 1)
+            self.assertEqual(running[0], DC.stats_line(r.d.stats.snapshot(r.d._log_at - DC.LOG_S), "running"))
+            for _ in range(10):
+                r.step(frame=False)
+            self.assertEqual(len(self.lines(cm)), 2)                       # not again within the minute
+            r.c.farm.loop.running = False
+            r.step(frame=False)
+            stopped = self.lines(cm)[2:]
+        s = r.snap()
+        self.assertEqual(stopped, [DC.stats_line(s, "stopped")])
+        self.assertTrue(stopped[0].startswith("session statistics (stopped): session_s="), stopped)
+        for k in DC.LOG_FIGURES:
+            self.assertIn(f"{k}={getattr(s, k)!r}", stopped[0])
+        self.assertEqual(r.d.errors, 0)
+
+    def test_unknown_figures_stay_none(self):
+        r = Rig(farming=True)
+        r.step(frame=False)
+        with self.assertLogs(DC.log, "INFO") as cm:
+            r.c.farm.loop.running = False
+            r.step(frame=False)
+        line, = self.lines(cm)
+        for k in ("exp_gained", "exp_gained_range", "levels_gained", "exp_per_hour", "level", "exp_pct"):
+            self.assertIn(f"{k}=None", line)
+
+    def test_every_end_of_a_session_logs_once_and_nothing_while_not_farming(self):
+        r = Rig()
+        with self.assertNoLogs(DC.log, "INFO"):
+            for _ in range(300):
+                r.step(frame=False)                                         # not farming: no line, ever
+        r.c.farm.loop.running = True
+        r.step(value=(1000, 1000, 50))
+        with self.assertLogs(DC.log, "INFO") as cm:
+            r.c.farm.loop = Loop(running=True)                              # a new run replaced it
+            r.step(frame=False)
+            r.c = r.ctx.controller = Controller(); r.c.farm.loop.running = True   # Change map while farming
+            r.clock.t += 0.25; r.d.tick()
+            r.d.close()                                                     # the shell closes while farming
+        self.assertEqual([ln.split(":")[0] for ln in self.lines(cm)],
+                         ["session statistics (ended, a new run started)", "session statistics (stopped)",
+                          "session statistics (stopped)"])
+
+    def test_a_snapshot_that_cannot_be_taken_is_counted_never_raised(self):
+        r = Rig(farming=True)
+        r.step(value=(1000, 1000, 50))
+        r.c.farm.loop.running = False
+        with mock.patch.object(r.d.stats, "snapshot", side_effect=RuntimeError("x")), \
+                self.assertLogs(DC.log, "ERROR"):
+            r.step(frame=False)
+        self.assertGreaterEqual(r.d.errors, 1); self.assertFalse(r.d.farming)       # counted, the stop done
+
+
 class TestPrivacyAndInput(unittest.TestCase):
     def test_no_frame_is_kept(self):
         r = Rig(farming=True)
