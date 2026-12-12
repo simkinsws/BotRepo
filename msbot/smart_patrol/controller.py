@@ -744,6 +744,8 @@ class Controller:
                               standing=standing)             # M1: a standing character's sample is valid at a rope
         self.snap = P.finalize(sn, obs, offset, loc)         # M3.1: sensing validity, set ONCE per tick, here
         valid = self._valid_tick()
+        if self.jattack is not None:                         # 0.1.6 R2: a landing jump attack's unexplained-landing
+            self.jattack.watch(self, loc, now)               # safeguard (jump_attack.py; never a key)
         self.stance = None if self.stance == ("stand", None) and not valid else self.stance
         ep = self.episode                                    # M1: every tick feeds the Response of a rung, also after
         if ep is not None and ep.resp is not None:           # its release (the marker trails the character)
