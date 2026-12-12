@@ -158,7 +158,8 @@ class FiveHours:
     character is between 20 % and 90 % of its level (no level-up hides inside an event, a death is decided at once),
     neither starts nor ends within 8 s of a check (a check never falls on an edge of the GAP_MAX_S rules), and a focus
     pause starts 1.5 s or more after the last kill (its value confirmed before the game goes away):
-    - short unread stretches (the EXP text not read while the bot fights): 0.5-4 s every 5 min, <= GAP_MAX_S: exact;
+    - short unread stretches (the EXP text not read while the bot fights): 0.5-4 s, <= GAP_MAX_S: exact. One is
+      scheduled every 5 min; one that cannot start within a minute of its time is dropped (42 of 59 happen);
     - focus pauses (the game not in front: frame None, the bot sends nothing): EXP unchanged unless scripted;
     - deaths (need / 10, as in Cosmic: LEVELUP_DROP_H) while the bot runs: no kill 6.5 s before or 8 s after (the
       respawn)."""
@@ -178,6 +179,7 @@ class FiveHours:
         self.away = None                                  # (since, until): the game not in front
         self.menu = None                                  # (since, until): the EXP text covered, the bot fighting
         self.unread_until = -1.0
+        self.unread_n = 0                                 # short unread stretches that happened
         self.death_due = False
         self.free_from = 0.0                              # events are at least 10 s apart (never merged)
         self.timed = []                                   # (t, "kill" | "death") inside the current pause
@@ -210,6 +212,7 @@ class FiveHours:
         self.free_from = t + n + 10.0
         if kind == "unread":
             self.unread_until = t + n
+            self.unread_n += 1
         elif kind == "menu":
             self.menu = (t, t + n)
             self.breaks_from = self.breaks_from or t + n
@@ -301,6 +304,7 @@ class TestFiveHourSession(unittest.TestCase):
             tracemalloc.stop()
         s = host.snap()
         self.assertEqual([e for e in sim.pending if e[1] != "unread"], [])     # every scripted event happened
+        self.assertGreaterEqual(sim.unread_n, 30)
         self.assertEqual(s.session_s, 5 * HOUR)
         self.assertTrue(53_900 <= s.exp_reads <= 54_100, s.exp_reads)
         self.assertGreaterEqual(ch.ups, 10)
@@ -313,9 +317,9 @@ class TestFiveHourSession(unittest.TestCase):
         self.assertLessEqual(grown, 1024, f"the provider's traced memory grew {grown} bytes from hour 1 to hour 5")
         per_hour = [float(np.median(tick_ms[h * int(HOUR / FEED_S):(h + 1) * int(HOUR / FEED_S)])) for h in range(5)]
         self.assertLess(per_hour[4], 2 * per_hour[0] + 0.05, per_hour)
-        print(f"\n5 h: {ch.ups} level-ups, gross {ch.gross:,}, shown at least {lo:,} (a death in a pause hid "
-              f"{sim.hidden}); widest range before the first break {width}; reads {s.exp_reads:,}; the provider's "
-              f"traced memory hour 1 -> 5 {grown:+d} bytes ({mem[HOUR]:,} at hour 1); median ms per tick by hour "
+        print(f"\n5 h: {ch.ups} level-ups, {sim.unread_n} short unread stretches, gross {ch.gross:,}, shown at least "
+              f"{lo:,} (a death in a pause hid {sim.hidden}); widest range before the first break {width}; reads "
+              f"{s.exp_reads:,}; the provider's traced memory hour 1 -> 5 {grown:+d} bytes ({mem[HOUR]:,} at hour 1); median ms per tick by hour "
               f"{', '.join(f'{m:.4f}' for m in per_hour)} (traced)", file=sys.stderr)
 
 
