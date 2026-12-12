@@ -7,11 +7,13 @@ game is NOT in front given as None (the host's B2 rule). Readings come from a st
 (gross EXP, level-ups), so every figure can be checked against it:
 - the owner's example: 200,000 EXP in hour 1 + 220,000 in hour 2 -> 420,000 exact, 210,000 per hour, 2 h; with
   level-ups the same session is a narrow range that holds 420,000 (the readings do not pin a requirement exactly);
-- a scripted 5-hour session: 12 level-ups, deaths, short unread stretches (<= GAP_MAX_S: exact), focus pauses with
+- a scripted 5-hour session, the game in front only 6 s after Start (owner decision O-1: the first reading is the
+  baseline, exact from there): level-ups, deaths, short unread stretches (<= GAP_MAX_S: exact), focus pauses with
   nothing changing (temporarily "at least", exact again on the next read), and the breaks that really happen: a kill
-  landing after the focus pause began, a death while paused, a menu over the status bar while fighting, and a kill +
-  death in one pause (the only EXP the lower bound misses beyond the few EXP a level-up's requirement leaves open).
-  After a break the EXP stays "at least" for the session; the level count stays exact where the EXP proves it;
+  landing after the focus pause began, a death while paused, a menu over the status bar while fighting, a kill +
+  death in one pause, and a level-up while paused (the EXP the lower bound misses, beyond the few EXP a level-up's
+  requirement leaves open). After a break the EXP stays "at least" for the session; the level count stays exact
+  where the EXP proves it, and unknown from the hidden level-up on;
 - bounded state: no growth of the provider's traced memory from hour 1 to hour 5, a flat cost per update.
 The tracker's stated assumptions (S1-S6, msbot/perception/stats.py) hold in these sessions; they are synthetic, not
 recorded (no recorded session is longer than 30 minutes)."""
@@ -153,19 +155,24 @@ class TestOwnerExample(unittest.TestCase):
 
 
 class FiveHours:
-    """A scripted 5-hour session from level 35 (need 60,000, +6 % per level). The bot kills every 2.2-3.8 s for
-    150-260 EXP (about 225,000 EXP/hour), never on a check or in the 1.5 s before it. A scripted event waits until the
-    character is between 20 % and 90 % of its level (no level-up hides inside an event, a death is decided at once),
-    neither starts nor ends within 8 s of a check (a check never falls on an edge of the GAP_MAX_S rules), and a focus
-    pause starts 1.5 s or more after the last kill (its value confirmed before the game goes away):
+    """A scripted 5-hour session from level 35 (need 60,000, +6 % per level). The game comes to the front 6 s after
+    Start (owner decision O-1: the first reading is the baseline, the figures exact from it). The bot kills every
+    2.2-3.8 s for 150-260 EXP (about 225,000 EXP/hour), never on a check or in the 1.5 s before it. A scripted event
+    waits until the character is between 20 % and 90 % of its level (no level-up hides inside an event, a death is
+    decided at once; except the level-up pause), neither starts nor ends within 8 s of a check (a check never falls on
+    an edge of the GAP_MAX_S rules), and a focus pause starts 1.5 s or more after the last kill (its value confirmed
+    before the game goes away):
     - short unread stretches (the EXP text not read while the bot fights): 0.5-4 s, <= GAP_MAX_S: exact. One is
-      scheduled every 5 min; one that cannot start within a minute of its time is dropped (42 of 59 happen);
-    - focus pauses (the game not in front: frame None, the bot sends nothing): EXP unchanged unless scripted;
+      scheduled every 5 min; one that cannot start within a minute of its time is dropped;
+    - focus pauses (the game not in front: frame None, the bot sends nothing): EXP unchanged unless scripted. The last
+      one hides a level-up (review MINOR-1 c: a gain of over a whole level lands while the game is away; the step
+      after it is a fall): the levels are unknown from then on;
     - deaths (need / 10, as in Cosmic: LEVELUP_DROP_H) while the bot runs: no kill 6.5 s before or 8 s after (the
       respawn)."""
 
+    AWAY_AT_START = 6.0
     PAUSES = [(1190, 30, None), (3000, 4, None), (4990, 600, None), (8000, 20, "kill"), (11000, 45, "death"),
-              (16000, 40, "kill+death"), (17000, 100, None)]
+              (16000, 40, "kill+death"), (17000, 100, None), (17200, 30, "level-up")]
     MENU = (14000, 30)                                    # a menu over the status bar while the bot fights: a break
     DEATHS = (2500, 12700)
 
@@ -176,17 +183,19 @@ class FiveHours:
         events = [(t, "pause", (n, what)) for t, n, what in self.PAUSES] + [(self.MENU[0], "menu", (self.MENU[1],))]
         events += [(t, "death", ()) for t in self.DEATHS] + [(300.0 * m + 37, "unread", ()) for m in range(1, 60)]
         self.pending = sorted(events, key=lambda e: e[0])
-        self.away = None                                  # (since, until): the game not in front
+        self.away = (0.0, self.AWAY_AT_START)             # (since, until): the game not in front
         self.menu = None                                  # (since, until): the EXP text covered, the bot fighting
         self.unread_until = -1.0
         self.unread_n = 0                                 # short unread stretches that happened
         self.death_due = False
         self.free_from = 0.0                              # events are at least 10 s apart (never merged)
         self.timed = []                                   # (t, "kill" | "death") inside the current pause
-        self.next_kill, self.last_kill, self.quiet_until = 2.0, -99.0, -1.0
+        self.next_kill, self.last_kill, self.quiet_until = self.AWAY_AT_START + 1.0, -99.0, -1.0
         self.breaks_from = None                           # the first break ends here: lower bounds from then on
+        self.levels_from = None                           # the hidden level-up's pause ends here: levels unknown
         self.paused_gain = 0                              # gross EXP gained in the current pause
         self.hidden = 0                                   # gross EXP a death took back inside an unread stretch
+        self.hidden_up = 0                                # gross EXP of the level-up hidden in a pause
 
     @staticmethod
     def near_check(t, margin=8.0):
@@ -199,10 +208,11 @@ class FiveHours:
     def start_event(self, t):
         while self.pending and self.pending[0][1] == "unread" and self.pending[0][0] < t - CHECK_S:
             self.pending.pop(0)                           # a short unread stretch long overdue (a pause took its time)
-        if not self.pending or self.pending[0][0] > t or self.busy(t) or t < self.free_from \
-                or not 2000 <= self.ch.pct_h <= 9000:
+        if not self.pending or self.pending[0][0] > t or self.busy(t) or t < self.free_from:
             return
         _, kind, arg = self.pending[0]
+        if not (kind == "pause" and arg[1] == "level-up" or 2000 <= self.ch.pct_h <= 9000):
+            return
         n = float(self.rng.uniform(0.5, 4.0)) if kind == "unread" else (arg[0] if arg else 0.0)
         if self.near_check(t) or self.near_check(t + n):
             return
@@ -228,6 +238,9 @@ class FiveHours:
                 self.timed.append((t + 0.5, "kill"))      # the bot's last attack lands after the pause began
             if what in ("death", "kill+death"):
                 self.timed.append((t + n / 2, "death"))   # monsters keep hitting the paused character
+            if what == "level-up":
+                self.levels_from = t + n
+                self.timed.append((t + n / 2, "level-up"))    # a gain across the level's end, hidden by the pause
 
     def tick(self):
         t = self.host.t
@@ -238,6 +251,9 @@ class FiveHours:
             if what == "kill":
                 self.ch.kill(200)
                 self.paused_gain += 200
+            elif what == "level-up":                      # the rest of the level + 300: 300 [~0.2%] at the next one
+                self.hidden_up = self.ch.need(self.ch.level) - self.ch.exp + 300
+                self.ch.kill(self.hidden_up)
             else:
                 before = self.ch.exp
                 self.ch.die()
@@ -273,7 +289,8 @@ class TestFiveHourSession(unittest.TestCase):
         host, ch = sim.host, sim.ch
         n = int(5 * HOUR / FEED_S) + 1
         tick_ms = np.zeros(n)                             # preallocated: the harness adds nothing while traced
-        mem, width = {}, 0
+        lows = np.zeros(int(5 * HOUR / CHECK_S) + 1, np.int64)
+        mem, width, levels_lost = {}, 0, 0
         tracemalloc.start()
         try:
             for k in range(n):
@@ -285,17 +302,21 @@ class TestFiveHourSession(unittest.TestCase):
                     continue
                 s = host.snap()
                 where = f"t={t:.0f} s"
-                if t == 0:                                # one read so far: nothing confirmed yet, all unknown
+                if t == 0:                                # the game not in front yet: nothing read, all unknown
                     self.assertEqual((s.unknown, s.exp_gained_range, s.levels_gained_min), (True, None, None))
                     continue
                 assert_truth(self, s, ch, where)
+                lows[int(t / CHECK_S)] = s.exp_gained_range[0]
                 temporary = sim.unread_since(t) > GAP_S + 1.0
                 latched = sim.breaks_from is not None and t >= sim.breaks_from
-                self.assertEqual(s.partial, temporary or latched, where)
+                self.assertEqual(s.partial, temporary or latched, where)     # O-1: exact from the first reading
                 if not s.partial:
                     width = max(width, s.exp_gained_range[1] - s.exp_gained_range[0])
                 if temporary:
                     self.assertIn("EXP not read for the last", s.unresolved, where)
+                elif sim.levels_from is not None and t >= sim.levels_from:     # the hidden level-up: unknown since
+                    self.assertEqual((s.levels_gained, s.levels_gained_min), (None, ch.ups - 1), where)
+                    levels_lost += 1
                 else:                                     # a break that kept the level keeps the count exact
                     self.assertEqual((s.levels_gained, s.levels_gained_min), (ch.ups, ch.ups), where)
                 if t in (HOUR, 5 * HOUR):
@@ -308,18 +329,27 @@ class TestFiveHourSession(unittest.TestCase):
         self.assertEqual(s.session_s, 5 * HOUR)
         self.assertTrue(53_900 <= s.exp_reads <= 54_100, s.exp_reads)
         self.assertGreaterEqual(ch.ups, 10)
-        self.assertEqual((s.partial, s.exp_gained, s.levels_gained, s.levels_gained_min), (True, None, ch.ups, ch.ups))
+        self.assertEqual((s.partial, s.exp_gained, s.levels_gained, s.levels_gained_min),
+                         (True, None, None, ch.ups - 1))
+        self.assertGreater(levels_lost, 0)
         lo = s.exp_gained_range[0]
         self.assertEqual(sim.hidden, 200)                 # the kill + death in one pause: hidden from the readings
-        self.assertLessEqual(lo, ch.gross - sim.hidden)   # the lower bound misses at least that ...
-        self.assertLess(ch.gross - lo, sim.hidden + 10 * ch.ups)    # ... and otherwise only a few EXP per level-up
+        self.assertGreater(sim.hidden_up, 0)              # the level-up in a pause: its fall counts nothing
+        missed = sim.hidden + sim.hidden_up
+        self.assertLessEqual(lo, ch.gross - missed)       # the lower bound misses at least that ...
+        self.assertLess(ch.gross - lo, missed + 10 * ch.ups)    # ... and otherwise only a few EXP per level-up
+        # live through the whole session: the bound never falls, and it rises in every 11 minutes (a pause holds 10)
+        self.assertTrue((np.diff(lows[1:]) >= 0).all())
+        self.assertTrue(all(lows[k + 11] > lows[k] for k in range(1, len(lows) - 11)))
         grown = mem[5 * HOUR] - mem[HOUR]
         self.assertLessEqual(grown, 1024, f"the provider's traced memory grew {grown} bytes from hour 1 to hour 5")
         per_hour = [float(np.median(tick_ms[h * int(HOUR / FEED_S):(h + 1) * int(HOUR / FEED_S)])) for h in range(5)]
         self.assertLess(per_hour[4], 2 * per_hour[0] + 0.05, per_hour)
-        print(f"\n5 h: {ch.ups} level-ups, {sim.unread_n} short unread stretches, gross {ch.gross:,}, shown at least "
-              f"{lo:,} (a death in a pause hid {sim.hidden}); widest range before the first break {width}; reads "
-              f"{s.exp_reads:,}; the provider's traced memory hour 1 -> 5 {grown:+d} bytes ({mem[HOUR]:,} at hour 1); "
+        print(f"\n5 h: {ch.ups} level-ups ({levels_lost} checks with the levels unknown after the hidden one), "
+              f"{sim.unread_n} short unread stretches, gross {ch.gross:,}, shown at least {lo:,} (a death in a pause "
+              f"hid {sim.hidden}, the hidden level-up {sim.hidden_up:,}); widest range before the first break "
+              f"{width}; reads {s.exp_reads:,}; the provider's traced memory hour 1 -> 5 {grown:+d} bytes "
+              f"({mem[HOUR]:,} at hour 1); "
               f"median ms per tick by hour {', '.join(f'{m:.4f}' for m in per_hour)} (traced)", file=sys.stderr)
 
 
