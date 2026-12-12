@@ -2,11 +2,12 @@
    Run: npm test. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MP_TEXT, capabilityLine, capabilityText, minutesValue, normalizeSmartPatrol, potionPct } from "../src/screens/farming-model.ts";
+import { CUSTOM_MINUTES, MP_TEXT, capabilityLine, capabilityText, durationChoice, durationOptions, durationText, minutesValue,
+  normalizeSmartPatrol, potionPct } from "../src/screens/farming-model.ts";
 
 /* the provider's shape (tests/test_f13_app_wiring.py builds the same) */
 const RAW = {
-  minutes: 5, min_minutes: 1, max_minutes: 40, running: false, map_refusal: null,
+  minutes: 5, min_minutes: 1, max_minutes: 300, presets: [15, 30, 60, 120, 180, 240, 300], running: false, map_refusal: null,
   mp_potions: "not authorized (outstanding V1 requirement)", potion_keys: ["insert", "delete"],
   capabilities: [
     { name: "sp_combat", label: "combat", on: true, approved: true },
@@ -20,7 +21,8 @@ const RAW = {
 
 test("the payload is read as the app sends it", () => {
   const s = normalizeSmartPatrol(RAW)!;
-  assert.equal(s.minutes, 5); assert.equal(s.maxMinutes, 40); assert.equal(s.running, false);
+  assert.equal(s.minutes, 5); assert.equal(s.maxMinutes, 300); assert.equal(s.running, false);
+  assert.deepEqual(s.presets, [15, 30, 60, 120, 180, 240, 300]);
   assert.deepEqual(s.capabilities.map((c) => c.name), ["sp_combat", "sp_hp_potions", "sp_native", "sp_stand_jump_grab", "sp_located_walk"]);
   assert.deepEqual(s.potion, { key: "delete", pct: 50, attackKey: "ctrl", source: "map settings", map: "100040000", label: "FSoE (100040000)",
     mpPct: null });                                                   // 0.1.6: no MP level sent
@@ -58,10 +60,24 @@ test("capability lines: on, off by choice, not approved", () => {
 
 test("minutes and potion level are accepted only inside their ranges", () => {
   const s = normalizeSmartPatrol(RAW)!;
-  assert.equal(minutesValue("5", s), 5); assert.equal(minutesValue("40", s), 40);
-  for (const v of ["0", "41", "2.5", "", "x", "-3"]) assert.equal(minutesValue(v, s), null, v);
+  assert.equal(minutesValue("5", s), 5); assert.equal(minutesValue("40", s), 40); assert.equal(minutesValue("300", s), 300);
+  for (const v of ["0", "301", "2.5", "", "x", "-3"]) assert.equal(minutesValue(v, s), null, v);
   assert.equal(potionPct("50"), 50); assert.equal(potionPct("12.5"), 12.5);
   for (const v of ["0", "96", "", "x", "-1"]) assert.equal(potionPct(v), null, v);
+});
+
+test("0.1.6 D-1: the session length - the app's presets, then Custom; long lengths read in hours", () => {
+  const s = normalizeSmartPatrol(RAW)!;
+  assert.deepEqual(durationOptions(s), [["15", "15 minutes"], ["30", "30 minutes"], ["60", "1 h"], ["120", "2 h"], ["180", "3 h"],
+    ["240", "4 h"], ["300", "5 h"], [CUSTOM_MINUTES, "Custom"]]);
+  assert.equal(durationChoice(5, s), CUSTOM_MINUTES);                 // the default 5 minutes is a custom value
+  assert.equal(durationChoice(120, s), "120"); assert.equal(durationChoice(121, s), CUSTOM_MINUTES);
+  assert.equal(durationText(1), "1 minute"); assert.equal(durationText(5), "5 minutes"); assert.equal(durationText(255), "4 h 15 min");
+  // presets: only whole numbers inside the app's range, each once; none sent -> Custom only (never invented)
+  assert.deepEqual(normalizeSmartPatrol({ ...RAW, presets: [15, 15, 0, 301, 2.5, "30", 60] })!.presets, [15, 60]);
+  const { presets: _p, ...noPresets } = RAW; void _p;
+  assert.deepEqual(durationOptions(normalizeSmartPatrol(noPresets)!), [[CUSTOM_MINUTES, "Custom"]]);
+  assert.equal(normalizeSmartPatrol({ ...RAW, max_minutes: undefined })!.maxMinutes, 300);
 });
 
 test("a refusal of the map is shown as the app wrote it", () => {
