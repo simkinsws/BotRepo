@@ -738,7 +738,9 @@ class TestNoKeyAdded(_Root):
         msbot/smart_patrol/jump_attack.py (configured: the saved jump attack kinds), called only while
         JUMP_ATTACK_LIVE_APPROVED is True (False: tests/test_smart_patrol_c3.TestAppPath, nothing read). 0.1.6
         settings: skill.py's mp_switched_on (the saved MP potion switch) is called only inside the MP branch that
-        needs MP potions live (tests/test_smart_patrol_c2.TestMpSwitch.test_not_live_the_switch_is_never_read)."""
+        needs MP potions live (tests/test_smart_patrol_c2.TestMpSwitch.test_not_live_the_switch_is_never_read).
+        0.1.6 settings review MAJOR-1: msbot/ui/farm_panel.py imports combat_config for ONE constant only - the jump
+        attack kind names of the Start confirmation (JUMP_KIND_NAMES); it reads no file and calls nothing there."""
         hits = []
         for rel in self.RUNTIME:
             p = ROOT / rel
@@ -746,7 +748,11 @@ class TestNoKeyAdded(_Root):
             for f in ([p] if p.is_file() else sorted(p.rglob("*.py"))):
                 if re.search(r"combat_config|combat_profile|combat\.json|assets/combat", f.read_text(encoding="utf-8")):
                     hits.append(f.relative_to(ROOT).as_posix())
-        self.assertEqual(hits, ["msbot/smart_patrol/jump_attack.py", "msbot/smart_patrol/skill.py"])
+        self.assertEqual(hits, ["msbot/smart_patrol/jump_attack.py", "msbot/smart_patrol/skill.py",
+                                "msbot/ui/farm_panel.py"])
+        panel = (ROOT / "msbot/ui/farm_panel.py").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"combat_config|combat_profile|combat\.json|assets/combat", panel), ["combat_config"])
+        self.assertEqual(sorted(set(re.findall(r"\bCC\.\w+", panel))), ["CC.JUMP_KIND_NAMES"])
 
     @INERT_PIN
     def test_the_runs_configuration_and_key_list_are_the_same_with_and_without_combat_json(self):

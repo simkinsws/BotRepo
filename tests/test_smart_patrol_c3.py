@@ -1089,12 +1089,12 @@ class TestKeys(unittest.TestCase):
         self.assertTrue(pressed <= set(LB.bot_keys([])))                               # a batch's resolved list
         self.assertTrue(NEED | {"z"} <= set(LB.bot_keys(["z"])))
 
-    @INERT_PIN
     def test_setup_is_the_one_rule_and_fails_closed(self):
         ex = ExecConfig()
         self.assertEqual(JA.setup((), True, KEYS, KEYS, ALLOW, ex), ((), None))
         asked = mock.Mock(return_value=(True, None))
-        got, note = JA.setup(JA.KINDS, True, KEYS, KEYS, asked, ex)                     # the constant False
+        with live(False):                                                             # the release constant (either
+            got, note = JA.setup(JA.KINDS, True, KEYS, KEYS, asked, ex)                 # build): False
         self.assertEqual(got, ()); self.assertIn("JUMP_ATTACK_LIVE_APPROVED is False", note)
         asked.assert_not_called()                                                     # asked only after the constant
         with live():

@@ -79,7 +79,7 @@ from . import policy as P
 log = logging.getLogger("msbot.smart_patrol")
 
 JUMP_ATTACK_LIVE_APPROVED = True    # 0.1.6 combat test build only (owner 2026-12-12)
-CAPABILITY = "jump_attack"          # the run authorization's name (none can name it yet)
+CAPABILITY = "jump_attack"          # the run authorization's name (only the 0.1.6 combat test build's app names it)
 ACTION = "jump_attack"              # the Intent action of a decided jump attack (the executor's own route)
 KINDS = ("in_place", "advance", "retreat")
 

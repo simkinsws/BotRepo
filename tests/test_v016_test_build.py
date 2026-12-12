@@ -9,10 +9,12 @@ switches are then the only enable, fail closed:
   - MP potions: the MP potion switch on (combat.json "mp_potions"), HP potions on, exactly one MP potion on a key;
   - jump attacks: the kinds saved (combat.json "jump_attack"), combat on, every key in the session and guard lists.
 Every safety mechanism is unchanged, and the lab session tool's authorization is untouched: it still refuses all
-three (no lab grant names them). TEST_BUILD is the FIRST note of every Resolved (the Start confirmation's list and the
-summary's notes) and its own field in as_features (summary.json). release_build refuses every installer and
-distributable build of this checkout (tests/test_release_build.TestTestBuild).
+three (no lab grant names them). TEST_BUILD is the FIRST line of the Start confirmation (FarmPanel.sp_confirm_text, in
+capitals, above the "Combat skill: ON", "MP potions: ON" and "Jump attacks: ON" lines of what the run will use), the
+FIRST note of every Resolved (logged at the run's start) and its own field in as_features (summary.json). release_build
+refuses every installer and distributable build of this checkout (tests/test_release_build.TestTestBuild).
 Fake keyboards only: no real key, no game, no grant."""
+import re
 import sys
 import types
 import unittest
@@ -142,6 +144,35 @@ class TestResolve(_Store):
         self.assertIsNone(r.skill); self.assertEqual(r.jump_attack, ()); self.assertNotIn("a", r.session_keys)
         self.assertIn("end", r.session_keys)                                            # MP potions: HP potions on
         self.assertEqual(r.notes[0], TB)
+
+
+class TestStartConfirmation(_Store):
+    """the Start confirmation of a REAL resolve() (a throwaway data folder: Lucky Seven on A, a Blue Potion on End, the
+    skill, the MP potion switch and all three jump attack kinds saved; the map's attack Z and HP potion Delete)."""
+
+    def test_every_on_line_and_the_test_build_line_first(self):
+        from msbot.ui.farm_panel import FarmPanel
+        self.write_combat(ALL_ON)
+        res = self.resolve()
+        self.assertIsNone(res.refusal, res.refusal)
+        text = FarmPanel.sp_confirm_text(types.SimpleNamespace(_map_label=lambda mid: mid), MAP, res)
+        lines = text.split("\n")
+        self.assertEqual(lines[0], "0.1.6 COMBAT TEST BUILD - NOT FOR DISTRIBUTION.")
+        self.assertEqual(lines[1], f"Smart Patrol WITH GAME INPUT on {MAP} for 5 minutes.")
+        self.assertIn("Combat: ON - attack key 'z', monsters from R-B8 (with monster goals, rope jumps and progress "
+                      "goals).", lines)
+        self.assertIn("HP potions: ON - key 'delete' below 50 % HP.", lines)
+        self.assertIn(f"Combat skill: ON - Lucky Seven on key 'a', range {SPEC.range_text}; the attack key when MP is "
+                      f"low or unread.", lines)
+        self.assertIn("MP potions: ON - key 'end' below 20 % MP.", lines)
+        self.assertIn("Jump attacks: ON - in place, toward the monster, away from the monster (jump key Alt).", lines)
+        off = [ln for ln in lines if ": off" in ln or re.match(r"[A-Z][^:]* off \(", ln)]
+        self.assertEqual(off, [], lines)                                                    # no capability is off
+        move = next(ln for ln in lines if ln.startswith("Movement keys: "))[len("Movement keys: "):-1].split(", ")
+        self.assertEqual(move, ["alt", "down", "left", "right", "up"])
+        for key in ("a", "end", "z", "delete"):                                            # skill, MP, attack, HP
+            self.assertNotIn(key, move)
+        self.assertEqual(lines[-1], "Start?")
 
 
 class TestAppRun(_Store):

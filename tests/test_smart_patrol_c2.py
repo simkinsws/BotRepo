@@ -964,7 +964,6 @@ class TestMpPotions(unittest.TestCase):
 
 
 class TestAppConfirmation(unittest.TestCase):
-    @INERT_PIN
     def test_the_movement_keys_never_list_the_skill_or_mp_key(self):
         from msbot.ui.farm_panel import FarmPanel
         fc = replace(SAVED, mp_potion_key="end")
@@ -979,7 +978,8 @@ class TestAppConfirmation(unittest.TestCase):
         self.assertIn("MP potions: ON - key 'end' below 20 % MP.", text)
         res2 = types.SimpleNamespace(**{**vars(res), "skill": None, "farm_cfg": SAVED,
                                         "session_keys": ("alt", "delete", "down", "left", "right", "up", "z")})
-        text = FarmPanel.sp_confirm_text(panel, MAP, res2)
+        with live(False, False):                       # the release constants (either build): MP not authorized
+            text = FarmPanel.sp_confirm_text(panel, MAP, res2)
         self.assertIn("MP potions: off (not authorized - outstanding V1 requirement).", text)
         self.assertNotIn("Combat skill", text)
 
