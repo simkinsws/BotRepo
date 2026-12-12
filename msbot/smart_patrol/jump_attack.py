@@ -98,8 +98,7 @@ within AIR_S give no key (WAIT 'landing'; the policy reads them as 'jump air': t
 airborne ticks read off the platform and pause through the existing pipeline (no key). The first FARM tick on the
 SAME platform after AIR_S - three consecutive genuine platform readings (Controller._confirm) - verifies the landing; a landing on another platform goes through the EXISTING S4 path
 (Controller._displaced: re-plan from there) and is counted as 'landed elsewhere', never verified. No new recovery path.
-Without such a FARM tick (review M1) watch() settles the landing the same way once AIR_S + AIR_MARGIN_S have passed and
-a confirmed platform reading of the controller's own platform was seen after AIR_S; nothing is watched afterwards.
+decide() is the ONE place that settles a landing; watch() never settles, verifies or clears one.
 R2's landing rules (amended): a landing elsewhere is EXPLAINED when the landed platform has a floor over the jump span
 (+- BODY_PX at rest in place, else the carry bound) widened by PUSH_PX (a hit's sideways push in the air) at any height
 from below the take-off floor up to the jump's reach above it (floors_near: ordinary knock-back includes a push off an
@@ -303,8 +302,6 @@ class JumpAttacks:
         self._wait = None                                           # the reason of this tick's landing WAIT
         self._half = None                                           # _choose: the chosen kind's jump span half-width
         self._edges = ()                                            # ... and the map-edge ends that waived its margin
-        self._seen = None                                           # watch: (platform, x) of a confirmed reading after
-        #                                                             the airtime
 
     def _add(self, text):
         """one more part of this tick's row note (take_note)."""
@@ -319,12 +316,32 @@ class JumpAttacks:
         if self.pending is not None:
             kind, p0, t0, pl = self.pending
             if ctl.platform != p0:            # S4 already re-planned from there (Controller._displaced): never verified
-                self._settle(ctl, ctl.platform, loc.x, now)
+                q = ctl.platform
+                self.pending, self.elsewhere = None, self.elsewhere + 1
+                self._add(f"{kind} jump attack from platform {p0}: landed on platform {q} - displaced, re-planned "
+                          f"(not verified)")
+                if pl is not None and pl.explained is not None and q in pl.explained:
+                    self.explained += 1
+                    if q in (pl.above or ()):                          # R2: above - a later landing restarts it
+                        self.cool[q] = now + LANDED_COOLDOWN_S
+                        self._add(f"explained (a floor above within the jump's reach): no in-place jump attack under "
+                                  f"platform {q} for {LANDED_COOLDOWN_S:.0f} s")
+                    else:                                                        # knock-back: below or level
+                        self._add("explained (a floor level with or below the take-off, beside the jump): ordinary "
+                                  "knock-back - no cooldown")
+                else:
+                    self._unexplained(f"landed on platform {q}, no floor of it over the jump span + push up to the "
+                                      f"jump's reach")
+                if pl is not None and pl.edges and pl.y is not None:            # R1: a map-edge end it waived,
+                    xq = loc.x if loc is not None and loc.x is not None else pl.x
+                    if ctl.world.surface_y(q, xq) > pl.y + 0.05:                # contradicted by a LOWER landing
+                        self._contradicted(p0, q, pl.edges)
             elif now - t0 < AIR_S:
                 self._wait = f"jump attack: landing ({now - t0:.2f} of {AIR_S:.2f} s airtime) - no key"
                 return Decision(State.WAIT, self._wait, frame_id=d.frame_id, obs_t=d.obs_t)
             else:
-                self._settle(ctl, p0, loc.x, now)
+                self.pending, self.landed = None, self.landed + 1
+                self._add(f"{kind} jump attack: landing verified on platform {p0} ({now - t0:.2f} s after the jump)")
         kind, why = self._choose(ctl, d, obs, loc, now)
         if kind is None:
             if why is not None:                   # J3: the decided attack's reason, in this tick's note
@@ -344,37 +361,6 @@ class JumpAttacks:
                          frozenset(self.floors_near(ctl, loc.x, span)), frozenset(self.floors_above(ctl, loc.x, span)),
                          ctl.world.surface_y(ctl.platform, loc.x), self._edges)
         return d
-
-    def _settle(self, ctl, q, x, now):
-        """the pending jump attack's landing is over, on platform q (x: the landing reading's map x, or None): on its own
-        platform a verified landing; on another one the EXISTING displaced path (S4 re-planned from there; never
-        verified) - R2's classification (explained: cooldown only for a platform ABOVE the take-off floor; else
-        unexplained) and R1's contradiction check (a LOWER landing after a map-edge-waived margin). Nothing is pending
-        afterwards: watch() stops."""
-        kind, p0, t0, pl = self.pending
-        self.pending, self._seen = None, None
-        if q == p0:
-            self.landed += 1
-            self._add(f"{kind} jump attack: landing verified on platform {p0} ({now - t0:.2f} s after the jump)")
-            return
-        self.elsewhere += 1
-        self._add(f"{kind} jump attack from platform {p0}: landed on platform {q} - displaced, re-planned "
-                  f"(not verified)")
-        if pl is not None and pl.explained is not None and q in pl.explained:
-            self.explained += 1
-            if q in (pl.above or ()):                                  # R2: above - a later landing restarts it
-                self.cool[q] = now + LANDED_COOLDOWN_S
-                self._add(f"explained (a floor above within the jump's reach): no in-place jump attack under "
-                          f"platform {q} for {LANDED_COOLDOWN_S:.0f} s")
-            else:                                                                # knock-back: below or level
-                self._add("explained (a floor level with or below the take-off, beside the jump): ordinary "
-                          "knock-back - no cooldown")
-        else:
-            self._unexplained(f"landed on platform {q}, no floor of it over the jump span + push up to the "
-                              f"jump's reach")
-        if pl is not None and pl.edges and pl.y is not None:                    # R1: a map-edge end it waived,
-            if ctl.world.surface_y(q, pl.x if x is None else x) > pl.y + 0.05:  # contradicted by a LOWER landing
-                self._contradicted(p0, q, pl.edges)
 
     def _choose(self, ctl, d, obs, loc, now):
         """(kind, why): the kind to use, or (None, the short reason none is - J3) for an attack decision (ATTACK /
@@ -570,27 +556,24 @@ class JumpAttacks:
             out.append(e is not None)
         return tuple(out), span
 
-    def watch(self, ctl, loc, now):
+    def watch(self, ctl, loc, now, cap=None):
         """R2's unexplained-landing safeguard, on EVERY controller tick while a jump attack is landing
         (Controller._tick, before any decision; no key, nothing else changes): the localization or the registration
         lost (no valid sensing: policy.finalize) or uncertain (carried over) after the jump, or the position farther
         sideways from the take-off than the jump span + PUSH_PX, turns R2 off (_unexplained).
-        Review M1: limited to the landing itself. A CONFIRMED platform reading after the airtime (now - t0 >= AIR_S:
-        RECOGNIZED, valid sensing, a genuine PLATFORM reading - no reason, i.e. registration confirmed, not carried - of
-        the controller's own platform) is remembered; once now - t0 > AIR_S + AIR_MARGIN_S with one seen, the landing
-        is settled on that reading's platform (_settle: as decide() does) and nothing is watched any more - a later
-        LOCATED walk, carried registration or focus-loss frame is no longer judged as part of the landing."""
-        if self.pending is None:
+        Review M1 (as re-checked): the checks PAUSE while this tick's reading is a GENUINE reading of the take-off
+        platform p0 after the airtime - valid sensing, RECOGNIZED or LOCATED, a PLATFORM reading of p0 with no reason
+        (registration confirmed, not carried) while the controller is on p0, from a frame CAPTURED (cap: the frame's
+        obs.t, never the tick time - a slow tick can carry a frame from before the rise) at or after t0 + AIR_S. Any
+        other reading (airborne, UNCERTAIN, another platform, registration carried, no valid sensing, an unknown
+        capture time) is judged as before. watch() never settles, verifies or clears a landing: decide() does."""
+        if self.pending is None or self.r2_off is not None:
             return
-        t0, pl = self.pending[2], self.pending[3]
-        if (now - t0 >= AIR_S and ctl.snap.identity == P.RECOGNIZED and ctl.snap.sensing is True
-                and loc.status == "PLATFORM" and not loc.reason and loc.x is not None
-                and ctl.platform is not None and loc.platform == ctl.platform):
-            self._seen = (ctl.platform, loc.x)
-        if self._seen is not None and now - t0 > AIR_S + AIR_MARGIN_S:
-            return self._settle(ctl, *self._seen, now)
-        if self.r2_off is not None:
-            return
+        _, p0, t0, pl = self.pending
+        if (cap is not None and cap >= t0 + AIR_S and ctl.snap.identity in (P.RECOGNIZED, P.LOCATED)
+                and ctl.snap.sensing is True and loc.status == "PLATFORM" and not loc.reason
+                and loc.platform == p0 and ctl.platform == p0):
+            return                                                      # on the take-off platform after the airtime
         if ctl.snap.sensing is not True:
             return self._unexplained("localization or registration lost after the jump")
         if (loc.reason or "").startswith("registration carried"):
@@ -644,7 +627,7 @@ class JumpAttacks:
         alone)."""
         if jumped:
             self.counts[plan.kind]["jumped"] += 1
-            self.pending, self._seen = (plan.kind, ctl.platform, now, plan), None
+            self.pending = (plan.kind, ctl.platform, now, plan)
             ctl._cause_t, ctl._walked_t = now, None
             ctl.stance = None if ctl.stance == ("stand", None) else ctl.stance
         if burst:
