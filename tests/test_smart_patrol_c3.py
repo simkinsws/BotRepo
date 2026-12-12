@@ -19,12 +19,15 @@ test-only authorization naming it. Covered:
     sequence, the end margin at every take-off, every key in the session's list, K1 / K2 on the rows, and identity
     with jump attacks not set up.
 Phase B (the C2 pattern of the combat skill / MP potions; classes after the closed loop):
-  - configuration: combat.json's optional "jump_attack" list (missing = off; a file without it unchanged; the Farming
-    page's skill save keeps it; a damaged list = the file damaged, off); jump_attack.parse_kinds;
-  - the app path: app_config.resolve / jump_live / as_features and app_run._prepare_input - off by default, the
+  - configuration: combat.json's optional "jump_attack" field, ONE switch ON by default (0.1.6 settings: missing = on,
+    [] = off, an older list = on with every kind; a file without it unchanged; the Farming page's skill save keeps it;
+    a damaged list = the file damaged, off); jump_attack.parse_kinds;
+  - the app path: app_config.resolve / jump_live / as_features and app_run._prepare_input - inert while not live, the
+    default ON with every kind and Alt in every key list (and the Start line without kind names) when live, the
     constant alone (no authorization naming "jump_attack") gives the same keys and configuration with a note, set up
     only with the constant AND that named authorization; a key missing from the session keys or the guard = off;
-  - readiness and texts (readiness.jump_attack, combat_config.jump_attack_text / page): only when saved, ready only with
+  - readiness and texts (readiness.jump_attack, combat_config.jump_attack_text / page): the item only while switched on
+    AND an app run may jump-attack (0.1.6 settings: on by default), the page's one switch; ready only with
     the constant AND the authorization, otherwise "not used" / unavailable, identical with the constant alone;
   - keys: every key a jump attack presses (Alt, fixed; the arrows; the attack key) in the session keys and in every
     release list (session_keys.release_keys_lab, the batch's base_keys / bot_keys, the app's guard check);
@@ -923,7 +926,8 @@ BAD_ANSWERS = (C2_ONLY, lambda cap: ("yes", None), lambda cap: (1, None), lambda
 
 
 class TestConfiguration(_Store):
-    """combat.json's optional "jump_attack" list (combat_config): missing = off; C1 / C2 files unchanged."""
+    """combat.json's optional "jump_attack" field (combat_config; 0.1.6 settings: ONE switch, ON by default): missing =
+    on, [] = off, any older list of kinds = on (every kind); C1 / C2 files unchanged by a save that keeps it."""
 
     def jump_file(self, kinds):
         self.write_combat(dict(DOC, jump_attack=list(kinds)))
@@ -941,9 +945,13 @@ class TestConfiguration(_Store):
                 kinds, w = JA.parse_kinds(bad)
                 self.assertEqual(kinds, ()); self.assertIn(why, w)
 
-    def test_missing_is_off_and_a_file_without_it_stays_as_it_was(self):
+    def test_missing_is_on_and_a_file_without_it_stays_as_it_was(self):
         cfg, note = CC.read(self.root)
-        self.assertIsNone(note); self.assertIsNone(cfg.jump_attack); self.assertEqual(JA.configured(self.root), ())
+        self.assertIsNone(note); self.assertIsNone(cfg.jump_attack); self.assertTrue(CC.jump_on(cfg, note))
+        self.assertEqual(JA.configured(self.root), JA.KINDS)                           # ON by default: every kind
+        CC.combat_path(self.root).unlink()                                             # no combat.json at all: on
+        self.assertEqual((CC.read(self.root), JA.configured(self.root)), ((CC.NONE, None), JA.KINDS))
+        self.write_combat(DOC)
         self.assertEqual(set(CC.Config(LUCKY7, True, 8).to_json()), set(CC.FIELDS))
         self.assertEqual(set(CC.NONE.to_json()), set(CC.FIELDS))
         CC.save(self.root, CC.Config(LUCKY7, True, 8))
@@ -951,17 +959,23 @@ class TestConfiguration(_Store):
         CC.save(self.root, CC.check_args(dict(skill=LUCKY7, enabled=True, passive_level=8), PROF, CAT))
         self.assertEqual(self.saved(), DOC)
 
-    def test_saved_kinds_are_kept_by_a_skill_save_and_an_empty_list_switches_them_off(self):
-        self.jump_file(["retreat", "in_place"])
+    def test_an_older_list_is_on_with_every_kind_and_an_empty_list_switches_them_off(self):
+        self.jump_file(["retreat", "in_place"])                                        # an older per-kind save
         self.assertEqual(CC.read(self.root)[0].jump_attack, ("in_place", "retreat"))
-        self.assertEqual(JA.configured(self.root), ("in_place", "retreat"))
+        self.assertEqual(JA.configured(self.root), JA.KINDS)                           # ON: every kind
         CC.save(self.root, CC.check_args(dict(skill=LUCKY7, enabled=False, passive_level=8), PROF, CAT))
         self.assertEqual(self.saved(), dict(DOC, enabled=False, jump_attack=["in_place", "retreat"]))   # kept
-        CC.save(self.root, CC.check_args(dict(skill=LUCKY7, enabled=True, passive_level=8, jump_attack=["advance"]),
+        r = CC.save(self.root, CC.check_args(dict(skill=LUCKY7, enabled=True, passive_level=8, jump_attack=[]),
+                                             PROF, CAT))
+        self.assertEqual((r["outcome"], r[CC.JUMP_FIELD]), ("verified", []))
+        self.assertEqual(self.saved(), dict(DOC, jump_attack=[]))                      # off: [] written
+        self.assertEqual(JA.configured(self.root), ()); self.assertFalse(CC.jump_on(*CC.read(self.root)))
+        CC.save(self.root, CC.check_args(dict(skill=LUCKY7, enabled=True, passive_level=8), PROF, CAT))
+        self.assertEqual(self.saved(), dict(DOC, jump_attack=[]))                      # a skill save keeps it off
+        CC.save(self.root, CC.check_args(dict(skill=LUCKY7, enabled=True, passive_level=8, jump_attack=list(JA.KINDS)),
                                          PROF, CAT))
-        self.assertEqual(JA.configured(self.root), ("advance",))
-        CC.save(self.root, CC.check_args(dict(skill=LUCKY7, enabled=True, passive_level=8, jump_attack=[]), PROF, CAT))
-        self.assertEqual(self.saved(), DOC); self.assertEqual(JA.configured(self.root), ())
+        self.assertEqual(self.saved(), dict(DOC, jump_attack=list(JA.KINDS)))           # on again (the page's save)
+        self.assertEqual(JA.configured(self.root), JA.KINDS)
 
     def test_a_damaged_list_is_a_damaged_file_and_nothing_is_used(self):
         for bad in ("in_place", ["backflip"], ["advance", "advance"], [1], {"a": 1}, None):
@@ -978,18 +992,22 @@ class TestConfiguration(_Store):
         with self.assertRaises(CK.Refusal):
             CC.check_args(dict(base, jump=["in_place"]), PROF, CAT)                    # any other field: refused
 
-    def test_the_page_carries_it_only_when_saved(self):
-        p0 = CC.page(self.root, PROF, CAT, LAY.codes)
-        self.assertNotIn(CC.JUMP_FIELD, p0)
-        self.jump_file(["advance", "in_place"])
+    def test_the_page_carries_one_switch_on_by_default(self):
+        p0 = CC.page(self.root, PROF, CAT, LAY.codes)                                  # no field: on
+        self.jump_file(["advance"])                                                    # an older list: on
         p1 = CC.page(self.root, PROF, CAT, LAY.codes)
-        self.assertEqual(p1[CC.JUMP_FIELD], {"kinds": ["in_place", "advance"],
-                                             "text": "Jump attacks: in place, toward the monster. " + CC.JUMP_NOT_USED})
-        # 0.1.6 settings: the page also always carries the saved kinds ("jump_kinds", [] when none) and their line
-        jump = (CC.JUMP_FIELD, "jump_kinds", "jump_text")
-        self.assertEqual((p0["jump_kinds"], p0["jump_text"]), ([], CC.JUMP_NOT_USED))
-        self.assertEqual((p1["jump_kinds"], p1["jump_text"]), (["in_place", "advance"], p1[CC.JUMP_FIELD]["text"]))
-        self.assertEqual({k: v for k, v in p1.items() if k not in jump}, {k: v for k, v in p0.items() if k not in jump})
+        self.jump_file([])                                                             # switched off
+        p2 = CC.page(self.root, PROF, CAT, LAY.codes)
+        self.write_combat(dict(DOC, jump_attack="in_place"))                           # damaged: off (its note)
+        p3 = CC.page(self.root, PROF, CAT, LAY.codes)
+        self.assertEqual([(p["jump_attacks"], p["jump_text"]) for p in (p0, p1, p2, p3)],
+                         [(True, CC.JUMP_NOT_USED), (True, CC.JUMP_NOT_USED), (False, CC.JUMP_NOT_USED),
+                          (False, CC.JUMP_NOT_USED)])                                  # release: never used
+        self.assertIsNotNone(p3["note"])
+        for p in (p0, p1, p2):
+            self.assertFalse({"jump_kinds", CC.JUMP_FIELD} & set(p)); json.dumps(p)
+        jump = ("jump_attacks", "jump_text")
+        self.assertEqual({k: v for k, v in p2.items() if k not in jump}, {k: v for k, v in p0.items() if k not in jump})
 
 
 class TestAppPath(_Store):
@@ -1002,7 +1020,7 @@ class TestAppPath(_Store):
         with mock.patch("msbot.map_settings.load", return_value=(SAVED, "map settings")), approvals(True):
             return AC.resolve(self.store, C2_MAP, request or AC.RunRequest(), "z", list(guard))
 
-    def test_off_by_default_nothing_is_read_and_nothing_changes(self):
+    def test_not_live_nothing_is_read_and_nothing_changes(self):
         base = self.resolve()
         self.jump_file()
         with mock.patch.object(JA, "configured", side_effect=AssertionError("combat.json read")):
@@ -1034,6 +1052,46 @@ class TestAppPath(_Store):
             self.assertTrue(extra[0].startswith("jump attacks off (standing attacks are used): "), extra)
             self.assertEqual([n for n in r.notes if n in base.notes], list(base.notes))
 
+    def test_on_by_default_with_no_field_every_kind_alt_in_every_key_list_and_the_start_line(self):
+        """CRITICAL (0.1.6 settings): a combat.json without the field - and no combat.json at all - is ON: with the
+        constant and the named authorization the run sets up every kind, and the jump key Alt is in the session keys,
+        the release list and the guard's list; the Start confirmation names it without kind names."""
+        from msbot.ui.farm_panel import FarmPanel
+        self.write_combat(DOC)                                                         # no jump_attack field
+        for name, setup in (("no field", lambda: None), ("no file", lambda: CC.combat_path(self.root).unlink())):
+            with self.subTest(name):
+                setup()
+                with live(), mock.patch.object(AC, "c2_authorize", ALLOW):
+                    r = self.resolve()
+                self.assertEqual(r.jump_attack, JA.KINDS); self.assertIsNone(r.refusal)
+                self.assertIn("alt", r.session_keys); self.assertIn("alt", r.release_keys)
+                self.assertTrue(set(r.session_keys) <= set(GUARD_ALL))
+                panel = types.SimpleNamespace(_map_label=lambda m: f"map {m}")
+                text = FarmPanel.sp_confirm_text(panel, C2_MAP, r)
+                self.assertIn("Jump attacks: ON (jump key Alt).", text)
+                self.assertNotRegex(text, r"in place|toward the monster|away from the monster|advance|retreat")
+        self.write_combat(dict(DOC, jump_attack=[]))                                   # switched off: none, no line
+        with live(), mock.patch.object(AC, "c2_authorize", ALLOW):
+            r = self.resolve()
+        self.assertEqual(r.jump_attack, ())
+        self.assertNotIn("Jump attacks", FarmPanel.sp_confirm_text(panel, C2_MAP, r))
+        self.assertIn("alt", r.session_keys); self.assertIn("alt", r.release_keys)    # (always: the bot's jump key)
+
+    def test_release_default_on_is_inert(self):
+        """the release (JUMP_ATTACK_LIVE_APPROVED False): the default ON sets nothing up, reads nothing, adds no note
+        and no Start line; the page's line says jump attacks are not used."""
+        from msbot.ui.farm_panel import FarmPanel
+        self.write_combat(DOC)
+        with mock.patch.object(JA, "configured", side_effect=AssertionError("combat.json read")):
+            r = self.resolve()
+        self.assertEqual(r.jump_attack, ()); self.assertFalse(any("jump attack" in n for n in r.notes))
+        panel = types.SimpleNamespace(_map_label=lambda m: f"map {m}")
+        self.assertNotIn("Jump attacks", FarmPanel.sp_confirm_text(panel, C2_MAP, r))
+        p = CC.page(self.root, PROF, CAT, LAY.codes)
+        self.assertEqual((p["jump_attacks"], p["jump_text"], p["jump_use_text"]),
+                         (True, CC.JUMP_NOT_USED, CC.JUMP_NOT_USED))
+        self.assertIsNone(RD.jump_attack(self.root))
+
     def test_set_up_only_with_the_constant_and_the_authorization_naming_it(self):
         base = self.resolve()
         self.jump_file()
@@ -1047,7 +1105,7 @@ class TestAppPath(_Store):
         self.assertTrue(NEED | {"z"} <= set(r.session_keys) <= set(r.release_keys), r.session_keys)
         self.assertIsNone(r.refusal); self.assertEqual(r.as_features()["jump_attack"], list(JA.KINDS))
         self.assertEqual(r_off.jump_attack, ()); self.assertFalse(any("jump attack" in n for n in r_off.notes))
-        self.write_combat(DOC)                                                         # none saved: no note
+        self.write_combat(dict(DOC, jump_attack=[]))                                   # switched off: no note
         with live(), mock.patch.object(AC, "c2_authorize", ALLOW):
             r = self.resolve()
         self.assertEqual(r.jump_attack, ()); self.assertFalse(any("jump attack" in n for n in r.notes))
@@ -1093,8 +1151,8 @@ class TestAppPath(_Store):
 
 
 class TestReadinessAndTexts(_Store):
-    """readiness.jump_attack and the combat_config texts: only when saved; ready only with the constant AND the named
-    authorization (app_config.jump_live), never the constant alone."""
+    """readiness.jump_attack and the combat_config texts: the item only while switched on (ON by default) AND an app
+    run may jump-attack - the constant AND the named authorization (app_config.jump_live), never the constant alone."""
 
     def report(self):
         from tests import synthetic as SYN
@@ -1102,34 +1160,35 @@ class TestReadinessAndTexts(_Store):
 
     def texts(self):
         return dict(item=RD.jump_attack(self.root), use=CC.jump_use_text(),
-                    page=CC.page(self.root, PROF, CAT, LAY.codes).get(CC.JUMP_FIELD), report=self.report())
+                    page=CC.page(self.root, PROF, CAT, LAY.codes)["jump_text"], report=self.report())
 
-    def test_nothing_when_none_are_saved_whatever_is_approved(self):
+    def test_nothing_when_switched_off_whatever_is_approved(self):
+        self.write_combat(dict(DOC, jump_attack=[]))
         base = self.texts()
-        self.assertIsNone(base["item"]); self.assertIsNone(base["page"])
+        self.assertIsNone(base["item"]); self.assertEqual(base["page"], CC.JUMP_NOT_USED)
         with live(), mock.patch.object(AC, "c2_authorize", ALLOW):
             t = self.texts()
-        self.assertIsNone(t["item"]); self.assertIsNone(t["page"])
+        self.assertIsNone(t["item"]); self.assertEqual(t["page"], CC.JUMP_OFF)
         self.assertEqual(t["report"], base["report"])
         self.assertIsNone(RD.jump_attack(None))
 
-    def test_one_optional_unavailable_item_when_saved_never_blocking(self):
-        base = self.report()
-        self.write_combat(dict(DOC, jump_attack=["in_place", "advance"]))
-        rep = self.report()
+    def test_one_optional_ready_item_only_while_a_run_may_jump_never_blocking(self):
+        base = self.report()                                                           # DOC: no field = on
+        self.assertIsNone(RD.jump_attack(self.root))                                   # release: no item
+        with live(), mock.patch.object(AC, "c2_authorize", ALLOW):
+            rep = self.report()
         self.assertEqual(rep["items"][:-1], base["items"])
         it = rep["items"][-1]
         self.assertEqual({k: it[k] for k in ("id", "label", "level", "status", "reason", "fix")},
-                         {"id": "jump_attack", "label": "Jump attacks", "level": "optional", "status": RD.UNAVAILABLE,
-                          "reason": "Jump attacks: in place, toward the monster. " + CC.JUMP_NOT_USED, "fix": None})
-        self.assertIn("the jump key Alt (fixed)", it["evidence"])
+                         {"id": "jump_attack", "label": "Jump attacks", "level": "optional", "status": RD.READY,
+                          "reason": "Jump attacks: on. " + CC.JUMP_USED, "fix": None})
+        self.assertIn("the jump key Alt (fixed)", it["evidence"]); self.assertIn("the default", it["evidence"])
         self.assertEqual((rep["start_ok"], rep["blocking"]), (base["start_ok"], base["blocking"]))
 
     def test_texts_follow_the_authorization_not_the_constant_alone(self):
         self.write_combat(dict(DOC, jump_attack=list(JA.KINDS)))
         off = self.texts()
-        self.assertEqual((off["item"]["status"], off["use"]), (RD.UNAVAILABLE, CC.JUMP_NOT_USED))
-        self.assertTrue(off["page"]["text"].endswith(CC.JUMP_NOT_USED))
+        self.assertEqual((off["item"], off["use"], off["page"]), (None, CC.JUMP_NOT_USED, CC.JUMP_NOT_USED))
         with live():
             self.assertEqual(self.texts(), off)                                        # the constant alone
         with mock.patch.object(AC, "c2_authorize", ALLOW):
@@ -1139,9 +1198,8 @@ class TestReadinessAndTexts(_Store):
                 self.assertEqual(self.texts(), off)
         with live(), mock.patch.object(AC, "c2_authorize", ALLOW):
             t = self.texts()
-        self.assertEqual((t["item"]["status"], t["use"]), (RD.READY, CC.JUMP_USED))
-        self.assertTrue(t["page"]["text"].endswith(CC.JUMP_USED)); self.assertTrue(t["report"]["start_ok"] ==
-                                                                                    off["report"]["start_ok"])
+        self.assertEqual((t["item"]["status"], t["use"], t["page"]), (RD.READY, CC.JUMP_USED, CC.JUMP_USED))
+        self.assertTrue(t["report"]["start_ok"] == off["report"]["start_ok"])
 
 
 class TestKeys(unittest.TestCase):

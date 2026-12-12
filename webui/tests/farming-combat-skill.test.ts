@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  ATTACK_KEY_TEXT, JUMP_KINDS, LEVEL_UNSET, NO_SKILL, RANGE_AUTOMATIC, automaticRangeText, basicRangeNote, combatSaveArgs, levelOptions, mpLevelText,
+  ATTACK_KEY_TEXT, JUMP_KIND_IDS, LEVEL_UNSET, NO_SKILL, RANGE_AUTOMATIC, automaticRangeText, basicRangeNote, combatSaveArgs, levelOptions, mpLevelText,
   normalizeCombatSkill, rangeFor, saveReplyText, skillLine, skillOptions,
 } from "../src/screens/farming-model.ts";
 
@@ -182,34 +182,34 @@ test("m3: the Save answer lives above the form, so the reset to the saved values
 });
 
 /* ------------------------------------------------------------------------------------------ 0.1.6 settings
-   The Combat section's jump attack kinds and MP potion switch (msbot/combat_config.page "jump_kinds" / "jump_text" /
+   The Combat section's one jump attack switch and MP potion switch (msbot/combat_config.page "jump_attacks" / "jump_text" /
    "mp_potions" / "mp_use_text"; combat.save's optional "jump_attack" / "mp_potions"). */
-const SETTINGS = { ...RAW, jump_kinds: ["retreat", "in_place"], jump_text: "Jump attacks: in place, away from the monster. This version does not use jump attacks yet. When the bot attacks, it attacks standing.",
+const SETTINGS = { ...RAW, jump_attacks: true, jump_text: "This version does not use jump attacks yet. When the bot attacks, it attacks standing.",
   jump_use_text: "This version does not use jump attacks yet. When the bot attacks, it attacks standing.", mp_potions: true,
   mp_use_text: "MP potions are not used in this version.", mp_potion: { state: "ok", text: "Blue Potion on key End. MP potions are not used in this version." } };
 
-test("0.1.6 settings: the saved kinds (KINDS order) and switch are read; missing or unreadable ones are null, never off", () => {
+test("0.1.6 settings: the two switches are read; missing or unreadable ones are null, never off", () => {
   const cs = normalizeCombatSkill(SETTINGS)!;
-  assert.deepEqual(cs.jumpKinds, ["in_place", "retreat"]); assert.equal(cs.mpPotions, true);
+  assert.equal(cs.jumpAttacks, true); assert.equal(cs.mpPotions, true);
   assert.equal(cs.jumpText, SETTINGS.jump_text); assert.equal(cs.mpText, SETTINGS.mp_potion.text);
-  assert.deepEqual(JUMP_KINDS, [["in_place", "In place"], ["advance", "Toward the monster"], ["retreat", "Away from the monster"]]);
+  assert.deepEqual(JUMP_KIND_IDS, ["in_place", "advance", "retreat"]);
   const old = normalizeCombatSkill(RAW)!;                                       // an app that does not send them
-  assert.equal(old.jumpKinds, null); assert.equal(old.mpPotions, null);
-  for (const bad of [{ jump_kinds: ["backflip"] }, { jump_kinds: "in_place" }, { jump_kinds: [1] }]) {
-    assert.equal(normalizeCombatSkill({ ...SETTINGS, ...bad })!.jumpKinds, null, JSON.stringify(bad));
+  assert.equal(old.jumpAttacks, null); assert.equal(old.mpPotions, null); assert.equal(old.jumpText, "");
+  for (const bad of [{ jump_attacks: "true" }, { jump_attacks: 1 }, { jump_attacks: null }, { jump_attacks: ["in_place"] }]) {
+    assert.equal(normalizeCombatSkill({ ...SETTINGS, ...bad })!.jumpAttacks, null, JSON.stringify(bad));
   }
   assert.equal(normalizeCombatSkill({ ...SETTINGS, mp_potions: "yes" })!.mpPotions, null);
-  assert.deepEqual(normalizeCombatSkill({ ...SETTINGS, jump_kinds: [] })!.jumpKinds, []);
+  assert.equal(normalizeCombatSkill({ ...SETTINGS, jump_attacks: false })!.jumpAttacks, false);
   assert.equal(normalizeCombatSkill({ ...SETTINGS, mp_potion: null })!.mpText, SETTINGS.mp_use_text);   // the live text
 });
 
 test("0.1.6 settings: ONE save carries all five fields; a field the app did not send is left out (the saved one kept)", () => {
   const cs = normalizeCombatSkill(SETTINGS)!;
-  assert.deepEqual(combatSaveArgs(cs, "skill_4001344", true, 8, ["retreat", "advance"], false),
-    { skill: "skill_4001344", enabled: true, passive_level: 8, jump_attack: ["advance", "retreat"], mp_potions: false });
-  assert.deepEqual(combatSaveArgs(cs, NO_SKILL, true, 8, [], true),
+  assert.deepEqual(combatSaveArgs(cs, "skill_4001344", true, 8, true, false),     // on: every kind (internal)
+    { skill: "skill_4001344", enabled: true, passive_level: 8, jump_attack: ["in_place", "advance", "retreat"], mp_potions: false });
+  assert.deepEqual(combatSaveArgs(cs, NO_SKILL, true, 8, false, true),            // off: []
     { skill: null, enabled: false, passive_level: null, jump_attack: [], mp_potions: true });
-  assert.deepEqual(combatSaveArgs(normalizeCombatSkill(RAW)!, "skill_4001344", true, 8, ["in_place"], true),
+  assert.deepEqual(combatSaveArgs(normalizeCombatSkill(RAW)!, "skill_4001344", true, 8, true, true),
     { skill: "skill_4001344", enabled: true, passive_level: 8 });
 });
 
@@ -220,22 +220,22 @@ test("0.1.6 settings: the MP potion level row", () => {
   assert.equal(mpLevelText(null), "not shown (the map's settings are not available)");
 });
 
-test("render: 0.1.6 settings - three jump switches, the MP switch, the app's lines and the level, one Save", async () => {
+test("render: 0.1.6 settings - one jump switch, the MP switch, the app's lines and the level, one Save", async () => {
   const { renderCases } = await import("./design-system/render.mjs");
   const c = (await renderCases(undefined, "../farming-combat-skill/cases.tsx")) as Record<string, string>;
   const h = c["customer, jump attacks and MP potions saved"], t = text(h);
-  for (const [, label] of JUMP_KINDS) assert.match(h, new RegExp(`aria-label="Jump attack: ${label}"`));
-  assert.equal((h.match(/aria-label="Jump attack: [^"]*"[^>]*aria-checked="true"|aria-checked="true"[^>]*aria-label="Jump attack: [^"]*"/g) ?? []).length, 2);
+  assert.equal((h.match(/aria-label="Use jump attacks"/g) ?? []).length, 1);
+  assert.equal((h.match(/aria-label="Use jump attacks"[^>]*aria-checked="true"|aria-checked="true"[^>]*aria-label="Use jump attacks"/g) ?? []).length, 1);
+  assert.doesNotMatch(h, /Jump attack: |In place|Toward the monster|Away from the monster/);   // no kind is shown
   assert.match(h, /aria-label="Use MP potions"/);
-  assert.match(t, /Jump attacks In place Toward the monster Away from the monster/);
-  assert.match(t, /Jump attacks: in place, away from the monster\. This version does not use jump attacks yet\./);
+  assert.match(t, /Jump attacks Use jump attacks This version does not use jump attacks yet\. When the bot attacks, it attacks standing\./);
   assert.match(t, /MP potions Use MP potions/); assert.match(t, /Blue Potion on key End\. MP potions are not used in this version\./);
   assert.match(t, /MP potion level below 20 % MP For FSoE \(100040000\) \(its map settings\)\./);
   assert.equal((t.match(/Save combat settings/g) ?? []).length, 1); assert.doesNotMatch(t, /Save combat skill/);
-  assert.equal((h.match(/role="switch"/g) ?? []).length, 1 + 1 + 3 + 1);   // Smart Patrol's, the skill's, 3 jumps, MP
+  assert.equal((h.match(/role="switch"/g) ?? []).length, 1 + 1 + 1 + 1);   // Smart Patrol's, the skill's, jumps, MP
   assert.ok(!claims(t), t);
   const run = c["customer, jump attacks and MP potions saved, running"];
-  for (const l of ["Jump attack: In place", "Jump attack: Toward the monster", "Jump attack: Away from the monster", "Use MP potions"]) {
+  for (const l of ["Use jump attacks", "Use MP potions"]) {
     assert.match(run, new RegExp(`aria-label="${l}"[^>]*disabled=""|disabled=""[^>]*aria-label="${l}"`), l);
   }
   const old = c["customer, Lucky Seven on, Keen Eyes 8"];                     // an app that does not send them

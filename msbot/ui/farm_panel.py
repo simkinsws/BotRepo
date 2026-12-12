@@ -1091,10 +1091,9 @@ class FarmPanel(QGroupBox):
         every capability on / off with why, MP potions off (not authorized), the duration and F12. A capability that
         is not named as ON here is not active (Resolved).
         0.1.6 settings (review MAJOR-1): a TEST BUILD (app_config.TEST_BUILD) names itself on the FIRST line, in
-        capitals; jump attacks set up for a combat run get their ON line (the kinds and the fixed jump key); a combat
+        capitals; jump attacks set up for a combat run get their ON line (the fixed jump key, no kind names); a combat
         skill or jump attacks that resolve() switched off get their note's line. None of these exists in the release
         (the live constants are False: no TEST_BUILD, no jump attack kinds, no such note), so its text is unchanged."""
-        from .. import combat_config as CC
         from ..smart_patrol import app_config as AC
         fc, nl = res.farm_cfg, chr(10)
         used = {fc.key_attack} if res.combat else set()
@@ -1130,8 +1129,7 @@ class FarmPanel(QGroupBox):
             lines.append(off_line("combat skill off"))
         kinds = tuple(getattr(res, "jump_attack", ()) or ()) if res.combat else ()
         if kinds:                                                                  # 0.1.6 C3: only when set up
-            lines.append("Jump attacks: ON - " + ", ".join(CC.JUMP_KIND_NAMES.get(k, k) for k in kinds)
-                         + " (jump key Alt).")
+            lines.append("Jump attacks: ON (jump key Alt).")
         elif off_line("jump attacks off"):                                         # 0.1.6 (MAJOR-1): why not
             lines.append(off_line("jump attacks off"))
         if fc.mp_potion_key:                                                       # 0.1.6 C2: only when resolved

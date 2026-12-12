@@ -2,8 +2,9 @@
 (C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/V016_COMBAT_JOB_SUPPORT_PROPOSAL.md, revision 3: C3 row, R2.2, R2.3).
 LIVE USE IS NOT APPROVED: JUMP_ATTACK_LIVE_APPROVED is False, and on top of it a run authorization must NAME
 CAPABILITY ("jump_attack") - nothing can grant that name today (fail closed).
-Phase B (the C2 pattern of the combat skill / MP potions): the kinds are configured in combat.json's optional
-"jump_attack" list (combat_config; missing = off) and parsed by parse_kinds; setup() is the ONE rule that turns
+Phase B (the C2 pattern of the combat skill / MP potions): ONE switch in combat.json's optional "jump_attack" field
+(combat_config.jump_on, 0.1.6 settings: ON BY DEFAULT - missing = ON, [] = off, an older list of kinds = ON); ON = every
+kind (configured); lists are parsed by parse_kinds; setup() is the ONE rule that turns
 requested kinds into a run's ExecConfig.jump_attack - combat on, the live constant, the run authorization naming
 CAPABILITY, and the jump key (Alt, fixed: no new key, no Keyboard Mapping change), both walk keys and the attack key in
 the session's keys AND the key-release guard's list; anything else is off with a note (fail closed). The app
@@ -145,11 +146,12 @@ def parse_kinds(value):
 
 
 def configured(data_root):
-    """the kinds switched on in the character's combat.json (combat_config.read: never raises; a file that cannot be
-    read or used has none)."""
+    """the kinds a run may set up from the character's combat.json: every kind while its one switch is on
+    (combat_config.jump_on: ON by default - no file or no field -, off by []), else (); a file that cannot be read or
+    used: () (combat_config.read never raises)."""
     from .. import combat_config as CC
     cfg, note = CC.read(data_root)
-    return () if note is not None else tuple(cfg.jump_attack or ())
+    return KINDS if CC.jump_on(cfg, note) else ()
 
 
 def setup(kinds, combat, keys, guard_keys, authorize, ex):

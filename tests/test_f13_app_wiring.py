@@ -616,11 +616,11 @@ class TestConfirmation(_Panel):
             text = w.farm.sp_confirm_text(w.map_id, res)
         lines = text.split("\n")
         self.assertEqual(lines[0], "0.1.6 COMBAT TEST BUILD - NOT FOR DISTRIBUTION.")
-        self.assertIn("Jump attacks: ON - in place, toward the monster, away from the monster (jump key Alt).", lines)
+        self.assertIn("Jump attacks: ON (jump key Alt).", lines)       # 0.1.6 settings: one switch, no kind names
         self.assertEqual(text.replace(lines[0] + "\n", "", 1).replace(
-            "Jump attacks: ON - in place, toward the monster, away from the monster (jump key Alt).\n", "", 1),
+            "Jump attacks: ON (jump key Alt).\n", "", 1),
             self.RELEASE_TEXT)                                         # nothing else changed
-        for kinds, want in ((("retreat",), "Jump attacks: ON - away from the monster (jump key Alt)."),
+        for kinds, want in ((("retreat",), "Jump attacks: ON (jump key Alt)."),
                             ((), None)):
             text = w.farm.sp_confirm_text(w.map_id, replace(res, jump_attack=kinds))
             self.assertNotIn("TEST BUILD", text)                       # release: no line
@@ -644,7 +644,7 @@ class TestConfirmation(_Panel):
         self.assertNotIn("Combat skill: ON", text); self.assertNotIn("Jump attacks: ON", text)
         on = replace(res, jump_attack=("in_place",))                    # set up: the ON line, not the note
         text = w.farm.sp_confirm_text(w.map_id, on)
-        self.assertIn("Jump attacks: ON - in place (jump key Alt).", text)
+        self.assertIn("Jump attacks: ON (jump key Alt).", text)
         self.assertNotIn("Jump attacks off", text)
 
 

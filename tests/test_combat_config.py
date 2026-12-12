@@ -627,8 +627,9 @@ class TestPage(_Root):
 
 # ------------------------------------------------------------------------------------------ 0.1.6 settings: MP switch
 class TestMpSwitch(_Root):
-    """combat.json's optional "mp_potions" boolean, handled like C3's "jump_attack": missing = off and written only
-    when on (a file without it stays byte-identical), kept by a save that does not carry it, strictly a bool."""
+    """combat.json's optional "mp_potions" boolean (off by default, unlike 0.1.6 settings' "jump_attack"): missing =
+    off and written only when on (a file without it stays byte-identical), kept by a save that does not carry it,
+    strictly a bool."""
     DOC = {"format": 1, "skill": LUCKY7, "enabled": True, "passive_level": 8}
 
     def saved_bytes(self):
@@ -682,28 +683,31 @@ class TestMpSwitch(_Root):
             CC.check_args(dict(base, mp=True), PROF, CAT)                               # any other field: refused
 
     def test_the_page_and_its_texts(self):
-        """The page carries the switch, the saved jump attack kinds and the live texts; with no MP capability live
-        (the release state) every text is the C2 one, whatever the switch."""
+        """The page carries the MP switch, the one jump attack switch (on by default) and the live texts; with no MP
+        capability live (the release state) every text is the C2 one, whatever the switch."""
         from msbot.smart_patrol import app_config as AC
         self.keys({"KeyA": LUCKY7, "End": BLUE})
         p = CC.page(self.root, PROF, CAT, LAY.codes)
-        self.assertEqual((p["mp_potions"], p["jump_kinds"], p["jump_text"], p["jump_use_text"], p["mp_use_text"]),
-                         (False, [], CC.JUMP_NOT_USED, CC.JUMP_NOT_USED, CC.MP_NOT_USED))
+        self.assertEqual((p["mp_potions"], p["jump_attacks"], p["jump_text"], p["jump_use_text"], p["mp_use_text"]),
+                         (False, True, CC.JUMP_NOT_USED, CC.JUMP_NOT_USED, CC.MP_NOT_USED))   # jump: on by default
         self.combat(dict(self.DOC, mp_potions=True, jump_attack=["retreat", "in_place"]))
         p = CC.page(self.root, PROF, CAT, LAY.codes)
-        self.assertEqual((p["mp_potions"], p["jump_kinds"], p["mp_use_text"]), (True, ["in_place", "retreat"],
-                                                                                 CC.MP_NOT_USED))
-        self.assertEqual(p["jump_text"], p["jump_attack"]["text"])
+        self.assertEqual((p["mp_potions"], p["jump_attacks"], p["mp_use_text"]), (True, True, CC.MP_NOT_USED))
+        self.assertNotIn("jump_kinds", p); self.assertNotIn(CC.JUMP_FIELD, p)       # no kind on the page
         self.assertTrue(p["mp_potion"]["text"].endswith(CC.MP_NOT_USED), p["mp_potion"])
         json.dumps(p)
         with mock.patch.object(AC, "mp_live", return_value=True), mock.patch.object(AC, "jump_live", return_value=True):
             p = CC.page(self.root, PROF, CAT, LAY.codes)
             self.assertEqual((p["mp_use_text"], p["jump_use_text"]), (CC.MP_USED, CC.JUMP_USED))
             self.assertTrue(p["mp_potion"]["text"].endswith(CC.MP_USED), p["mp_potion"])
-            self.combat(dict(self.DOC))                                                 # switched off, no jump kind
+            self.assertEqual(p["jump_text"], CC.JUMP_USED)                              # on (the saved list)
+            self.combat(dict(self.DOC))                                                 # MP off; jump: no field = on
             p = CC.page(self.root, PROF, CAT, LAY.codes)
-            self.assertEqual((p["mp_potions"], p["mp_use_text"], p["jump_text"]),
-                             (False, CC.MP_SWITCHED_OFF, CC.JUMP_OFF))
+            self.assertEqual((p["mp_potions"], p["mp_use_text"], p["jump_attacks"], p["jump_text"]),
+                             (False, CC.MP_SWITCHED_OFF, True, CC.JUMP_USED))
+            self.combat(dict(self.DOC, jump_attack=[]))                                 # jump switched off
+            p = CC.page(self.root, PROF, CAT, LAY.codes)
+            self.assertEqual((p["jump_attacks"], p["jump_text"]), (False, CC.JUMP_OFF))
             self.assertTrue(p["mp_potion"]["text"].endswith(CC.MP_SWITCHED_OFF), p["mp_potion"])
             self.assertNotIn(CC.MP_USED, json.dumps(p)); self.assertNotIn(CC.JUMP_USED, p["jump_text"])
             self.assertNotIn(CC.MP_USED, RD.combat_skill(self.root)["evidence"])    # readiness: the same switch
@@ -722,8 +726,8 @@ class TestNoKeyAdded(_Root):
         JUMP_ATTACK_LIVE_APPROVED is True (False: tests/test_smart_patrol_c3.TestAppPath, nothing read). 0.1.6
         settings: skill.py's mp_switched_on (the saved MP potion switch) is called only inside the MP branch that
         needs MP potions live (tests/test_smart_patrol_c2.TestMpSwitch.test_not_live_the_switch_is_never_read).
-        0.1.6 settings review MAJOR-1: msbot/ui/farm_panel.py imports combat_config for ONE constant only - the jump
-        attack kind names of the Start confirmation (JUMP_KIND_NAMES); it reads no file and calls nothing there."""
+        0.1.6 settings review MAJOR-1: msbot/ui/farm_panel.py imported combat_config for the jump attack kind names of
+        the Start confirmation; since the one jump attack switch (no kind names) it imports nothing from it."""
         hits = []
         for rel in self.RUNTIME:
             p = ROOT / rel
@@ -731,11 +735,9 @@ class TestNoKeyAdded(_Root):
             for f in ([p] if p.is_file() else sorted(p.rglob("*.py"))):
                 if re.search(r"combat_config|combat_profile|combat\.json|assets/combat", f.read_text(encoding="utf-8")):
                     hits.append(f.relative_to(ROOT).as_posix())
-        self.assertEqual(hits, ["msbot/smart_patrol/jump_attack.py", "msbot/smart_patrol/skill.py",
-                                "msbot/ui/farm_panel.py"])
+        self.assertEqual(hits, ["msbot/smart_patrol/jump_attack.py", "msbot/smart_patrol/skill.py"])
         panel = (ROOT / "msbot/ui/farm_panel.py").read_text(encoding="utf-8")
-        self.assertEqual(re.findall(r"combat_config|combat_profile|combat\.json|assets/combat", panel), ["combat_config"])
-        self.assertEqual(sorted(set(re.findall(r"\bCC\.\w+", panel))), ["CC.JUMP_KIND_NAMES"])
+        self.assertEqual(re.findall(r"\bCC\.\w+", panel), [])
 
     def test_the_runs_configuration_and_key_list_are_the_same_with_and_without_combat_json(self):
         from msbot.config import ConfigStore
