@@ -4,6 +4,7 @@ exactly what it got before (the default scale, no ladder flags, no foothold flag
 import logging
 from dataclasses import replace
 
+from .. import wz_map as WZ
 from . import geograph as GG
 
 log = logging.getLogger("msbot.smart_patrol")
@@ -17,14 +18,17 @@ def load(catalog, mid, farm_cfg):
       geojson   the catalog source file as stored, plus - only when the map has WZ semantics - "ladder" (per rope index:
                 True ladder / False rope; geograph puts it on its rope objects, nothing decides on it yet) and
                 "no_fall_down" (floor indexes whose WZ foothold forbids a down-jump - every floor when the map's
-                fieldLimit has CANNOT_JUMP_DOWN; jumps.drop_edges plans no drop-through take-off over them)
+                fieldLimit has CANNOT_JUMP_DOWN; jumps.drop_edges plans no drop-through take-off over them) and, when
+                the map's WZ foothold chain passes msbot.wz_map.wall_ends' orientation check, "wall_ends" ({floor index:
+                [x1 end, x2 end]}: True where the floor continues into a WZ wall; world.World.wall_end; read only by the
+                jump attacks' R1 rule). Without it every platform end stays uncertain, as before (a logged note).
       farm_cfg  screen_px_per_minimap_px = the map's WZ scale (2 ** mag) when known, else unchanged (default 16.0)
       info      what was used, for the session record: scale, its source ('wz' | 'default'), counts, notes"""
     e = catalog.maps[mid]
     j = GG.load(catalog.root / e["json"])
     scale = catalog.scale(mid)
     info = dict(scale=farm_cfg.screen_px_per_minimap_px, scale_source="default", ladders=None, no_fall_down=None,
-                no_jump_down=None, notes=[])
+                no_jump_down=None, wall_ends=None, notes=[])
     if scale is None:
         info["notes"].append(f"map {mid}: no WZ semantics in the catalog - map scale {farm_cfg.screen_px_per_minimap_px} "
                              f"(default), ladder and foothold flags unknown")
@@ -48,6 +52,12 @@ def load(catalog, mid, farm_cfg):
     elif no_jump_down is None:
         info["notes"].append(f"map {mid}: the WZ fieldLimit is unknown (old sidecar) - no map-wide down-jump limit")
         log.warning(info["notes"][-1])
+    walls, why = WZ.wall_ends(j["floors"], catalog.floor_chain(mid))
+    if walls is None:
+        info["notes"].append(f"map {mid}: no WZ wall data ({why}) - every platform end stays uncertain for jump attacks")
+        log.warning(info["notes"][-1])
+    else:
+        j["wall_ends"] = walls
     info.update(scale=scale, scale_source="wz", ladders=sum(j["ladder"]), no_fall_down=len(j["no_fall_down"]),
-                no_jump_down=no_jump_down)
+                no_jump_down=no_jump_down, wall_ends=None if walls is None else sum(sum(w) for w in walls.values()))
     return j, farm_cfg, info

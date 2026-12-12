@@ -280,6 +280,15 @@ class Catalog:
         w = (self.maps.get(mid) or {}).get("wz")
         return None if w is None or w.get("field_limit") is None else int(w["field_limit"])
 
+    def floor_chain(self, mid):
+        """[[layer, group, WZ id, prev, next] per floor index] of the map's WZ footholds (the sidecar's "floors"; checked
+        by msbot.wz_map.wall_ends before any use), or None if unknown (no joined sidecar, or it cannot be read)."""
+        try:
+            e = self.enrichment(mid)
+        except (OSError, ValueError):
+            return None
+        return None if e is None else e.get("floors")
+
     def enrichment(self, mid):
         """the map's full enrichment sidecar (msbot.wz_map.enrichment) or None; read on demand."""
         e = self.maps.get(mid) or {}

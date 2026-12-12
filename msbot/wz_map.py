@@ -201,6 +201,39 @@ def enrichment(mid, wz, check, wz_rel, wz_sha, json_sha, png_sha):
         field_limit=int(wz["info"].get("fieldLimit") or 0))    # the map's fieldLimit bits (0 when the WZ has none)
 
 
+def wall_ends(floors, chain, tol=TOL):
+    """(walls, problem) of a cross-checked map (0.1.6 R1, jump attacks): walls = {floor index: [x1 end, x2 end]} for
+    the floors whose WZ foothold chain continues into a WALL at that end point (True), in the dataset's own (x1, y1) /
+    (x2, y2) order; problem None - or walls None and problem why the map gets no wall data (every end then stays
+    uncertain, as before).
+    floors: the dataset's [x1, y1, x2, y2]; chain: the sidecar's [layer, group, id, prev, next] per floor, in the same
+    order (enrichment). cross_check matched EVERY non-wall WZ foothold to a dataset floor, so a non-zero prev / next
+    that is no floor's WZ id is a wall (a vertical foothold; walls are not in the dataset). prev belongs to the WZ
+    foothold's (x1, y1) end and next to its (x2, y2) end - but cross_check accepts a floor stored in either direction,
+    so the dataset's order is checked first, for the whole map: every prev / next link between two floors must join
+    them end to start ((x2, y2) of the earlier floor = (x1, y1) of the later one, within tol). Any mismatch, a missing
+    or malformed chain, or a WZ id used twice: no wall data for the map."""
+    def ints(c):
+        return isinstance(c, list) and len(c) == 5 and all(isinstance(v, int) and not isinstance(v, bool) for v in c)
+    if not isinstance(chain, list) or len(chain) != len(floors) or not all(ints(c) for c in chain):
+        return None, "no usable WZ foothold chain in the sidecar"
+    ids = {c[2]: i for i, c in enumerate(chain)}
+    if len(ids) != len(chain):
+        return None, "a WZ foothold id is used by two floors"
+
+    def joins(a, b):                                          # floor a's (x2, y2) is floor b's (x1, y1)
+        return max(abs(a[2] - b[0]), abs(a[3] - b[1])) <= tol + 1e-9
+    bad = sum(1 for i, (_, _, _, prv, nxt) in enumerate(chain)
+              for k, ok in ((ids.get(nxt), lambda k: joins(floors[i], floors[k])),
+                            (ids.get(prv), lambda k: joins(floors[k], floors[i])))
+              if k is not None and k != i and not ok(k))
+    if bad:
+        return None, f"{bad} WZ foothold links do not join their floors end to start (floor orientation unknown)"
+    walls = {i: [bool(prv) and prv not in ids, bool(nxt) and nxt not in ids]
+             for i, (_, _, _, prv, nxt) in enumerate(chain)}
+    return {i: w for i, w in walls.items() if any(w)}, None
+
+
 def summary(sidecar):
     """the compact per-map join for catalog.json: scale, mag, ladder rope indexes, flagged floors, fieldLimit bits
     (None for a schema-1 sidecar, which did not carry them: unknown, not 0)."""

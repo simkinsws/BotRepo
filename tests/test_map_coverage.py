@@ -26,6 +26,7 @@ from msbot.smart_patrol.world import World
 REPO = GC.ROOT
 COSMIC = Path(r"C:\GIT\MapleStoryCosmicV83\Cosmic")
 FSOE, MG, AT1 = "100040000", "104030001", "105050000"
+MF1, HHG2 = "100040101", "104040001"                  # 0.1.6 R1: walled ground ends (MF1 both, HHG II the right one)
 # SHA-256 of the 9 development maps' source files at the base of this work (ab2d43b): the import never changes them
 DEV = {
     "source/100040000/104040000.json": "67b0b0332c3e188034efdf61cbec9628e2953309a77b15edfe65d08a46292b18",
@@ -298,9 +299,9 @@ class TestSmartPatrolUse(unittest.TestCase):
 
     def test_consumers_that_do_not_ask_see_the_geometry_as_before(self):
         j = GG.load(src(FSOE))
-        self.assertFalse({"ladder", "no_fall_down"} & set(j))
+        self.assertFalse({"ladder", "no_fall_down", "wall_ends"} & set(j))
         self.assertFalse(any("ladder" in r for r in GG.build(j)["ropes"]))
-        self.assertEqual(World(j).no_fall, {})
+        self.assertEqual(World(j).no_fall, {}); self.assertEqual(World(j).walled, {})
 
     def test_map_data_sets_the_scale_and_puts_the_ladder_flag_on_the_ropes(self):
         j, fc, info = map_data.load(self.cat, FSOE, FarmConfig())
@@ -415,6 +416,74 @@ class TestSmartPatrolUse(unittest.TestCase):
         geo, fc, _ = map_data.load(self.cat, maps[0], FarmConfig())          # the controller's planned and exit drops
         ctl = Controller(geo, fc, SmartPatrolConfig(enabled=True))
         self.assertFalse([e for d in (ctl.drop_edges, ctl.exit_drops) for es in d.values() for e in es if e.kind == "drop"])
+
+    @staticmethod
+    def ground(w):
+        return max(w.spans, key=lambda p: max(s[1] for s in w.segs[p]))           # the lowest platform
+
+    def test_r1_monkey_forest_i_ground_ends_are_walls_from_the_real_wz_chain(self):
+        """0.1.6 R1: the real sidecar's foothold chain (prev of the ground's first floor, next of its last one: a WZ
+        wall) - both ends of Monkey Forest I's ground; the per-map orientation check passes."""
+        j, _, info = map_data.load(self.cat, MF1, FarmConfig())
+        self.assertIn("wall_ends", j); self.assertGreater(info["wall_ends"], 0)
+        self.assertFalse([n for n in info["notes"] if "wall data" in n])
+        w = World(j); g = self.ground(w); a, b = w.spans[g][0]
+        self.assertEqual((w.wall_end(g, 50.0, "left"), w.wall_end(g, 50.0, "right")), ((a, 88.5), (b, 88.5)))
+        self.assertEqual((a, b), (2.5, 112.9))
+        left = [i for i, f in enumerate(j["floors"]) if (f[0], f[1]) == (a, 88.5)]
+        self.assertEqual([j["wall_ends"][i] for i in left], [[True, False]])      # stored order: the x1 end
+        self.assertIsNone(World(GG.load(src(MF1))).wall_end(g, 50.0, "left"))     # the plain source: no wall data
+
+    def test_r1_open_ground_ends_stay_uncertain(self):
+        """FSoE: no floor of the map continues into a wall (its ground's ends are open: prev / next 0); HHG II's ground
+        chain ends in a WZ wall at both ends (the real chain: the first floor's prev and the last floor's next are no
+        floor's id)."""
+        j, _, info = map_data.load(self.cat, FSOE, FarmConfig())
+        self.assertEqual((j["wall_ends"], info["wall_ends"]), ({}, 0))
+        w = World(j); g = self.ground(w)
+        self.assertEqual([w.wall_end(g, 100.0, s) for s in ("left", "right")], [None, None])
+        j, _, _ = map_data.load(self.cat, HHG2, FarmConfig())
+        w = World(j); g = self.ground(w); a, b = w.spans[g][0]
+        self.assertEqual([w.wall_end(g, (a + b) / 2, s) for s in ("left", "right")], [(a, 105.6), (b, 109.4)])
+
+    def test_r1_the_orientation_check_refuses_the_whole_map(self):
+        """a floor stored against its WZ chain (reversed) is caught by its links: no wall data for the map at all."""
+        j = GG.load(src(MF1)); chain = self.cat.floor_chain(MF1)
+        walls, why = WZ.wall_ends(j["floors"], chain)
+        self.assertIsNone(why); self.assertEqual(walls[3], [True, False])
+        k = next(i for i, c in enumerate(chain) if c[3] in {d[2] for d in chain} and c[4] in {d[2] for d in chain})
+        bad = [list(f) for f in j["floors"]]; bad[k] = bad[k][2:] + bad[k][:2]                 # one floor reversed
+        walls, why = WZ.wall_ends(bad, chain)
+        self.assertIsNone(walls); self.assertIn("do not join their floors end to start", why)
+        for name, ch in (("missing", None), ("short", chain[:-1]), ("not ints", [c[:4] + ["x"] for c in chain]),
+                         ("twice", [c[:2] + [chain[0][2]] + c[3:] for c in chain])):
+            with self.subTest(name):
+                self.assertIsNone(WZ.wall_ends(j["floors"], ch)[0])
+
+    def test_r1_synthetic_chain_walls_and_open_ends(self):
+        floors = [[0.0, 5.0, 2.0, 5.0], [2.0, 5.0, 4.0, 5.0], [9.0, 5.0, 7.0, 5.0]]   # the third stored right to left
+        chain = [[1, 1, 10, 99, 11], [1, 1, 11, 10, 98], [1, 1, 12, 0, 97]]       # 99 / 98 / 97: walls, 0: open
+        self.assertEqual(WZ.wall_ends(floors, chain), ({0: [True, False], 1: [False, True], 2: [False, True]}, None))
+        w = World({"w": 10, "h": 10, "floors": floors, "ropes": [], "wall_ends": {0: [True, False], 1: [False, True],
+                                                                                   2: [False, True]}})
+        p0, p2 = (next(p for p, ss in w.segs.items() if any(s[0] == x for s in ss)) for x in (0.0, 7.0))
+        self.assertEqual((w.wall_end(p0, 1.0, "left"), w.wall_end(p0, 1.0, "right")), ((0.0, 5.0), (4.0, 5.0)))
+        self.assertEqual((w.wall_end(p2, 8.0, "left"), w.wall_end(p2, 8.0, "right")), ((7.0, 5.0), None))
+
+    def test_r1_no_usable_chain_or_no_enrichment_means_no_wall_data(self):
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        _, cat = one_map_catalog(d, MG, lambda sc: sc.__setitem__("floors", None))
+        with self.assertLogs("msbot.smart_patrol", "WARNING") as lg:
+            j, _, info = map_data.load(cat, MG, FarmConfig())
+        self.assertNotIn("wall_ends", j); self.assertIsNone(info["wall_ends"])
+        self.assertEqual(info["scale_source"], "wz")
+        self.assertTrue(any("no WZ wall data (no usable WZ foothold chain" in m for m in lg.output))
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        (d / "source").mkdir(); shutil.copytree(src(MG).parent, d / "source" / "m"); GC.build(d)
+        with self.assertLogs("msbot.smart_patrol", "WARNING"):
+            j, _, info = map_data.load(GC.Catalog(d), MG, FarmConfig())
+        self.assertNotIn("wall_ends", j); self.assertIsNone(info["wall_ends"])
+        self.assertIsNone(GC.Catalog(d).floor_chain(MG))
 
     def test_a_rope_top_beside_a_joined_gap_no_longer_crashes_the_drop_planner(self):
         """8 imported maps raised TypeError in jumps.drop_edges (a rope top next to a gap inside a joined span)."""
