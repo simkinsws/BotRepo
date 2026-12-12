@@ -72,9 +72,9 @@ class TestCommand(_Root):
         self.assertTrue(ok, d)
         self.assertEqual(d, {"outcome": "verified", "format": 1, "skill": LUCKY7, "enabled": True, "passive_level": 8,
                              "jump_attack": ["in_place", "retreat"], "mp_potions": True})
-        ok, d = self.cmd(dict(full, jump_attack=[], mp_potions=False))
+        ok, d = self.cmd(dict(full, jump_attack=[], mp_potions=False))       # jump attacks off: [] (missing = on)
         self.assertEqual((ok, d), (True, {"outcome": "verified", "format": 1, "skill": LUCKY7, "enabled": True,
-                                          "passive_level": 8}))
+                                          "passive_level": 8, "jump_attack": []}))
         for bad in (dict(full, mp_potions="yes"), dict(full, mp_potions=None)):
             ok, d = self.cmd(bad)
             self.assertEqual((ok, d["code"]), (False, "args"), bad)

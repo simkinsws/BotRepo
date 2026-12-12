@@ -83,9 +83,9 @@ export interface CsChoice { id: string; name: string; label: string; passive: { 
 export interface CombatSkill {
   skill: string | null; enabled: boolean; passiveLevel: number | null; note: string | null; profileNote: string | null;
   state: string; text: string; choices: CsChoice[]; basic: { value: number; source: string } | null;
-  /* 0.1.6 settings: the saved jump attack kinds and MP potion switch; null when the app did not send them (then their
-     switches are not shown and a save leaves the saved ones unchanged - never switched off unseen) */
-  jumpKinds: string[] | null; jumpText: string; mpPotions: boolean | null; mpText: string;
+  /* 0.1.6 settings: the one jump attack switch (on by default) and the MP potion switch; null when the app did not send
+     them (then their switches are not shown and a save leaves the saved ones unchanged - never switched off unseen) */
+  jumpAttacks: boolean | null; jumpText: string; mpPotions: boolean | null; mpText: string;
 }
 export const NO_SKILL = "none";                       // the select's value for "no combat skill" (Radix: never "")
 export const LEVEL_UNSET = "unset";
@@ -112,9 +112,7 @@ export function normalizeCombatSkill(raw: unknown): CombatSkill | null {
     choices.push({ id: c.id, name: str(c.name, c.id), label: c.label, passive, ranges });
   }
   const b = raw.basic;
-  const jk = raw.jump_kinds;
-  const jumpKinds = Array.isArray(jk) && jk.every((k) => typeof k === "string" && JUMP_KIND_IDS.includes(k))
-    ? JUMP_KIND_IDS.filter((k) => jk.includes(k)) : null;
+  const jumpAttacks = typeof raw.jump_attacks === "boolean" ? raw.jump_attacks : null;
   const mpLook = isObj(raw.mp_potion) ? str(raw.mp_potion.text) : "";
   return {
     skill: raw.skill, enabled: raw.enabled, passiveLevel: raw.passive_level,
@@ -122,24 +120,23 @@ export function normalizeCombatSkill(raw: unknown): CombatSkill | null {
     profileNote: typeof raw.profile_note === "string" && raw.profile_note ? raw.profile_note : null,
     state: str(raw.status.state, "off"), text: str(raw.status.text), choices,
     basic: isObj(b) && isNum(b.value) && typeof b.source === "string" ? { value: b.value, source: b.source } : null,
-    jumpKinds, jumpText: jumpKinds ? str(raw.jump_text) : "",
+    jumpAttacks, jumpText: jumpAttacks !== null ? str(raw.jump_text) : "",
     mpPotions: typeof raw.mp_potions === "boolean" ? raw.mp_potions : null,
     mpText: mpLook || str(raw.mp_use_text),
   };
 }
 
-/* 0.1.6 settings: the three jump attack kinds (msbot/smart_patrol/jump_attack.KINDS), in that order, with the page's
-   switch labels. */
+/* 0.1.6 settings: the jump attack kinds (msbot/smart_patrol/jump_attack.KINDS), all sent when the one switch is on
+   (internal: the page shows no kind). */
 export const JUMP_KIND_IDS = ["in_place", "advance", "retreat"];
-export const JUMP_KINDS: [string, string][] = [["in_place", "In place"], ["advance", "Toward the monster"], ["retreat", "Away from the monster"]];
 
 /* The ONE combat.save request of the Combat section: the skill, on / off and the passive level as before, plus the jump
-   attack kinds (in KINDS order; [] = off) and the MP potion switch - each only when the app sent its saved value. */
-export function combatSaveArgs(cs: CombatSkill, skill: string, on: boolean, level: number | null, jump: string[], mp: boolean): Record<string, unknown> {
+   attack switch (on: every kind; off: []) and the MP potion switch - each only when the app sent its saved value. */
+export function combatSaveArgs(cs: CombatSkill, skill: string, on: boolean, level: number | null, jump: boolean, mp: boolean): Record<string, unknown> {
   const none = skill === NO_SKILL;
   const choice = cs.choices.find((c) => c.id === skill) ?? null;
   const args: Record<string, unknown> = { skill: none ? null : skill, enabled: !none && on, passive_level: choice?.passive ? level : null };
-  if (cs.jumpKinds) args.jump_attack = JUMP_KIND_IDS.filter((k) => jump.includes(k));
+  if (cs.jumpAttacks !== null) args.jump_attack = jump ? [...JUMP_KIND_IDS] : [];
   if (cs.mpPotions !== null) args.mp_potions = mp;
   return args;
 }

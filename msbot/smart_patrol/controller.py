@@ -203,6 +203,7 @@ class Episode:
 
 class Controller:
     jattack = None       # 0.1.6 C3: the session's jump_attack.JumpAttacks, set only when they are set up (else None)
+    planner_obs = None   # 0.1.6 C2: (tick time, the planner's observation) of the last FARM tick that ran the planner
 
     def __init__(self, geojson, farm_cfg, cfg=SmartPatrolConfig()):
         self.cfg, self.farm_cfg = cfg, farm_cfg
@@ -1707,6 +1708,8 @@ class Controller:
         raw = monsters
         monsters = self._on_platform(obs, loc, monsters, seen)
         po = self._obs_for_planner(obs, monsters, now)
+        self.planner_obs = (now, po)          # 0.1.6 C2: the planner's observation of this tick (read, never changed:
+        #                                       the skill's MP check looks for a close monster in its list)
         d = self.planner.decide(po, now, facing=obs.player.facing if obs.player else None)
         if self.jattack is not None:                             # 0.1.6 C3 (jump_attack.py): a pending landing, or
             d = self.jattack.decide(self, d, po, loc, now)       # this tick's jump attack; else d unchanged

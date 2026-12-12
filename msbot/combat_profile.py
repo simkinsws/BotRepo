@@ -51,6 +51,12 @@ BASIC = "attack"                                          # the catalog's functi
 ATTACKS = ("basic_attack", "attack_skill")
 NEEDED = ("range_px", "band_px", "interval_s")            # what an attack entry must carry
 TABLES = ("mp_cost", "range_bonus_px")
+# Optional labelled numbers checked only where they are used (soft_value: a bad one is None + a note there), never by
+# problems(): a bad optional value must not turn the whole profile generic (the skill would be off). 0.1.6:
+# close_strike_px (screen px, like range_px): an OWNER-REPORTED mechanic (2026-12-12) with an UNMEASURED distance, a
+# placeholder, never a verified game mechanic - with a monster this close the skill's key may give a close-range strike
+# that uses no MP (smart_patrol/skill.py's MP check does not count such a use).
+SOFT = ("close_strike_px",)
 NUMBER_KEYS = {"value", "source", "note", "bound", "provisional", "passive_level", "level"}
 GENERIC_VERSION = "combat.generic.0"
 BUILT_IN = "built-in: the bot's built-in basic attack"
@@ -130,6 +136,19 @@ def value(entry, field):
     if not isinstance(x, dict) or "value" not in x:
         return None
     return _value(x)
+
+
+def soft_value(entry, field, positive=True):
+    """(Value or None, why) of an OPTIONAL labelled number (SOFT): (None, None) when the entry lacks it; (None, the
+    problems) when it breaks the number rule (a positive number with a '<kind>: <where>' source); never raises."""
+    x = entry.get(field) if isinstance(entry, dict) else None
+    if x is None:
+        return None, None
+    try:
+        bad = _number_problems(field, x, positive=positive)
+        return (None, "; ".join(bad)) if bad else (_value(x), None)
+    except Exception as e:                                 # a check that cannot run: not used, never raised
+        return None, f"{field}: the check failed ({type(e).__name__})"
 
 
 def per_level(entry, field, level):
@@ -227,7 +246,7 @@ def _entry_problems(i, e):
     if "passive" in e and not (isinstance(e["passive"], str) and ID_RULE.fullmatch(e["passive"])):
         out.append(f"entry {i!r}: passive {e['passive']!r} is not an id")
     for f, x in e.items():
-        if f in ("name", "category", "kind", "passive", "max_level", "observed") or f in TABLES:
+        if f in ("name", "category", "kind", "passive", "max_level", "observed") or f in TABLES or f in SOFT:
             continue
         out += _number_problems(f"entry {i!r} {f}", x, positive=f == "interval_s")
     return out

@@ -92,13 +92,15 @@ Levels, from the engine's verified behaviour (code read 2026-12-07):
                                (combat_config.USED_TEXT) and the unchecked text says the Attack key is used
                                (combat_skill_unchecked()).
   jump_attack     optional     0.1.6 C3: INFORMATIONAL ONLY, never blocking, last (after combat_skill). In the report
-                               ONLY when keys_root is given and combat.json switches jump attacks on (a readable file:
-                               a damaged one is combat_skill's line), so without them the report is unchanged. The
-                               text is combat_config.jump_attack_text; ready only while an app run may jump-attack
-                               (app_config.jump_live: JUMP_ATTACK_LIVE_APPROVED - False, NOT approved - AND the run
-                               authorization naming "jump_attack"; never the constant alone), else unavailable ("does
-                               not use jump attacks yet"). No key of its own: the fixed jump key Alt, the arrows and
-                               the Attack key (the keys / combat items judge those).
+                               ONLY when keys_root is given, jump attacks are switched on (combat_config.jump_on: ON by
+                               default - no combat.json or no field -, off by []; a damaged file is combat_skill's
+                               line) AND an app run may jump-attack (app_config.jump_live: JUMP_ATTACK_LIVE_APPROVED -
+                               False, NOT approved - AND the run authorization naming "jump_attack"; never the constant
+                               alone): then ready, text combat_config.jump_attack_text. 0.1.6 settings: with the switch
+                               ON BY DEFAULT an item whenever it is on would add an "unavailable" line to every report
+                               of a build that never jumps, so without jump_live the report is unchanged (the Farming
+                               page's line says jump attacks are not used). No key of its own: the fixed jump key Alt,
+                               the arrows and the Attack key (the keys / combat items judge those).
 """
 import logging
 import time
@@ -793,12 +795,12 @@ def jump_attack(data_root):
     from . import combat_config as CC
     from .smart_patrol import app_config
     cfg, note = CC.read(data_root)                      # never raises
-    if note is not None or not cfg.jump_attack:
+    if not CC.jump_on(cfg, note) or not app_config.jump_live():
         return None
-    return _item(JUMP_ATTACK, JUMP_ATTACK_LABEL, OPTIONAL, READY if app_config.jump_live() else UNAVAILABLE,
-                 CC.jump_attack_text(cfg.jump_attack),
-                 f"combat.json: jump attacks {', '.join(cfg.jump_attack)}; keys: the jump key Alt (fixed), the arrow "
-                 f"keys and the Attack key", None)
+    saved = "on (no setting saved: the default)" if cfg.jump_attack is None else "on"
+    return _item(JUMP_ATTACK, JUMP_ATTACK_LABEL, OPTIONAL, READY, CC.jump_attack_text(),
+                 f"combat.json: jump attacks {saved}; keys: the jump key Alt (fixed), the arrow keys and the Attack "
+                 f"key", None)
 
 
 def _jump_attack(data_root):

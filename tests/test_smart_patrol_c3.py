@@ -16,15 +16,19 @@ test-only authorization naming it. Covered:
     unchanged, every refusal sends NOTHING (never the jump or the attack alone), defence in depth at execution;
   - small closed loops (SIMULATED; tests/smart_patrol_sim_drops.PhysGame + JumpGame below: SIMULATOR ASSUMPTIONS):
     0 falls caused, every jump-attack landing on its take-off platform and verified, no key while airborne outside the
-    sequence, the end margin at every take-off, every key in the session's list, K1 / K2 on the rows, and identity
-    with jump attacks not set up.
+    sequence, the end margin at every take-off (the moving margin for every moving take-off AND for every in-place
+    take-off that was not at rest - the controller's own still marker and walk-key age on the deciding tick: review
+    M4), every key in the session's list, K1 / K2 on the rows, and identity with jump attacks not set up.
 Phase B (the C2 pattern of the combat skill / MP potions; classes after the closed loop):
-  - configuration: combat.json's optional "jump_attack" list (missing = off; a file without it unchanged; the Farming
-    page's skill save keeps it; a damaged list = the file damaged, off); jump_attack.parse_kinds;
-  - the app path: app_config.resolve / jump_live / as_features and app_run._prepare_input - off by default, the
+  - configuration: combat.json's optional "jump_attack" field, ONE switch ON by default (0.1.6 settings: missing = on,
+    [] = off, an older list = on with every kind; a file without it unchanged; the Farming page's skill save keeps it;
+    a damaged list = the file damaged, off); jump_attack.parse_kinds;
+  - the app path: app_config.resolve / jump_live / as_features and app_run._prepare_input - inert while not live, the
+    default ON with every kind and Alt in every key list (and the Start line without kind names) when live, the
     constant alone (no authorization naming "jump_attack") gives the same keys and configuration with a note, set up
     only with the constant AND that named authorization; a key missing from the session keys or the guard = off;
-  - readiness and texts (readiness.jump_attack, combat_config.jump_attack_text / page): only when saved, ready only with
+  - readiness and texts (readiness.jump_attack, combat_config.jump_attack_text / page): the item only while switched on
+    AND an app run may jump-attack (0.1.6 settings: on by default), the page's one switch; ready only with
     the constant AND the authorization, otherwise "not used" / unavailable, identical with the constant alone;
   - keys: every key a jump attack presses (Alt, fixed; the arrows; the attack key) in the session keys and in every
     release list (session_keys.release_keys_lab, the batch's base_keys / bot_keys, the app's guard check);
@@ -70,6 +74,7 @@ from msbot.smart_patrol import session_checks as SC  # noqa: E402
 from msbot.smart_patrol import session_keys as SK  # noqa: E402
 from msbot.farm.planner import Decision, State  # noqa: E402
 from msbot.smart_patrol import jump_attack as JA  # noqa: E402
+from msbot.smart_patrol import jumps as JM  # noqa: E402
 from msbot.smart_patrol import policy as P  # noqa: E402
 from msbot.smart_patrol.controller import Controller, Episode, Intent, SmartPatrolConfig  # noqa: E402
 from msbot.smart_patrol.executor import ExecConfig, Executor, SessionLimits, SmartPatrolSession  # noqa: E402
@@ -331,20 +336,116 @@ class TestChoice(unittest.TestCase):
         self.ctl._last_walk = ("right", self.g.t - 0.1); self.ctl._prev_walk = "right"
         self.assertEqual(self.step(self.approach(300.0)).action, JA.ACTION)            # the running walk goes on
 
-    def test_the_overhead_rule(self):
+    def test_the_overhead_rule_is_reach_not_proximity(self):
+        """S3 revision 2: a floor blocks only within the jump's reach (the measured rise + the jump planner's MARGIN)
+        above the current floor over the span; beyond reach (the old 1.5 x rise rule blocked up to 7.2 px) never."""
         w = self.ctl.world
         x = 60.0; y0 = w.surface_y(PLAT, x)
-        self.assertTrue(JA.JumpAttacks.clear(self.ctl, x, 5.0))
-        for dy, blocked in ((2.0, True), (JA.RISE_X * self.ctl.jump_px - 0.2, True), (JA.RISE_X * self.ctl.jump_px + 0.5,
-                                                                                    False)):
+        reach = self.ctl.jump_px + JM.MARGIN                                             # 4.94 + 0.7
+        self.assertTrue(JA.JumpAttacks.clear(self.ctl, x, 5.0)); self.assertIsNone(JA.JumpAttacks.blocker(self.ctl, x, 5.0))
+        for dy, blocked in ((2.0, True), (reach - 0.05, True), (reach + 0.05, False), (1.5 * self.ctl.jump_px - 0.2, False),
+                            (0.03, False)):
             with self.subTest(dy=dy):
                 with mock.patch.dict(w.segs, {99: [(x - 1.0, y0 - dy, x + 1.0, y0 - dy)]}):
                     self.assertEqual(JA.JumpAttacks.clear(self.ctl, x, 5.0), not blocked)
-        with mock.patch.dict(w.segs, {99: [(x + 6.0, y0 - 2.0, x + 9.0, y0 - 2.0)]}):   # outside the interval
+                    if blocked:
+                        self.assertAlmostEqual(JA.JumpAttacks.blocker(self.ctl, x, 5.0), dy, places=6)
+        with mock.patch.dict(w.segs, {99: [(x + 6.0, y0 - 2.0, x + 9.0, y0 - 2.0)]}):   # outside the span
             self.assertTrue(JA.JumpAttacks.clear(self.ctl, x, 5.0))
         self.kinds("in_place")
-        with mock.patch.dict(w.segs, {99: [(x - 1.0, y0 - 2.0, x + 1.0, y0 - 2.0)]}):
+        with mock.patch.dict(w.segs, {99: [(x - 1.0, y0 - 2.0, x + 1.0, y0 - 2.0)]}):   # directly above, reachable
             self.assertEqual(self.step(self.attack(20.0)).action, "attack")
+            self.assertEqual(self.ctl.jattack.take_note(), "no jump attack: a floor 32 px above (within jump reach)")
+        with mock.patch.dict(w.segs, {99: [(x - 1.0, y0 - reach - 0.3, x + 1.0, y0 - reach - 0.3)]}):   # beyond reach
+            self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION)
+
+    def test_a_floor_only_beside_never_blocks_an_in_place_jump_at_rest(self):
+        """the in-place span at rest is +- BODY_PX (the old rule used +- the turn margin, 3 px: 32 of S3's 100 refusals
+        had nothing directly overhead)."""
+        self.kinds("in_place")
+        w = self.ctl.world
+        x = 60.0; y0 = w.surface_y(PLAT, x)
+        self.assertGreaterEqual(self.ctl._turn_margin(), 3.0)
+        for seg, decided in (((x + JA.BODY_PX + 0.2, x + 3.0), True), ((x - 3.0, x - JA.BODY_PX - 0.2), True),
+                             ((x + JA.BODY_PX - 0.2, x + 3.0), False)):
+            with self.subTest(seg=seg):
+                with mock.patch.dict(w.segs, {99: [(seg[0], y0 - 2.0, seg[1], y0 - 2.0)]}):
+                    self.step(Decision(State.WAIT, "no monster visible"), n=2)
+                    self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION if decided else "attack")
+
+    def test_j1_a_moving_in_place_jump_needs_room_for_the_carry(self):
+        self.kinds("in_place")
+        w = self.ctl.world
+        x = 60.0; y0 = w.surface_y(PLAT, x)
+        self.ctl._marker_still = lambda: False                                           # walking / gliding
+        self.ctl.walk_speed = self.ctl.walk_speed_steady = 0.0
+        self.assertEqual(self.step(self.attack(20.0)).action, "attack")                  # no measured speed
+        self.assertEqual(self.ctl.jattack.take_note(), "no jump attack: moving: no measured walking speed")
+        self.ctl.walk_speed = 10.0
+        it = self.step(self.attack(20.0))
+        self.assertEqual((it.action, self.ctl.jattack.plan.kind), (JA.ACTION, "in_place"))
+        move = self.ctl._turn_margin() + 10.0 * (JA.AIR_S + JA.AIR_MARGIN_S)
+        with mock.patch.dict(w.segs, {99: [(x + move - 1.0, y0 - 2.0, x + move + 3.0, y0 - 2.0)]}):   # in the carry
+            self.step(Decision(State.WAIT, "no monster visible"), n=2)                   # span, not over the body
+            self.ctl.walk_speed = 10.0
+            self.assertEqual(self.step(self.attack(20.0)).action, "attack")
+            self.assertIn("moving: a floor 32 px above within the carry span", self.ctl.jattack.take_note())
+            del self.ctl._marker_still                                                     # at rest: the body span only
+            self.step(Decision(State.WAIT, "no monster visible"), n=4)
+            self.assertTrue(self.ctl._marker_still())
+            self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION)
+        a, b = self.ctl._span(PLAT, 60.0)
+        self.g.s = WState(platform=PLAT, x=a + self.ctl._turn_margin() + 1.0)              # room for a turn, not a carry
+        self.step(Decision(State.WAIT, "no monster visible"), n=4)
+        self.ctl._marker_still = lambda: False; self.ctl.walk_speed = 10.0
+        self.assertEqual(self.step(self.attack(20.0)).action, "attack")
+        self.assertIn("moving: no room for the carry", self.ctl.jattack.take_note())
+
+    def test_m1_a_walk_on_the_previous_tick_is_not_at_rest_even_with_a_still_marker(self):
+        """review M1: a walk decided on the previous tick (the marker still: the mock does not move) gives no at-rest
+        in-place jump without carry room; after KEY_GAP_S without a walk key it is at rest again."""
+        self.kinds("in_place")
+        a, b = self.ctl._span(PLAT, 60.0)
+        self.g.s = WState(platform=PLAT, x=a + self.ctl._turn_margin() + 1.0)   # room for a turn, not a carry
+        self.step(Decision(State.WAIT, "no monster visible"), n=4)
+        self.step(self.approach(100.0))                                                  # the bot walks right ...
+        self.assertEqual(self.ctl.jattack.take_note(), "no jump attack: advance: off")   # (that tick's own note)
+        self.assertEqual(self.ctl._last_walk, ("right", self.g.t - S.TICK))
+        self.assertTrue(self.ctl._marker_still())                                        # ... the marker still
+        self.ctl.walk_speed = 10.0
+        it = self.step(self.attack(20.0))
+        self.assertEqual(it.action, "attack")
+        self.assertRegex(self.ctl.jattack.take_note(),
+                         r"^no jump attack: a walk key within 0\.5 s: no room for the carry \(")
+        self.step(Decision(State.WAIT, "no monster visible"), n=int(JA.KEY_GAP_S / S.TICK) + 1)
+        self.assertTrue(self.ctl._marker_still())
+        self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION)                 # at rest: the turn margin
+
+    def test_j3_the_refusal_reason_is_in_the_ticks_note(self):
+        self.kinds("in_place", "advance")
+        ex = self.ctl.jattack.ex
+        ex.last_jump = self.g.t - 0.1
+        self.step(self.attack(20.0))
+        self.assertRegex(self.ctl.jattack.take_note(), r"^no jump attack: jump rate limit \(\d+\.\d s\)$")
+        ex.last_jump = -1e9
+        self.step(self.attack(20.0), age=0.5)
+        self.assertRegex(self.ctl.jattack.take_note(), r"^no jump attack: observation 0\.\d\d s old$")
+        self.ctl.walk_speed = self.ctl.walk_speed_steady = 0.0
+        self.step(self.approach(100.0))
+        self.assertEqual(self.ctl.jattack.take_note(), "no jump attack: no measured walking speed")
+        self.kinds("advance")
+        self.step(self.attack(20.0))
+        self.assertEqual(self.ctl.jattack.take_note(), "no jump attack: in place: off")
+        a, b = self.ctl._span(PLAT, 60.0)
+        self.kinds("in_place")
+        self.g.s = WState(platform=PLAT, x=a + 1.0)
+        self.step(Decision(State.WAIT, "no monster visible"), n=4)
+        self.assertIsNone(self.ctl.jattack.take_note())                                  # no attack decision: none
+        self.step(self.attack(20.0))
+        self.assertRegex(self.ctl.jattack.take_note(), r"^no jump attack: no room to the platform end \(1\.0 < ")
+        self.ctl.episode = Episode(0.0)
+        self.ctl.jattack.decide(self.ctl, self.attack(20.0), self.g.observe()[0], self.ctl.last_loc, self.g.t)
+        self.assertEqual(self.ctl.jattack.take_note(), "no jump attack: recovery episode")
 
     def test_the_landing_waits_then_is_verified_on_the_same_platform(self):
         self.kinds("in_place")
@@ -363,14 +464,24 @@ class TestChoice(unittest.TestCase):
         self.assertIn("landing verified on platform 1", self.ctl.jattack.take_note())
 
     def test_a_landing_elsewhere_is_the_existing_displaced_path_never_verified(self):
+        """a jump attack that lands on ANOTHER platform (S3 revision 2: no complexity to prevent it): the existing
+        displacement path - no latch, no stop, never a verified transition, re-planned from the landing platform."""
         self.kinds("in_place")
         self.step(self.attack(20.0)); plan = self.ctl.jattack.plan
         self.ctl.jattack.sent(self.ctl, plan, True, True, self.g.t)
         self.g.s = WState(platform=0, x=60.0)                                          # the character is elsewhere
-        rows = [self.step(Decision(State.WAIT, "no monster visible")) for _ in range(12)]
+        rows, notes = [], []
+        for _ in range(12):
+            rows.append(self.step(Decision(State.WAIT, "no monster visible"))); notes.append(self.ctl.jattack.take_note())
         self.assertTrue(any(r.recovered == "displaced" for r in rows), [r.reason for r in rows])
         self.assertEqual((self.ctl.jattack.landed, self.ctl.jattack.elsewhere), (0, 1))
         self.assertIsNone(self.ctl.jattack.pending)
+        self.assertFalse(any(r.state == "LATCHED" for r in rows), [r.reason for r in rows])          # no latch / stop
+        self.assertIsNone(self.ctl.latched)
+        self.assertFalse(any(r.accepted_level_change or r.verified for r in rows))      # never a verified transition
+        self.assertEqual((self.ctl.mode, self.ctl.platform), ("FARM", 0))               # re-planned from platform 0
+        self.assertTrue(any(n and n.startswith("in_place jump attack from platform 1: landed on platform 0 - displaced")
+                            for n in notes), notes)
 
     def test_without_jump_attacks_the_controller_is_unchanged(self):
         self.ctl.jattack = None
@@ -739,8 +850,12 @@ def run_jump(seconds, kinds=JA.KINDS, value=True, farm_cfg=FarmConfig(), seed=1,
                 act = ("+".join(toks) if len(toks) > 1 else toks[0] if toks else
                        next((("tap_" + k) for k in ("left", "right") if k in pulsed), None))
             if jump_dirs is not None and "jump attack" in str(rec.get("sent")):
+                # review M4: at rest as the controller judged it on THIS tick (its marker history holds this frame and
+                # an in-place jump presses no walk key, so both read the same after the tick), with its own margin / v
+                rest = ctl._marker_still() and (ctl._last_walk is None or clk.t - ctl._last_walk[1] >= JA.KEY_GAP_S)
                 takeoffs.append(dict(t=g.t, p=p0, x=x0, span=span, margin=margin, v=v, act=act, sent=rec["sent"],
-                                     n_land=len(g.landings)))
+                                     n_land=len(g.landings), rest=rest, margin1=ctl._turn_margin(),
+                                     v1=max(ctl.walk_speed, ctl.walk_speed_steady)))
                 ja_air = True
             g.apply(act)
             ja_air = ja_air and g.air is not None
@@ -778,6 +893,9 @@ class TestClosedLoop(unittest.TestCase):
         for to in takeoffs:                                          # the end margin at every take-off (game truth)
             a, b = to["span"]
             need = to["margin"] + (to["v"] * (JA.AIR_S + JA.AIR_MARGIN_S) if moving and to["act"] != "jump" else 0.0)
+            if to["act"] == "jump" and not to["rest"]:               # M4: an in-place jump not at rest: the carry
+                need = max(need, to["margin1"] + to["v1"] * (JA.AIR_S + JA.AIR_MARGIN_S))
+                self.assertGreater(to["v1"], 0.0, to)                # (only with a measured speed)
             self.assertGreaterEqual(min(to["x"] - a, b - to["x"]), need - 1e-6, to)
             lands = [ln for ln in g.landings[to["n_land"]:] if ln[0] > to["t"]][:1]
             if lands:                                                # every jump-attack landing: its own platform
@@ -842,7 +960,8 @@ BAD_ANSWERS = (C2_ONLY, lambda cap: ("yes", None), lambda cap: (1, None), lambda
 
 
 class TestConfiguration(_Store):
-    """combat.json's optional "jump_attack" list (combat_config): missing = off; C1 / C2 files unchanged."""
+    """combat.json's optional "jump_attack" field (combat_config; 0.1.6 settings: ONE switch, ON by default): missing =
+    on, [] = off, any older list of kinds = on (every kind); C1 / C2 files unchanged by a save that keeps it."""
 
     def jump_file(self, kinds):
         self.write_combat(dict(DOC, jump_attack=list(kinds)))
@@ -860,9 +979,13 @@ class TestConfiguration(_Store):
                 kinds, w = JA.parse_kinds(bad)
                 self.assertEqual(kinds, ()); self.assertIn(why, w)
 
-    def test_missing_is_off_and_a_file_without_it_stays_as_it_was(self):
+    def test_missing_is_on_and_a_file_without_it_stays_as_it_was(self):
         cfg, note = CC.read(self.root)
-        self.assertIsNone(note); self.assertIsNone(cfg.jump_attack); self.assertEqual(JA.configured(self.root), ())
+        self.assertIsNone(note); self.assertIsNone(cfg.jump_attack); self.assertTrue(CC.jump_on(cfg, note))
+        self.assertEqual(JA.configured(self.root), JA.KINDS)                           # ON by default: every kind
+        CC.combat_path(self.root).unlink()                                             # no combat.json at all: on
+        self.assertEqual((CC.read(self.root), JA.configured(self.root)), ((CC.NONE, None), JA.KINDS))
+        self.write_combat(DOC)
         self.assertEqual(set(CC.Config(LUCKY7, True, 8).to_json()), set(CC.FIELDS))
         self.assertEqual(set(CC.NONE.to_json()), set(CC.FIELDS))
         CC.save(self.root, CC.Config(LUCKY7, True, 8))
@@ -870,17 +993,23 @@ class TestConfiguration(_Store):
         CC.save(self.root, CC.check_args(dict(skill=LUCKY7, enabled=True, passive_level=8), PROF, CAT))
         self.assertEqual(self.saved(), DOC)
 
-    def test_saved_kinds_are_kept_by_a_skill_save_and_an_empty_list_switches_them_off(self):
-        self.jump_file(["retreat", "in_place"])
+    def test_an_older_list_is_on_with_every_kind_and_an_empty_list_switches_them_off(self):
+        self.jump_file(["retreat", "in_place"])                                        # an older per-kind save
         self.assertEqual(CC.read(self.root)[0].jump_attack, ("in_place", "retreat"))
-        self.assertEqual(JA.configured(self.root), ("in_place", "retreat"))
+        self.assertEqual(JA.configured(self.root), JA.KINDS)                           # ON: every kind
         CC.save(self.root, CC.check_args(dict(skill=LUCKY7, enabled=False, passive_level=8), PROF, CAT))
         self.assertEqual(self.saved(), dict(DOC, enabled=False, jump_attack=["in_place", "retreat"]))   # kept
-        CC.save(self.root, CC.check_args(dict(skill=LUCKY7, enabled=True, passive_level=8, jump_attack=["advance"]),
+        r = CC.save(self.root, CC.check_args(dict(skill=LUCKY7, enabled=True, passive_level=8, jump_attack=[]),
+                                             PROF, CAT))
+        self.assertEqual((r["outcome"], r[CC.JUMP_FIELD]), ("verified", []))
+        self.assertEqual(self.saved(), dict(DOC, jump_attack=[]))                      # off: [] written
+        self.assertEqual(JA.configured(self.root), ()); self.assertFalse(CC.jump_on(*CC.read(self.root)))
+        CC.save(self.root, CC.check_args(dict(skill=LUCKY7, enabled=True, passive_level=8), PROF, CAT))
+        self.assertEqual(self.saved(), dict(DOC, jump_attack=[]))                      # a skill save keeps it off
+        CC.save(self.root, CC.check_args(dict(skill=LUCKY7, enabled=True, passive_level=8, jump_attack=list(JA.KINDS)),
                                          PROF, CAT))
-        self.assertEqual(JA.configured(self.root), ("advance",))
-        CC.save(self.root, CC.check_args(dict(skill=LUCKY7, enabled=True, passive_level=8, jump_attack=[]), PROF, CAT))
-        self.assertEqual(self.saved(), DOC); self.assertEqual(JA.configured(self.root), ())
+        self.assertEqual(self.saved(), dict(DOC, jump_attack=list(JA.KINDS)))           # on again (the page's save)
+        self.assertEqual(JA.configured(self.root), JA.KINDS)
 
     def test_a_damaged_list_is_a_damaged_file_and_nothing_is_used(self):
         for bad in ("in_place", ["backflip"], ["advance", "advance"], [1], {"a": 1}, None):
@@ -898,18 +1027,22 @@ class TestConfiguration(_Store):
             CC.check_args(dict(base, jump=["in_place"]), PROF, CAT)                    # any other field: refused
 
     @INERT_PIN
-    def test_the_page_carries_it_only_when_saved(self):
-        p0 = CC.page(self.root, PROF, CAT, LAY.codes)
-        self.assertNotIn(CC.JUMP_FIELD, p0)
-        self.jump_file(["advance", "in_place"])
+    def test_the_page_carries_one_switch_on_by_default(self):
+        p0 = CC.page(self.root, PROF, CAT, LAY.codes)                                  # no field: on
+        self.jump_file(["advance"])                                                    # an older list: on
         p1 = CC.page(self.root, PROF, CAT, LAY.codes)
-        self.assertEqual(p1[CC.JUMP_FIELD], {"kinds": ["in_place", "advance"],
-                                             "text": "Jump attacks: in place, toward the monster. " + CC.JUMP_NOT_USED})
-        # 0.1.6 settings: the page also always carries the saved kinds ("jump_kinds", [] when none) and their line
-        jump = (CC.JUMP_FIELD, "jump_kinds", "jump_text")
-        self.assertEqual((p0["jump_kinds"], p0["jump_text"]), ([], CC.JUMP_NOT_USED))
-        self.assertEqual((p1["jump_kinds"], p1["jump_text"]), (["in_place", "advance"], p1[CC.JUMP_FIELD]["text"]))
-        self.assertEqual({k: v for k, v in p1.items() if k not in jump}, {k: v for k, v in p0.items() if k not in jump})
+        self.jump_file([])                                                             # switched off
+        p2 = CC.page(self.root, PROF, CAT, LAY.codes)
+        self.write_combat(dict(DOC, jump_attack="in_place"))                           # damaged: off (its note)
+        p3 = CC.page(self.root, PROF, CAT, LAY.codes)
+        self.assertEqual([(p["jump_attacks"], p["jump_text"]) for p in (p0, p1, p2, p3)],
+                         [(True, CC.JUMP_NOT_USED), (True, CC.JUMP_NOT_USED), (False, CC.JUMP_NOT_USED),
+                          (False, CC.JUMP_NOT_USED)])                                  # release: never used
+        self.assertIsNotNone(p3["note"])
+        for p in (p0, p1, p2):
+            self.assertFalse({"jump_kinds", CC.JUMP_FIELD} & set(p)); json.dumps(p)
+        jump = ("jump_attacks", "jump_text")
+        self.assertEqual({k: v for k, v in p2.items() if k not in jump}, {k: v for k, v in p0.items() if k not in jump})
 
 
 class TestAppPath(_Store):
@@ -923,7 +1056,7 @@ class TestAppPath(_Store):
             return AC.resolve(self.store, C2_MAP, request or AC.RunRequest(), "z", list(guard))
 
     @INERT_PIN
-    def test_off_by_default_nothing_is_read_and_nothing_changes(self):
+    def test_not_live_nothing_is_read_and_nothing_changes(self):
         base = self.resolve()
         self.jump_file()
         with mock.patch.object(JA, "configured", side_effect=AssertionError("combat.json read")):
@@ -956,6 +1089,47 @@ class TestAppPath(_Store):
             self.assertTrue(extra[0].startswith("jump attacks off (standing attacks are used): "), extra)
             self.assertEqual([n for n in r.notes if n in base.notes], list(base.notes))
 
+    def test_on_by_default_with_no_field_every_kind_alt_in_every_key_list_and_the_start_line(self):
+        """CRITICAL (0.1.6 settings): a combat.json without the field - and no combat.json at all - is ON: with the
+        constant and the named authorization the run sets up every kind, and the jump key Alt is in the session keys,
+        the release list and the guard's list; the Start confirmation names it without kind names."""
+        from msbot.ui.farm_panel import FarmPanel
+        self.write_combat(DOC)                                                         # no jump_attack field
+        for name, setup in (("no field", lambda: None), ("no file", lambda: CC.combat_path(self.root).unlink())):
+            with self.subTest(name):
+                setup()
+                with live(), mock.patch.object(AC, "c2_authorize", ALLOW):
+                    r = self.resolve()
+                self.assertEqual(r.jump_attack, JA.KINDS); self.assertIsNone(r.refusal)
+                self.assertIn("alt", r.session_keys); self.assertIn("alt", r.release_keys)
+                self.assertTrue(set(r.session_keys) <= set(GUARD_ALL))
+                panel = types.SimpleNamespace(_map_label=lambda m: f"map {m}")
+                text = FarmPanel.sp_confirm_text(panel, C2_MAP, r)
+                self.assertIn("Jump attacks: ON (jump key Alt).", text)
+                self.assertNotRegex(text, r"in place|toward the monster|away from the monster|advance|retreat")
+        self.write_combat(dict(DOC, jump_attack=[]))                                   # switched off: none, no line
+        with live(), mock.patch.object(AC, "c2_authorize", ALLOW):
+            r = self.resolve()
+        self.assertEqual(r.jump_attack, ())
+        self.assertNotIn("Jump attacks", FarmPanel.sp_confirm_text(panel, C2_MAP, r))
+        self.assertIn("alt", r.session_keys); self.assertIn("alt", r.release_keys)    # (always: the bot's jump key)
+
+    @INERT_PIN
+    def test_release_default_on_is_inert(self):
+        """the release (JUMP_ATTACK_LIVE_APPROVED False): the default ON sets nothing up, reads nothing, adds no note
+        and no Start line; the page's line says jump attacks are not used."""
+        from msbot.ui.farm_panel import FarmPanel
+        self.write_combat(DOC)
+        with mock.patch.object(JA, "configured", side_effect=AssertionError("combat.json read")):
+            r = self.resolve()
+        self.assertEqual(r.jump_attack, ()); self.assertFalse(any("jump attack" in n for n in r.notes))
+        panel = types.SimpleNamespace(_map_label=lambda m: f"map {m}")
+        self.assertNotIn("Jump attacks", FarmPanel.sp_confirm_text(panel, C2_MAP, r))
+        p = CC.page(self.root, PROF, CAT, LAY.codes)
+        self.assertEqual((p["jump_attacks"], p["jump_text"], p["jump_use_text"]),
+                         (True, CC.JUMP_NOT_USED, CC.JUMP_NOT_USED))
+        self.assertIsNone(RD.jump_attack(self.root))
+
     @INERT_PIN
     def test_set_up_only_with_the_constant_and_the_authorization_naming_it(self):
         base = self.resolve()
@@ -970,7 +1144,7 @@ class TestAppPath(_Store):
         self.assertTrue(NEED | {"z"} <= set(r.session_keys) <= set(r.release_keys), r.session_keys)
         self.assertIsNone(r.refusal); self.assertEqual(r.as_features()["jump_attack"], list(JA.KINDS))
         self.assertEqual(r_off.jump_attack, ()); self.assertFalse(any("jump attack" in n for n in r_off.notes))
-        self.write_combat(DOC)                                                         # none saved: no note
+        self.write_combat(dict(DOC, jump_attack=[]))                                   # switched off: no note
         with live(), mock.patch.object(AC, "c2_authorize", ALLOW):
             r = self.resolve()
         self.assertEqual(r.jump_attack, ()); self.assertFalse(any("jump attack" in n for n in r.notes))
@@ -1017,8 +1191,8 @@ class TestAppPath(_Store):
 
 
 class TestReadinessAndTexts(_Store):
-    """readiness.jump_attack and the combat_config texts: only when saved; ready only with the constant AND the named
-    authorization (app_config.jump_live), never the constant alone."""
+    """readiness.jump_attack and the combat_config texts: the item only while switched on (ON by default) AND an app
+    run may jump-attack - the constant AND the named authorization (app_config.jump_live), never the constant alone."""
 
     def report(self):
         from tests import synthetic as SYN
@@ -1026,37 +1200,38 @@ class TestReadinessAndTexts(_Store):
 
     def texts(self):
         return dict(item=RD.jump_attack(self.root), use=CC.jump_use_text(),
-                    page=CC.page(self.root, PROF, CAT, LAY.codes).get(CC.JUMP_FIELD), report=self.report())
+                    page=CC.page(self.root, PROF, CAT, LAY.codes)["jump_text"], report=self.report())
 
     @INERT_PIN
-    def test_nothing_when_none_are_saved_whatever_is_approved(self):
+    def test_nothing_when_switched_off_whatever_is_approved(self):
+        self.write_combat(dict(DOC, jump_attack=[]))
         base = self.texts()
-        self.assertIsNone(base["item"]); self.assertIsNone(base["page"])
+        self.assertIsNone(base["item"]); self.assertEqual(base["page"], CC.JUMP_NOT_USED)
         with live(), mock.patch.object(AC, "c2_authorize", ALLOW):
             t = self.texts()
-        self.assertIsNone(t["item"]); self.assertIsNone(t["page"])
+        self.assertIsNone(t["item"]); self.assertEqual(t["page"], CC.JUMP_OFF)
         self.assertEqual(t["report"], base["report"])
         self.assertIsNone(RD.jump_attack(None))
 
     @INERT_PIN
-    def test_one_optional_unavailable_item_when_saved_never_blocking(self):
-        base = self.report()
-        self.write_combat(dict(DOC, jump_attack=["in_place", "advance"]))
-        rep = self.report()
+    def test_one_optional_ready_item_only_while_a_run_may_jump_never_blocking(self):
+        base = self.report()                                                           # DOC: no field = on
+        self.assertIsNone(RD.jump_attack(self.root))                                   # release: no item
+        with live(), mock.patch.object(AC, "c2_authorize", ALLOW):
+            rep = self.report()
         self.assertEqual(rep["items"][:-1], base["items"])
         it = rep["items"][-1]
         self.assertEqual({k: it[k] for k in ("id", "label", "level", "status", "reason", "fix")},
-                         {"id": "jump_attack", "label": "Jump attacks", "level": "optional", "status": RD.UNAVAILABLE,
-                          "reason": "Jump attacks: in place, toward the monster. " + CC.JUMP_NOT_USED, "fix": None})
-        self.assertIn("the jump key Alt (fixed)", it["evidence"])
+                         {"id": "jump_attack", "label": "Jump attacks", "level": "optional", "status": RD.READY,
+                          "reason": "Jump attacks: on. " + CC.JUMP_USED, "fix": None})
+        self.assertIn("the jump key Alt (fixed)", it["evidence"]); self.assertIn("the default", it["evidence"])
         self.assertEqual((rep["start_ok"], rep["blocking"]), (base["start_ok"], base["blocking"]))
 
     @INERT_PIN
     def test_texts_follow_the_authorization_not_the_constant_alone(self):
         self.write_combat(dict(DOC, jump_attack=list(JA.KINDS)))
         off = self.texts()
-        self.assertEqual((off["item"]["status"], off["use"]), (RD.UNAVAILABLE, CC.JUMP_NOT_USED))
-        self.assertTrue(off["page"]["text"].endswith(CC.JUMP_NOT_USED))
+        self.assertEqual((off["item"], off["use"], off["page"]), (None, CC.JUMP_NOT_USED, CC.JUMP_NOT_USED))
         with live():
             self.assertEqual(self.texts(), off)                                        # the constant alone
         with mock.patch.object(AC, "c2_authorize", ALLOW):
@@ -1066,9 +1241,8 @@ class TestReadinessAndTexts(_Store):
                 self.assertEqual(self.texts(), off)
         with live(), mock.patch.object(AC, "c2_authorize", ALLOW):
             t = self.texts()
-        self.assertEqual((t["item"]["status"], t["use"]), (RD.READY, CC.JUMP_USED))
-        self.assertTrue(t["page"]["text"].endswith(CC.JUMP_USED)); self.assertTrue(t["report"]["start_ok"] ==
-                                                                                    off["report"]["start_ok"])
+        self.assertEqual((t["item"]["status"], t["use"], t["page"]), (RD.READY, CC.JUMP_USED, CC.JUMP_USED))
+        self.assertTrue(t["report"]["start_ok"] == off["report"]["start_ok"])
 
 
 class TestKeys(unittest.TestCase):

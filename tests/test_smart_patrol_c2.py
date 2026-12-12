@@ -7,17 +7,19 @@ False, and the tests below that exercise the new paths PATCH them (mock.patch.ob
     app_config.resolve, app_run._prepare_input, the guard's release list) gives exactly the C1 keys and configuration;
   - with them True: the skill key and the Keyboard Mapping MP potion key in the session keys AND the guard's list
     exactly when they can be pressed, fail closed (the skill alone / MP potions alone) on any inconsistency;
-  - SkillAttack: the data range, the MP rule and its hysteresis, the cast check (paused within 6 casts), an MP potion
-    clears the window, the interval of the last burst's key;
+  - SkillAttack: the data range, the MP rule and its hysteresis, the MP check (S3 diagnostic revision 2: a window, its
+    rising reference, a one-step fall = MP use seen, CHECK_USES uses + SETTLE_S without one = a RETRY_S rest, never
+    session-long; an MP potion or UNREAD_S without a reading discards it), the close strike's uncounted uses (owner-
+    reported, UNMEASURED placeholder distance; a close monster or HP falling), the interval of the last burst's key;
   - the session: the same gate and policy rows; the planner decides with the chosen attack's range; the controller's
     own per-platform planner config (speed-aware turn margin) never overwrites it and it never changes the turn margin;
     with no skill nothing is touched; K6 with a skill; the MP potion row (never in a recovery episode);
   - ONE short closed loop (SIMULATED, 60 s; tests/smart_patrol_sim_vitals.CombatGame + SkillGame below: SIMULATOR
-    ASSUMPTIONS): decisions at the skill's data range, a skill the game ignores paused within 6 casts with the basic
-    attack going on, the controller's planner config, K1 / K2 on the rows.
+    ASSUMPTIONS): decisions at the skill's data range, a skill the game ignores rests RETRY_S after CHECK_USES uses with
+    the basic attack going on, the controller's planner config, K1 / K2 on the rows.
   - safety review of 9b2337d: M1 (a constant flip alone never grants either one on the real game window or in the
-    app: a run authorization must NAME "skill" / "mp_potions"; none can yet -> the C1 keys), m1 (the cast check judges
-    within 6 casts whatever their spacing), m3 (an unusable range or cycle: the skill off), m5 (the lab session tool's
+    app: a run authorization must NAME "skill" / "mp_potions"; none can yet -> the C1 keys), m1 (superseded by the
+    MP check of revision 2: no session-long pause), m3 (an unusable range or cycle: the skill off), m5 (the lab session tool's
     C2 wiring with the constants True), m6 (the executor builds the skill only when live and its key is a session key).
   - pre-flip item 2: the combat_config / readiness / Farming texts follow the constant AND the app's run authorization
     naming each (app_config.skill_live / mp_live), never a constant alone. (Item 1, one release list per lab batch:
@@ -40,6 +42,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import smart_patrol_sim as S  # noqa: E402
 from smart_patrol_sim_vitals import CombatGame  # noqa: E402
 from test_smart_patrol_potions import UNREAD, Rig, ob, taps  # noqa: E402
+from test_smart_patrol_i1_safety import mon  # noqa: E402
 from test_smart_patrol_stage2 import rig  # noqa: E402
 
 from msbot import character_keys as CK  # noqa: E402
@@ -233,6 +236,32 @@ class TestLiveConfiguration(_Store):
             guard = SK.release_keys_lab(self.root)
         self.assertTrue({"a", "end"} <= set(guard))
 
+    def test_the_close_strike_distance_comes_from_the_profile_and_a_bad_value_is_none(self):
+        """amendment: Lucky Seven's optional close_strike_px (screen px; owner-reported, UNMEASURED placeholder) becomes
+        SkillSpec.close_px; a bad value is None with a logged note and never blocks the skill or the profile."""
+        from msbot import combat_profile as CPROF
+        spec, why = SKILL.resolve_skill(self.root)
+        self.assertIsNone(why); self.assertEqual(spec.close_px, 60.0); self.assertEqual(spec.to_json()["close_px"], 60.0)
+        doc = json.loads(Path(CPROF.__file__).parent.joinpath("assets", "combat", "combat.cosmic.1.json")
+                         .read_text(encoding="utf-8"))
+        good = doc["entries"][LUCKY7]["close_strike_px"]
+        for bad in ({**good, "value": -5}, {**good, "value": 0}, {**good, "value": "60"}, {**good, "source": "estimate"},
+                    {**good, "colour": "red"}, 60, None):
+            with self.subTest(bad=bad):
+                d = json.loads(json.dumps(doc))
+                d["entries"][LUCKY7]["close_strike_px"] = bad
+                prof = CPROF.from_bytes(json.dumps(d).encode("utf-8"))
+                self.assertIsNone(prof.note)                                   # the profile stays usable
+                with mock.patch.object(CPROF, "profile", return_value=prof), \
+                        self.assertLogs("msbot.smart_patrol", "WARNING") if bad is not None else ExitStack():
+                    spec, why = SKILL.resolve_skill(self.root)
+                self.assertIsNone(why); self.assertEqual((spec.key, spec.range_px), ("a", 290))   # the skill: unchanged
+                self.assertIsNone(spec.close_px)
+        d = json.loads(json.dumps(doc)); del d["entries"][LUCKY7]["close_strike_px"]                 # without it
+        with mock.patch.object(CPROF, "profile", return_value=CPROF.from_bytes(json.dumps(d).encode("utf-8"))):
+            self.assertIsNone(SKILL.resolve_skill(self.root)[0].close_px)
+        self.assertEqual([i for i, e in doc["entries"].items() if "close_strike_px" in e], [LUCKY7])   # only there
+
     def test_each_only_with_its_own_constant_and_feature(self):
         with live(skill=True, mp=False):
             _, (cfg, spec, _, keys) = self.effective()
@@ -285,7 +314,7 @@ class TestLiveConfiguration(_Store):
         with live(), app_authorized():
             r = self.resolve()
         self.assertIsNone(r.refusal, r.refusal)
-        self.assertEqual(r.skill, SPEC)
+        self.assertEqual(r.skill, replace(SPEC, close_px=60.0))          # the profile's close_strike_px (placeholder)
         self.assertEqual(r.session_keys, ("a", "alt", "delete", "down", "end", "left", "right", "up", "z"))
         self.assertNotIn(AC.MP_NOTE, r.notes)
         f = r.as_features()
@@ -600,8 +629,24 @@ def mpo(t, mp):
 
 
 class TestSkillAttack(unittest.TestCase):
-    def sa(self):
-        return SKILL.SkillAttack(SPEC, 70, 0.6, 0.8)
+    """the MP check (S3 diagnostic revision 2): a window from a use with a fresh MP reading, its reference raised by
+    every higher fresh reading, a one-step fall = MP use seen; CHECK_USES uses + SETTLE_S without one = a RETRY_S rest,
+    never session-long; an MP potion or UNREAD_S without a reading discards the window (never judged)."""
+
+    def sa(self, spec=SPEC):
+        return SKILL.SkillAttack(spec, 70, 0.6, 0.8, band_px=40)
+
+    @staticmethod
+    def use(s, t, mp, **kw):
+        """one tick that decides the skill and sends it (asserts the skill was chosen)."""
+        assert s.choose(mpo(t, mp), t), s.why
+        s.sent(mpo(t, mp), t, **kw)
+
+    def flat(self, s, t, mp=80.0, n=SKILL.CHECK_USES, gap=0.9):
+        """n uses ``gap`` s apart with MP never falling (a skill the game ignores); returns the time after them."""
+        for _ in range(n):
+            self.use(s, t, mp); t += gap
+        return t
 
     def test_range_mp_rule_and_hysteresis(self):
         s = self.sa()
@@ -610,72 +655,215 @@ class TestSkillAttack(unittest.TestCase):
         self.assertTrue(s.why.startswith(SKILL.SAVING_TEXT), s.why)
         self.assertFalse(s.choose(mpo(1.2, 20), 1.2))                          # hysteresis: not before 25 %
         self.assertTrue(s.choose(mpo(1.3, 25), 1.3))
-        self.assertFalse(s.choose(ob(1.4, mp=UNREAD), 1.4))                     # unreadable
+        self.assertFalse(s.choose(ob(1.4, mp=UNREAD), 1.4))                     # unreadable: that tick only
         self.assertIn("MP not read", s.why)
         self.assertFalse(s.choose(mpo(1.0, 80), 2.0))                          # a stale frame (age 1.0 > 0.8 s)
+        self.assertTrue(s.choose(mpo(2.1, 80), 2.1))
 
-    def test_cast_check_pauses_a_non_firing_skill_within_6_casts(self):
-        s, t, casts = self.sa(), 1.0, 0
-        while s.choose(mpo(t, 80), t) and casts < 20:
-            s.sent(mpo(t, 80), t); casts += 1; t += 0.9
-        self.assertEqual(casts, SKILL.CAST_CHECK_N)                            # the 7th is never a skill cast
-        self.assertFalse(s.choose(mpo(t, 80), t)); self.assertIsNotNone(s.paused)
-        self.assertIn("does not seem to fire: check its key in the game, MP and throwing stars", s.paused)
-        for k in range(10):                                                    # paused for the rest of the session
-            self.assertFalse(s.choose(mpo(t + k, 100), t + k))
-        s.sent(mpo(t, 80), t); self.assertEqual(s.key(), (None, 0.6))          # the basic attack, its own cycle
+    def test_no_mp_use_seen_rests_retry_s_then_the_skill_again_never_for_the_session(self):
+        s, t = self.sa(), 1.0
+        for k in range(3):                                                     # repeats: bounded each time
+            with self.subTest(round=k):
+                t = self.flat(s, t)                                            # 10 uses, MP flat at 80 %
+                tenth = t - 0.9
+                self.assertTrue(s.choose(mpo(tenth + SKILL.SETTLE_S - 0.05, 80), tenth + SKILL.SETTLE_S - 0.05))
+                self.assertIsNone(s.rest_until)                                # inside SETTLE_S: still the skill
+                t = tenth + SKILL.SETTLE_S
+                self.assertFalse(s.choose(mpo(t, 80), t))                      # the judging reading: no fall
+                self.assertEqual(s.not_seen, k + 1); self.assertIsNone(s.win)
+                self.assertIn("resting 60 s: no MP use seen in 10 uses (80 % -> 80 %)", s.why)
+                for dt in (1.0, 30.0, SKILL.RETRY_S - 0.1):                     # the basic attack for RETRY_S ...
+                    self.assertFalse(s.choose(mpo(t + dt, 100), t + dt))
+                s.sent(mpo(t + 1, 100), t + 1); self.assertEqual(s.key(), (None, 0.6))
+                t += SKILL.RETRY_S
+                self.assertTrue(s.choose(mpo(t, 80), t), s.why)                # ... then the skill again
+                self.assertIn("rest over: Lucky Seven again", s.note())
+        self.assertEqual((s.seen, s.not_seen, s.discarded), (0, 3, 0))
+        self.assertEqual(s.casts_sent, 3 * SKILL.CHECK_USES)
 
-    def test_cast_check_keeps_a_firing_skill(self):
+    def test_a_judging_reading_must_come_settle_s_after_the_tenth_use(self):
+        """the uses go on while the window is open and during SETTLE_S (no 'checking' phase); a late fall confirms."""
+        s, t = self.sa(), 1.0
+        t = self.flat(s, t, n=SKILL.CHECK_USES)
+        tenth = t - 0.9
+        for dt in (0.0, 0.5, 1.0):                                             # the 11th..13th uses: no verdict yet
+            self.use(s, tenth + 0.4 + dt, 80)
+        self.assertEqual((s.not_seen, len(s.win.uses)), (0, 13))
+        self.assertTrue(s.choose(mpo(tenth + 1.45, 79.1), tenth + 1.45))      # the fall shows 1.45 s late: seen
+        self.assertEqual((s.seen, s.not_seen, s.win), (1, 0, None))
+        self.assertTrue(s.use); self.assertIn("MP use seen", s.note())
+
+    def test_regeneration_that_masks_a_real_fall_is_still_seen(self):
+        """S3 run 2: a use at 90.7 % showed 89.7 % at +0.54 s, then two regeneration steps; the old check read
+        92 % -> 92 % and paused for the session. Here the reference is 90.7, so 89.7 is a fall: MP use seen."""
+        s = self.sa()
+        self.use(s, 22.87, 90.7)
+        self.assertTrue(s.choose(mpo(23.41, 89.7), 23.41))
+        self.assertEqual((s.seen, s.win), (1, None))
+        for t, mp in ((24.04, 90.7), (24.32, 91.6)):                          # the regeneration steps afterwards
+            self.assertTrue(s.choose(mpo(t, mp), t))
+        self.assertEqual((s.seen, s.not_seen), (1, 0))
+
+    def test_regeneration_raises_the_reference_and_a_one_step_fall_confirms(self):
+        s, t = self.sa(), 1.0
+        self.use(s, t, 80.0)
+        for k, mp in enumerate((80.9, 81.9, 82.8)):                            # regeneration only raises it
+            self.assertTrue(s.choose(mpo(t + 0.3 * (k + 1), mp), t + 0.3 * (k + 1)))
+        self.assertEqual((s.win.ref, s.win.low), (82.8, 80.0))
+        note = s.note()
+        self.assertTrue(note.startswith("Lucky Seven (key a, about 290 px (estimate)) | use at MP 80.0 % | MP check: "
+                                        "1 uses"), note)                       # M6: the use's own MP reading
+        self.assertIn("ref 83 %, low 80 %", note)
+        self.assertTrue(s.choose(mpo(t + 1.3, 82.4), t + 1.3)); self.assertIsNotNone(s.win)   # < FALL_PCT: no
+        self.assertTrue(s.choose(mpo(t + 1.6, 82.3), t + 1.6)); self.assertEqual(s.seen, 1)   # 0.5 below: seen
+        self.assertIn("MP use seen (82.8 % -> 82.3 %)", s.note())             # M6: ref -> reading, every time
+        self.use(s, t + 2.0, 82.3)
+        self.assertEqual((s.win.first, len(s.win.uses)), (82.3, 1))           # the next use opens a new window
+
+    def test_a_firing_skill_is_never_rested(self):
         s, t, mp = self.sa(), 1.0, 90.0
-        for _ in range(30):
-            self.assertTrue(s.choose(mpo(t, mp), t), s.why)
-            s.sent(mpo(t, mp), t); mp -= 1.7; t += 0.9
-            if len(s.casts) >= SKILL.CAST_CHECK_N:                             # the judging reading, then go on
-                t += 0.1; s.choose(mpo(t, mp), t)
-        self.assertIsNone(s.paused); self.assertGreaterEqual(s.confirmed, 3)
+        for _ in range(40):
+            self.use(s, t, mp); mp -= 1.7; t += 0.9
+            if mp < 30:
+                mp = 95.0                                                      # (a potion would discard; here: none)
+        self.assertEqual((s.not_seen, s.rest_until), (0, None)); self.assertGreaterEqual(s.seen, 30)
         self.assertEqual(s.key(), ("a", 0.85))
 
-    def test_an_mp_potion_clears_the_window_and_the_basic_attack_covers_its_rise(self):
-        """m1: during an MP potion's rise the BASIC attack is used, so every skill cast is counted."""
+    def test_an_mp_potion_discards_the_window_without_a_verdict_and_no_basic_hold(self):
         s, t = self.sa(), 1.0
-        for _ in range(4):
-            s.choose(mpo(t, 80), t); s.sent(mpo(t, 80), t); t += 0.9
-        s.mp_potion(t); self.assertEqual(s.casts, [])
-        self.assertFalse(s.choose(mpo(t, 90), t)); self.assertIn("MP potion", s.why)    # inside MP_POTION_HOLD_S
+        t = self.flat(s, t, n=SKILL.CHECK_USES - 1)
+        s.mp_potion(t)
+        self.assertEqual((s.win, s.discarded, s.not_seen), (None, 1, 0))
+        self.assertIn("window discarded: MP potion", s.note())
+        self.assertTrue(s.choose(mpo(t, 90), t))                               # the skill at once (no hold)
         s.sent(mpo(t, 90), t)
-        self.assertEqual((s.casts, s.casts_sent, s.basic_sent), ([], 4, 1)); self.assertEqual(s.key(), (None, 0.6))
-        t += SKILL.MP_POTION_HOLD_S
-        self.assertTrue(s.choose(mpo(t, 90), t)); s.sent(mpo(t, 90), t)
-        self.assertEqual((s.casts, s.casts_sent), ([(t, 90)], 5))                       # counted again
+        self.assertEqual((s.win.first, len(s.win.uses)), (90, 1))
+        for k in range(1, 5):                                                  # the potion's rise only raises the ref
+            self.assertTrue(s.choose(mpo(t + 0.3 * k, 90 + 5 * k), t + 0.3 * k))
+        self.assertEqual((s.win.ref, s.seen), (110, 0))
+        s.mp_potion(t + 2); s.mp_potion(t + 3)                                 # no window: nothing to discard
+        self.assertEqual(s.discarded, 2)
 
-    def test_widely_spaced_casts_are_judged_within_6_casts(self):
-        """m1: no time window - ~2 s apart (or any spacing) a skill that does not fire is paused within 6 casts."""
-        for gap in (2.0, 2.1, 7.5):
-            with self.subTest(gap=gap):
-                s, t, casts = self.sa(), 1.0, 0
-                while s.choose(mpo(t, 80), t) and casts < 20:
-                    s.sent(mpo(t, 80), t); casts += 1; t += gap
-                self.assertEqual(casts, SKILL.CAST_CHECK_N); self.assertIsNotNone(s.paused)
-                self.assertIn(f"over {SKILL.CAST_CHECK_N} casts", s.paused)
+    def test_unreadable_mp_discards_an_open_window_not_judged(self):
+        s, t = self.sa(), 1.0
+        t = self.flat(s, t, n=SKILL.CHECK_USES)
+        last = t - 0.9
+        for dt in (1.0, 3.0, SKILL.UNREAD_S - 0.1):                             # no fresh reading: basic, kept open
+            self.assertFalse(s.choose(ob(last + dt, mp=UNREAD), last + dt)); self.assertIsNotNone(s.win)
+        self.assertFalse(s.choose(ob(last + SKILL.UNREAD_S + 0.1, mp=UNREAD), last + SKILL.UNREAD_S + 0.1))
+        self.assertEqual((s.win, s.discarded, s.not_seen), (None, 1, 0))
+        self.assertIn("window discarded: MP not readable - not judged", s.note())
+        s2, t = self.sa(), 1.0                                                  # a fresh reading after the gap: the
+        t = self.flat(s2, t, n=SKILL.CHECK_USES)                               # window is discarded, never judged
+        self.assertTrue(s2.choose(mpo(t + SKILL.UNREAD_S + 1, 80), t + SKILL.UNREAD_S + 1))
+        self.assertEqual((s2.discarded, s2.not_seen), (1, 0))
 
-    def test_a_judged_window_restarts_and_a_pause_stays(self):
-        """m1: a confirmed window is cleared (the next 6 casts are judged from their own first one); a pause is kept
-        for the session whatever MP does; casts after the 6th are never added before the judgement."""
-        s, t, mp = self.sa(), 1.0, 90.0
-        for _ in range(SKILL.CAST_CHECK_N):                                    # fires: ~2 s apart, 1.7 % each
-            self.assertTrue(s.choose(mpo(t, mp), t)); s.sent(mpo(t, mp), t); mp -= 1.7; t += 2.0
-        self.assertFalse(s.choose(mpo(t - 1.9, mp), t - 1.9))                   # 0.1 s after: < JUDGE_AFTER_S
-        self.assertEqual(len(s.casts), SKILL.CAST_CHECK_N)                     # still waiting, nothing added
-        self.assertTrue(s.choose(mpo(t, mp), t))                               # judged: fires -> a new window
-        self.assertEqual((s.confirmed, s.casts, s.paused), (1, [], None))
-        for _ in range(SKILL.CAST_CHECK_N):                                    # now it stops firing (MP flat)
-            self.assertTrue(s.choose(mpo(t, mp), t)); s.sent(mpo(t, mp), t); t += 2.0
-        self.assertEqual(s.casts[0], (t - 2.0 * SKILL.CAST_CHECK_N, mp))       # from the new window's first cast
-        self.assertFalse(s.choose(mpo(t, mp), t)); self.assertIsNotNone(s.paused)
-        self.assertEqual((s.confirmed, s.casts), (1, []))
-        for k in range(5):                                                     # paused: never judged again
-            self.assertFalse(s.choose(mpo(t + k, 100 - 10 * k), t + k)); s.sent(mpo(t + k, 50), t + k)
-        self.assertEqual((s.casts, s.confirmed, s.casts_sent), ([], 1, 2 * SKILL.CAST_CHECK_N))
+    def test_insufficient_mp_is_the_hysteresis_and_never_a_verdict(self):
+        s, t = self.sa(), 1.0
+        self.use(s, t, 16.0)
+        self.assertFalse(s.choose(mpo(t + 0.5, 14.3), t + 0.5))                # the fall: seen, then saving MP
+        self.assertEqual((s.seen, s.not_seen), (1, 0)); self.assertTrue(s.why.startswith(SKILL.SAVING_TEXT))
+        for k in range(1, 30):
+            self.assertFalse(s.choose(mpo(t + k, 14.3), t + k))
+        self.assertEqual((s.not_seen, s.rest_until), (0, None))
+
+    def test_close_uses_are_not_counted_and_never_bring_the_verdict(self):
+        close = replace(SPEC, close_px=60.0)
+        s, t = self.sa(close), 1.0
+        for _ in range(SKILL.CHECK_USES):                                      # 10 uses, a monster 30 px away
+            self.use(s, t, 80, decision=types.SimpleNamespace(dx=-30.0)); t += 0.9
+        self.assertEqual((len(s.win.uses), s.win.close, s.close_uses), (0, 10, 10))
+        for k in range(15):                                                    # readings for 30 s: never a verdict
+            self.assertTrue(s.choose(mpo(t + 2.0 * k, 80), t + 2.0 * k))
+        self.assertEqual((s.not_seen, s.rest_until, s.discarded), (0, None, 0))
+        t += 30.0
+        s.sent(mpo(t, 80), t, decision=types.SimpleNamespace(dx=45.0))
+        self.assertIn("close (45 px), not counted", s.note())
+        self.assertIn("(+11 close)", s.note())
+        self.assertEqual(s.summary()["close_uses"], 11)
+
+    def test_a_close_use_is_decided_by_the_planner_list_on_either_side_within_the_band(self):
+        close = replace(SPEC, close_px=60.0)
+        p = mpo(1.0, 80).player                                               # x 400, feet 450
+
+        def seen(*ms, fresh=True):
+            return types.SimpleNamespace(monsters=tuple(ms), monsters_fresh=fresh, monster_bars=())
+        cases = ((types.SimpleNamespace(dx=200.0), seen(mon(350.0)), True),          # a monster BEHIND, 50 px
+                 (types.SimpleNamespace(dx=200.0), seen(mon(350.0, 450.0 + 41)), False),   # outside the band
+                 (types.SimpleNamespace(dx=200.0), seen(mon(350.0), fresh=False), False),  # a cached list: unused
+                 (types.SimpleNamespace(dx=200.0), seen(mon(470.0)), False),         # 70 px: counted
+                 (None, None, False),                                                 # no monster information
+                 (types.SimpleNamespace(dx=None), None, False))
+        for d, sn, is_close in cases:
+            with self.subTest(d=d, seen=sn):
+                s = self.sa(close)
+                self.use(s, 1.0, 80, decision=d, seen=sn)
+                self.assertEqual((s.close_uses, len(s.win.uses)), (1, 0) if is_close else (0, 1))
+        self.assertEqual(p.x, 400.0)
+
+    def test_a_skill_without_close_strike_counts_every_use(self):
+        s, t = self.sa(), 1.0                                                  # SPEC: no close_px
+        for _ in range(SKILL.CHECK_USES):
+            self.use(s, t, 80, decision=types.SimpleNamespace(dx=5.0)); t += 0.9
+        self.assertEqual((len(s.win.uses), s.close_uses), (10, 0))
+        self.assertFalse(s.choose(mpo(t + 1.0, 80), t + 1.0)); self.assertEqual(s.not_seen, 1)
+
+    def test_a_fall_after_a_close_use_still_confirms(self):
+        s = self.sa(replace(SPEC, close_px=60.0))
+        self.use(s, 1.0, 80, decision=types.SimpleNamespace(dx=10.0))
+        self.assertEqual((s.close_uses, len(s.win.uses)), (1, 0))
+        self.assertTrue(s.choose(mpo(1.6, 78.3), 1.6))
+        self.assertEqual((s.seen, s.win), (1, None))
+
+    def test_being_hit_stops_a_close_skill_use_from_counting(self):
+        """amendment 2: the detector misses overlapping monsters - HP below the previous CONTACT_S's highest fresh HP
+        reading on the use's tick = a monster touching the character: not counted. 10 such uses: no verdict."""
+        s, t, hp = self.sa(replace(SPEC, close_px=60.0)), 1.0, 100.0
+        for _ in range(SKILL.CHECK_USES):
+            s.choose(ob(t - 0.45, hp=hp, mp=80), t - 0.45)                   # the previous reading ...
+            hp -= 2.0                                                          # ... then hit before the use
+            self.assertTrue(s.choose(ob(t, hp=hp, mp=80), t), s.why)
+            s.sent(ob(t, hp=hp, mp=80), t, decision=types.SimpleNamespace(dx=200.0))   # no detected monster near
+            self.assertIn(f"use at MP 80.0 % | contact (HP {hp + 2:.1f} -> {hp:.1f} %), not counted", s.note())   # M6
+            t += 0.9
+        self.assertEqual((len(s.win.uses), s.win.close, s.close_uses), (0, 10, 10))
+        for dt in (SKILL.SETTLE_S, 20.0):
+            self.assertTrue(s.choose(ob(t + dt, hp=hp, mp=80), t + dt))
+        self.assertEqual((s.not_seen, s.rest_until), (0, None))
+        s2, t = self.sa(replace(SPEC, close_px=60.0)), 1.0                    # HP steady (or older than CONTACT_S):
+        for k in range(3):                                                     # counted
+            s2.choose(ob(t - 1.2, hp=100, mp=80), t - 1.2)
+            self.use(s2, t, 80); t += 0.9
+        self.assertEqual((len(s2.win.uses), s2.close_uses), (3, 0))
+        s3 = self.sa()                                                         # no close_px: HP is never looked at
+        for k in range(SKILL.CHECK_USES):
+            s3.choose(ob(1.0 + k - 0.45, hp=100 - k, mp=80), 1.0 + k - 0.45)
+            self.assertTrue(s3.choose(ob(1.0 + k, hp=99 - k, mp=80), 1.0 + k))
+            s3.sent(ob(1.0 + k, hp=99 - k, mp=80), 1.0 + k)
+        self.assertEqual((len(s3.win.uses), s3.close_uses, s3.hps), (10, 0, []))
+
+    def test_the_summary_and_the_app_log(self):
+        s, t = self.sa(), 1.0
+        with self.assertLogs("msbot.smart_patrol", "INFO") as cm:
+            self.use(s, t, 80.0); s.choose(mpo(t + 0.5, 78.0), t + 0.5)        # seen (INFO, the first only)
+            self.use(s, t + 1, 78.0); s.choose(mpo(t + 1.5, 76.0), t + 1.5)    # seen again: no line
+            t = self.flat(s, t + 2, mp=76.0)
+            s.choose(mpo(t + 1.0, 76.0), t + 1.0)                              # the verdict: WARNING with numbers
+            s.mp_potion(t + 2)                                                 # no window: no line
+        warn = [r for r in cm.records if r.levelname == "WARNING"]
+        self.assertEqual(len(warn), 1)
+        self.assertIn("Lucky Seven: no MP use seen in its last 10 uses - basic attack for 60 s, then Lucky Seven again. "
+                      "Check its key in the game, MP and any item it uses.", warn[0].getMessage())
+        self.assertIn("MP 76.0 % at the first use, highest 76.0 %, now 76.0 %", warn[0].getMessage())
+        self.assertEqual(sum(r.getMessage().startswith("combat skill Lucky Seven: MP use seen") for r in cm.records), 1)
+        sm = s.summary()
+        self.assertEqual({k: sm[k] for k in ("casts", "basic", "windows_seen", "verdicts_not_seen", "windows_discarded",
+                                             "close_uses", "confirmed_windows")},
+                         dict(casts=12, basic=0, windows_seen=2, verdicts_not_seen=1, windows_discarded=0, close_uses=0,
+                              confirmed_windows=2))
+        self.assertIn("no MP use seen in 10 uses", sm["resting"]); self.assertIsNone(sm["skill"]["close_px"])
+        self.assertFalse(hasattr(SKILL, "PAUSED_TEXT") or hasattr(SKILL, "CAST_CHECK_N")
+                         or hasattr(SKILL, "MP_POTION_HOLD_S"))
 
 
 # ------------------------------------------------------------------------------------------------ the session
@@ -826,7 +1014,8 @@ class TestSessionScripted(unittest.TestCase):
         self.assertIn("attack interval (0.85s)", r["sent"]); self.assertEqual(self.downs(kb), ["a"])
         r = self.tick(ses, clk, dt=0.2)
         self.assertIn("attack burst 2", r["sent"]); self.assertEqual(self.downs(kb), ["a", "a"])
-        self.assertEqual(r["skill"], "Lucky Seven (key a, about 290 px (estimate))")
+        self.assertEqual(r["skill"], "Lucky Seven (key a, about 290 px (estimate)) | use at MP 80.0 % | MP check: "
+                                     "2 uses, ref 80 %, low 80 %")
 
     def test_unread_or_low_mp_presses_the_basic_key_with_the_basic_range(self):
         from test_smart_patrol_c1 import attack
@@ -860,6 +1049,47 @@ class TestSessionScripted(unittest.TestCase):
         self.assertTrue(all("skill" not in r for r in rows))
         self.assertEqual(set(self.downs(kb)), {"ctrl"})
 
+    def test_m5_the_close_strike_reads_this_ticks_planner_list_and_the_potion_step_discards(self):
+        """review M5 (session level, close_px spec): a close monster in THIS tick's planner observation -> the use is
+        not counted; the same monster only in an OLDER planner_obs -> counted; the session's potion step calls
+        skill.mp_potion(), which discards the open window."""
+        from test_smart_patrol_c1 import attack
+        close = replace(SPEC, close_px=60.0)
+        po = types.SimpleNamespace(monsters=(mon(370.0),), monsters_fresh=True, monster_bars=())   # 30 px behind
+        target = attack(480.0, "right")                                       # the decided target: 80 px (counted)
+        for lag, counted in ((0.0, False), (0.1, True)):
+            with self.subTest(planner_obs_lag=lag):
+                kb, clk, ses = self.make([target] * 3, spec=close)
+                real = ses.ctl.tick
+
+                def tick_with_po(*a, real=real, lag=lag, ctl=ses.ctl, **k):  # what _farm records on that tick
+                    ctl.planner_obs = (round(a[3] - lag, 3), po)
+                    return real(*a, **k)
+                ses.ctl.tick = tick_with_po
+                r = self.tick(ses, clk)
+                self.assertIn("attack burst 1", r["sent"]); self.assertEqual(self.downs(kb), ["a"])
+                w = ses.skill.win
+                self.assertEqual((len(w.uses), w.close), (1, 0) if counted else (0, 1))
+                self.assertEqual("close (30 px), not counted" in r["skill"], not counted, r["skill"])
+        pot = replace(FarmConfig(), hp_potion_key="delete", hp_potion_pct=50.0, mp_potion_key="end", mp_potion_pct=50.0)
+        kb, clk, ses = self.make([target] * 3, spec=close, keys=SES_KEYS + ("delete", "end"), farm_cfg=pot)
+        from msbot.smart_patrol.localize import Loc
+        real = ses.ctl.tick
+
+        def on_platform(*a, real=real, ctl=ses.ctl, **k):                    # the read position, as the potion Rig
+            ctl.mode, ctl.last_loc = "FARM", Loc("PLATFORM", platform=3, x=50.0)
+            return real(*a, **k)
+        ses.ctl.tick = on_platform
+        clk.t = round(clk.t + 0.1, 3)                                         # HP and MP below their levels: the HP
+        from test_smart_patrol_c1 import BLANK, good_mv                       # potion first (one key per frame) ...
+        r = ses.tick(ob(clk.t, hp=40.0, mp=40.0), (2, 1, 0.9), good_mv(clk.t), image=BLANK)
+        self.assertEqual(self.downs(kb), ["delete", "a"]); self.assertEqual(len(ses.skill.win.uses), 1)
+        clk.t = round(clk.t + 0.1, 3)                                         # ... then the MP potion: discarded
+        r = ses.tick(ob(clk.t, hp=40.0, mp=40.0), (2, 1, 0.9), good_mv(clk.t), image=BLANK)
+        self.assertEqual(self.downs(kb), ["delete", "a", "end"])
+        self.assertIsNone(ses.skill.win); self.assertEqual(ses.skill.discarded, 1)
+        self.assertIn("window discarded: MP potion", r["skill"])
+
     def test_m6_the_executor_builds_the_skill_only_when_live_with_a_session_key_and_usable(self):
         """defence in depth: a skill handed to the executor is NOT used when the live constant is False, its key is not
         in the session's key list (the guard's), or its range / cycle is unusable - the basic attack only."""
@@ -884,24 +1114,26 @@ class TestSessionScripted(unittest.TestCase):
 
 class TestSessionClosedLoop(unittest.TestCase):
     """ONE short SIMULATED check (60 s; SkillGame / CombatGame assumptions): what needs the real controller and planner
-    - the decisions use the skill's data range, a skill the game ignores is paused within 6 casts with the basic attack
-    (and its 70 px) going on, the controller's per-platform planner config, K1 / K2."""
+    - the decisions use the skill's data range, a skill the game ignores rests RETRY_S after CHECK_USES uses with the
+    basic attack (and its 70 px) going on, the controller's per-platform planner config, K1 / K2."""
 
     @classmethod
     def setUpClass(cls):
         cls.g, cls.ctl, cls.ses, cls.kb, cls.rows = skill_run(60.0, seed=1, fires=False)
 
-    def test_the_skill_range_then_the_pause_and_the_basic_attack(self):
+    def test_the_skill_range_then_the_rest_and_the_basic_attack(self):
         rows, sk = self.rows, bursts(self.rows, "a")
         d = [dx_of(r) for r in sk]
         self.assertTrue(sk and all(x is not None and x[1] == 290 and x[0] <= 290 for x in d), d)
         self.assertTrue(any(x[0] > 70 for x in d), d)                          # beyond the basic attack's 70 px
-        self.assertLessEqual(len(sk), SKILL.CAST_CHECK_N); self.assertEqual(len(self.g.casts), len(sk))
-        self.assertIsNotNone(self.ses.skill.paused)
+        sm = self.ses.skill.summary()
+        self.assertEqual((sm["verdicts_not_seen"], sm["windows_seen"]), (1, 0))   # one rest in 60 s (RETRY_S 60)
+        self.assertGreaterEqual(len(sk), SKILL.CHECK_USES); self.assertEqual(len(self.g.casts), len(sk))
+        self.assertIsNotNone(self.ses.skill.rest_until)
         basic = [r for r in bursts(rows, "ctrl") if rows.index(r) > rows.index(sk[-1])]
         self.assertGreater(len(basic), 3)
         self.assertTrue(all(dx_of(r)[1] == 70 for r in basic if dx_of(r)))   # the basic range again
-        self.assertTrue(any("does not seem to fire" in (r.get("skill") or "") for r in rows))
+        self.assertTrue(any("resting" in (r.get("skill") or "") and "no MP use seen in" in r["skill"] for r in rows))
 
     def test_k1_k2_and_one_key_per_burst(self):
         self.assertEqual(k1_k2(self.rows), [])

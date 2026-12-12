@@ -12,7 +12,7 @@ import type { Reply } from "@/bridge/types";
 import { cn } from "@/lib/utils";
 import { Choice } from "@/screens/calibration/shared";
 import {
-  JUMP_KINDS, LEVEL_UNSET, NO_SKILL, RANGE_AUTOMATIC, basicRangeNote, capabilityLine, combatSaveArgs, levelOptions, minutesValue,
+  LEVEL_UNSET, NO_SKILL, RANGE_AUTOMATIC, basicRangeNote, capabilityLine, combatSaveArgs, levelOptions, minutesValue,
   mpLevelText, normalizeCombatSkill, normalizeSmartPatrol, rangeFor, saveReplyText, skillLine, skillOptions, type CombatSkill,
   type SpCapability, type SpPotion, type SpSettings,
 } from "./farming-model";
@@ -60,14 +60,14 @@ function CombatForm({ d, release, cs }: { d: any; release?: boolean; cs: CombatS
    the app sends. Save = combat.save; the app writes combat.json and reads it back ("Saved" only then). Nothing here makes
    the bot press the skill: this version does not use it. Existing components only (Choice, Switch, Button, ReplyNote) and
    the rows' existing classes. `msg`: the Save answer, held by CombatSkillSection so it outlives the form's reset.
-   0.1.6 settings: under it the jump attack kinds (three switches) and the MP potion switch, with the app's own lines for
+   0.1.6 settings: under it the jump attack switch (one, on by default) and the MP potion switch, with the app's own lines for
    the SAVED setting (what a run does with them now: "not used in this version" unless an app run may use them); ONE Save
    sends everything (combatSaveArgs). `mpPotion`: the Smart Patrol map's potion data (its MP potion level). */
 function CombatSkillForm({ cs, running, msg, setMsg, mpPotion }: { cs: CombatSkill; running: boolean; msg: Reply | null; setMsg: (r: Reply) => void; mpPotion: SpPotion | null }) {
   const [skill, setSkill] = useState<string>(cs.skill && cs.choices.some((c) => c.id === cs.skill) ? cs.skill : NO_SKILL);
   const [on, setOn] = useState<boolean>(cs.enabled);
   const [level, setLevel] = useState<number | null>(cs.passiveLevel);
-  const [jump, setJump] = useState<string[]>(cs.jumpKinds ?? []);
+  const [jump, setJump] = useState<boolean>(cs.jumpAttacks === true);
   const [mp, setMp] = useState<boolean>(cs.mpPotions === true);
   const choice = cs.choices.find((c) => c.id === skill) ?? null;
   const range = rangeFor(choice, level);
@@ -90,12 +90,10 @@ function CombatSkillForm({ cs, running, msg, setMsg, mpPotion }: { cs: CombatSki
         <span>{range.text}</span>{range.note && <span className="text-[12px] text-faint">{range.note}</span>}</div>}
       <div className={cn("text-[12.5px]", line.warn ? "text-warning" : "text-muted")}>{line.text}</div>
       {cs.profileNote && <div className="text-[12.5px] text-warning">{cs.profileNote}</div>}
-      {cs.jumpKinds && <div className="flex flex-wrap items-center gap-3"><span className="w-36 text-muted">Jump attacks</span>
-        {JUMP_KINDS.map(([k, label]) => <span key={k} className="flex items-center gap-2">
-          <Switch checked={jump.includes(k)} disabled={running} aria-label={`Jump attack: ${label}`}
-            onCheckedChange={(v) => setJump((j) => (v === true ? [...j.filter((x) => x !== k), k] : j.filter((x) => x !== k)))} />
-          <span>{label}</span></span>)}</div>}
-      {cs.jumpKinds && cs.jumpText && <div className="text-[12.5px] text-muted">{cs.jumpText}</div>}
+      {cs.jumpAttacks !== null && <div className="flex flex-wrap items-center gap-3"><span className="w-36 text-muted">Jump attacks</span>
+        <Switch checked={jump} disabled={running} aria-label="Use jump attacks" onCheckedChange={(v) => setJump(v === true)} />
+        <span>Use jump attacks</span></div>}
+      {cs.jumpAttacks !== null && cs.jumpText && <div className="text-[12.5px] text-muted">{cs.jumpText}</div>}
       {cs.mpPotions !== null && <div className="flex flex-wrap items-center gap-3"><span className="w-36 text-muted">MP potions</span>
         <Switch checked={mp} disabled={running} aria-label="Use MP potions" onCheckedChange={(v) => setMp(v === true)} />
         <span>Use MP potions</span></div>}
@@ -112,7 +110,7 @@ function CombatSkillForm({ cs, running, msg, setMsg, mpPotion }: { cs: CombatSki
    app's values (key), while the answer ("Saved") stays here and remains visible. */
 function CombatSkillSection({ cs, running, mpPotion }: { cs: CombatSkill; running: boolean; mpPotion: SpPotion | null }) {
   const [msg, setMsg] = useLatestMsg();
-  return <CombatSkillForm key={`${cs.skill}|${cs.enabled}|${cs.passiveLevel}|${cs.jumpKinds?.join("+")}|${cs.mpPotions}|${cs.choices.map((c) => c.label).join(",")}`}
+  return <CombatSkillForm key={`${cs.skill}|${cs.enabled}|${cs.passiveLevel}|${cs.jumpAttacks}|${cs.mpPotions}|${cs.choices.map((c) => c.label).join(",")}`}
     cs={cs} running={running} mpPotion={mpPotion} msg={msg} setMsg={setMsg} />;
 }
 

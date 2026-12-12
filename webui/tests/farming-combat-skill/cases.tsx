@@ -14,8 +14,8 @@ const SP = {
 };
 /* 0.1.6 settings: the fields combat_config.page adds (release texts: nothing is used in this version) */
 const SETTINGS = {
-  jump_kinds: ["in_place", "retreat"],
-  jump_text: "Jump attacks: in place, away from the monster. This version does not use jump attacks yet. When the bot attacks, it attacks standing.",
+  jump_attacks: true,
+  jump_text: "This version does not use jump attacks yet. When the bot attacks, it attacks standing.",
   jump_use_text: "This version does not use jump attacks yet. When the bot attacks, it attacks standing.", mp_potions: true,
   mp_use_text: "MP potions are not used in this version.",
   mp_potion: { state: "ok", text: "Blue Potion on key End. MP potions are not used in this version." },
