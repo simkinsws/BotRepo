@@ -375,7 +375,8 @@ class ExpSummary:
                                   # amount). None before the first confirmed reading
     exp_per_hour: float | None    # exp_gained per hour of elapsed_s, only when exp_gained is given
     exp_per_hour_range: tuple | None  # exp_gained_range per hour of elapsed_s (hi None while partial)
-    levels_gained: int | None     # level-ups, only when every step is determined (not partial, no open fall)
+    levels_gained: int | None     # level-ups, only when every step's level change is determined (no open fall; a
+                                  # break whose EXP shows no level change keeps it: ExpTracker)
     levels_gained_min: int        # level-ups the EXP establishes: a lower bound, the exact count when levels_gained is
     partial: bool                 # no upper bound now: a stretch was not accounted. Not latched: it can clear when a
                                   # later reading decides an open fall (a host must not latch it either)
@@ -398,8 +399,13 @@ class ExpTracker:
       confirmed, or without the EXP: a kill just before a death may hide there); a rise whose value does not fit the
       chain's requirement; a step across an impossible value; a fall the EXP contradicts as both a death and a
       level-up. Only max(0, N.exp - P.exp) counts, a valid LOWER BOUND (gross >= net >= N - P, levels never
-      decrease); the figures are then PARTIAL (no upper bound, levels_gained None) until reset(), and N starts a new
-      chain;
+      decrease); the EXP figures are then PARTIAL (no upper bound) until reset(): no reading can show what a death
+      inside the step took back, so the bound never becomes exact again. N starts a new chain. The step's LEVEL change
+      (after a gap or a fall after hidden readings; the other breaks contradict an assumption: unknown) is decided
+      from the EXP as an open fall's is (`_decide`): NONE once N's chain shares P's requirement and lies below what the
+      next level would need (the two chains are then one, and levels_gained stays given); a level-up (their count
+      unknown: levels_gained None) once N's chain cannot share P's requirement; still undecided at the next fall or
+      break: unknown (levels_gained None);
     - a rise: N.exp - P.exp, exact (S3: the same level);
     - a fall of >= LEVELUP_DROP_H points: one level-up (S4). Gain need(L) - P.exp + N.exp, with need(L) inside the
       chain's bounds: exact when they pin one integer, otherwise a range. N starts a new chain;
@@ -416,8 +422,22 @@ class ExpTracker:
     exception to S6: Cosmic's 162 -> 163, where a level-up with a fall under 50 points (one step gaining over 111 M
     EXP) would read as a death: an exact UNDER-count with a level missing. S4 is server data (the v83 / Cosmic death
     penalty): a server whose death costs 50 % or more of a level could read a death as a level-up, so the supported
-    servers are a packaging assumption. No level-up was recorded, so level-up steps are verified only on composed
-    values.
+    servers are a packaging assumption. Level-up steps are verified on composed values; the app's log of one live
+    session (S7, 2026-12-12) shows one level-up accounted (28 -> 29: levels gained 1, a range 3 EXP wide), with no
+    frame kept to check it against the game's counter.
+
+    A break's "no level change" needs S2 and S6 only, nothing about what happened inside the step: were N at a higher
+    level L', then need(L') >= need(L + 1) >= (1 + REQ_GROWTH_PCT / 100) * need(L) (S6 for each level in between)
+    >= (1 + REQ_GROWTH_PCT / 100) * lo(P's chain) > hi(N's chain) >= need(L'), a contradiction; levels never decrease
+    (S2), so N is at P's level whatever the step held (a death changes no level). It is the rule that decides an open
+    fall to be a death, with its known exception (162 -> 163: a level-up hidden in a break there reads as none, an
+    exact UNDER-count by one level). It never makes an EXP figure exact.
+
+    RESIDUAL, not a break: an unread stretch of any length that ends on the value it began with has no step, so it
+    counts nothing. Gains followed by a death that takes back exactly them would hide there: from EXP 0 (a death takes
+    all the EXP when it is less than the penalty) any gain below the penalty, then a death; above 0 only a gain equal
+    to the penalty. An exact UNDER-count by those gains. Treating every such stretch as a break would make any focus
+    pause over GAP_MAX_S (the bot sends nothing then) a lower bound for the rest of the session.
 
     Host requirements: call reset() at every session start and character change (not detectable: another character
     reads like a death or a level-up); feed readings at about 1 Hz or more (a value needs `confirm` readings, and a
@@ -436,6 +456,7 @@ class ExpTracker:
         self.levels_open = False             # a step may hold a level-up that is not counted
         self.need = None                     # need bounds of the current value's chain
         self.open = None                     # (P.exp, N.exp, P's chain bounds, why): the fall still open
+        self.level_q = None                  # P's chain bounds: a break whose level change is not decided yet
         self.broken = None                   # why the next step is a break (an impossible value was shown)
         self.excluded = 0
         self.unresolved = None
@@ -484,17 +505,18 @@ class ExpTracker:
         self.current = (level, exp, pct_h, t)
         step = f"EXP {pexp} [{ppct / 100:.2f}%] -> {exp} [{pct_h / 100:.2f}%]"
         why, self.broken = self.broken, None
+        fits = why is None                               # no reading contradicts S1-S6: the level change is decidable
         gap = self._cand_t - pt                          # last read of P -> first read of N
         if why is None and gap > GAP_MAX_S:
             why = f"{gap:.1f} s without a reading"
         if why is None and exp < pexp and self._cand_after > 0:
             why = f"a fall after {self._cand_after} reading(s) not confirmed or not read"
         if why is None and exp >= pexp and _meet(self.need, bounds) is None:
-            why = "a rise that does not fit one requirement"
+            why, fits = "a rise that does not fit one requirement", False
         if why is None and ppct - pct_h >= LEVELUP_DROP_H and not _can_follow(self.need, bounds):
-            why = "a level-up fall onto a smaller requirement"
+            why, fits = "a level-up fall onto a smaller requirement", False
         if why is not None:
-            return self._break(f"{step}: {why}", max(0, exp - pexp), bounds)
+            return self._break(f"{step}: {why}", max(0, exp - pexp), bounds, fits)
         if exp >= pexp:                                  # S3: the same level
             self._add(exp - pexp, exp - pexp)
             self.need = _meet(self.need, bounds)
@@ -518,7 +540,17 @@ class ExpTracker:
 
     def _decide(self):
         """Decide the open fall from the EXP: a level-up once N's chain cannot share P's requirement (S2, S3); a death
-        once N's chain lies below the next level's (S6); a break when it can be neither."""
+        once N's chain lies below the next level's (S6); a break when it can be neither. A break's level change
+        (level_q) by the same two tests: none (one chain) / a level-up, count unknown / neither (unknown)."""
+        if self.level_q is not None:
+            prev = self.level_q
+            same, up = _meet(prev, self.need) is not None, _can_follow(prev, self.need)
+            if same and not up:
+                self.level_q = None
+                self.need = _meet(prev, self.need)       # the same level: one chain
+            elif not same:
+                self.level_q = None
+                self.levels_open = True                  # a level-up (their count unknown), or neither fits
         if self.open is None:
             return
         pexp, exp, prev, why = self.open
@@ -534,7 +566,11 @@ class ExpTracker:
             self._partial(f"{why.split(':')[0]}: neither a death nor a level-up fits the EXP")
 
     def _settle(self):
-        """The open fall is still open at the next fall or break: it stays the range [0, need_hi - P + N]."""
+        """The open fall is still open at the next fall or break: it stays the range [0, need_hi - P + N]. A break's
+        level change still undecided then stays unknown."""
+        if self.level_q is not None:
+            self.level_q = None
+            self.levels_open = True
         if self.open is not None:
             pexp, exp, prev, why = self.open
             self.open = None
@@ -543,18 +579,27 @@ class ExpTracker:
             self.levels_open = True
             self._add(0, None if prev[1] is None else prev[1] - pexp + exp)
 
-    def _partial(self, why):
+    def _partial(self, why, levels=True):
         self.excluded += 1
         self.unresolved = why
         self.hi = None
-        self.levels_open = True
+        if levels:
+            self.levels_open = True
 
-    def _break(self, why, lo, bounds):
-        """Only the visible rise counts, as a lower bound; N starts a new chain."""
+    def _break(self, why, lo, bounds, fits):
+        """Only the visible rise counts, as a lower bound; N starts a new chain. Its level change is decided from the
+        EXP (_decide), now or as N's chain gathers bounds, when the readings fit the assumptions (`fits`: a gap or a
+        fall after hidden readings). A step that contradicts them (an impossible value, a rise onto another
+        requirement, a level-up fall onto a smaller one: a misread, or a character change without reset) leaves the
+        level change unknown."""
+        prev = self.need
         self._settle()
-        self._partial(why)
+        self._partial(why, levels=not fits)
         self.lo += lo
         self.need = bounds
+        if fits:
+            self.level_q = prev
+            self._decide()
 
     def reset(self):
         """Session start or character change: clears everything."""
@@ -571,7 +616,7 @@ class ExpTracker:
             hi = None if prev[1] is None else hi + prev[1] - pexp + exp
         rng = (self.lo, hi) if ok else None
         exact = self.lo if ok and hi == self.lo else None
-        settled = ok and not self.levels_open and self.open is None
+        settled = ok and not self.levels_open and self.open is None and self.level_q is None
         unresolved = self.open[3] if self.open is not None else self.unresolved
         if not ok:
             unresolved = unresolved or "no confirmed EXP reading yet"

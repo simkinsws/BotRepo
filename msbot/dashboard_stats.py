@@ -52,7 +52,9 @@ class DashboardSnapshot:
     exp_gained_range: tuple | None    # (lo, hi): lo <= gross EXP <= hi; hi None while partial
     exp_per_hour: float | None        # exp_gained per hour of session_s, only when exact
     exp_per_hour_range: tuple | None  # exp_gained_range per hour of session_s (hi None while partial)
-    levels_gained: int | None         # level-ups, only when every step is determined
+    levels_gained: int | None         # level-ups, only when every step's level change is determined (also after a
+                                      # break whose EXP proves the level unchanged: ExpTracker); None while an end
+                                      # rule applies
     levels_gained_min: int | None     # level-ups the EXP establishes: a lower bound (= levels_gained when that is given)
     unknown: bool                     # no confirmed EXP reading in this session yet: no EXP figure at all
     partial: bool                     # only lower bounds: a stretch was not accounted. Not latched (it can clear)

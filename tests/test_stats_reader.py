@@ -501,10 +501,11 @@ class TestTracker(unittest.TestCase):
         self.assertEqual((s.exp_gained, s.exp_gained_range, s.partial), (gained, (gained, gained), False))
         self.assertEqual((s.levels_gained, s.levels_gained_min), (levels, levels))
 
-    def assert_partial(self, s, lo):
+    def assert_partial(self, s, lo, levels=None):
+        """A lower bound; levels_gained None unless the EXP proves the level change (`levels`)."""
         self.assertTrue(s.partial)
         self.assertEqual(s.exp_gained_range, (lo, None))
-        self.assertEqual((s.exp_gained, s.exp_per_hour, s.levels_gained), (None, None, None))
+        self.assertEqual((s.exp_gained, s.exp_per_hour, s.levels_gained), (None, None, levels))
         self.assertIsNone(s.exp_per_hour_range[1])
         self.assertGreater(s.excluded, 0)
         self.assertIsNotNone(s.unresolved)
@@ -558,12 +559,13 @@ class TestTracker(unittest.TestCase):
         self.assert_exact(self.feed([at(e, need, None) for e in (5000, 4500, 4700)]), 200, 0)   # level never read
 
     def test_loss_after_hidden_readings_is_a_lower_bound(self):
-        # a kill (5,100) seen once, then the death: the kill may be hidden in the step, so the figure is "at least"
+        # a kill (5,100) seen once, then the death: the kill may be hidden in the step, so the figure is "at least".
+        # The level is proven unchanged: 4,600 shares the requirement and lies below the next level's (S2, S6)
         need = 10_000
         s = self.run_readings([at(5000, need, 30)] * 2 + [at(5100, need, 30)] + [at(4600, need, 30)] * 2)
-        self.assert_partial(s, 0)
+        self.assert_partial(s, 0, levels=0)
         s = self.run_readings([at(5000, need, 30)] * 2 + [(None, None, None)] + [at(4500, need, 30)] * 2)
-        self.assert_partial(s, 0)
+        self.assert_partial(s, 0, levels=0)
         self.assert_exact(self.run_readings([at(5000, need, 30)] * 2 + [at(4500, need, 30)] * 2), 0, 0)
 
     def test_single_frame_misread_is_not_counted(self):
@@ -744,6 +746,42 @@ class TestTracker(unittest.TestCase):
         for t, item in ((0, (835, 9940, 8)), (1, (835, 9940, 8)), (30, (26, 209, 9)), (31, (26, 209, 9))):
             tr.update(float(t), reading(*item))
         s = tr.summary()
+        self.assert_partial(s, 0)
+        self.assertEqual(s.levels_gained_min, 0)
+
+    def test_break_level_change_from_the_exp(self):
+        # D-4: after a break the EXP stays a lower bound for the session (a death inside it cannot be seen), but its
+        # LEVEL change is decided from the EXP when the readings prove it (S2, S6), as an open fall's is
+        need, nxt = 100_000, 106_000
+
+        def run(items):
+            tr = stats.ExpTracker()
+            for t, item in items:
+                tr.update(float(t), reading(*item))
+            return tr.summary()
+        # the same level after 20 s unread (a focus pause): proven at once, and a later level-up is counted exactly
+        s = run([(0, at(50_000, need, 30)), (0.5, at(50_000, need, 30)), (20.5, at(56_000, need, 30)),
+                 (21, at(56_000, need, 30))])
+        self.assert_partial(s, 6_000, levels=0)
+        self.assertIn("without a reading", s.unresolved)
+        s = run([(0, at(50_000, need, 30)), (0.5, at(50_000, need, 30)), (20.5, at(99_000, need, 30)),
+                 (21, at(99_000, need, 30)), (21.5, at(900, nxt, 31)), (22, at(900, nxt, 31))])
+        self.assert_partial(s, 49_000 + 99_990 - 99_000 + 900, levels=1)     # the requirement read as 99,990-100,000:
+        self.assertLessEqual(s.exp_gained_range[0], 49_000 + 1_900)            # the bound takes its low end
+        # a value too low to tell first (0.04 %: the requirement could be the next level's), decided by the chain's
+        # next value (5.00 %: below what the next level would need)
+        early = [(0, at(50_000, need, 30)), (0.5, at(50_000, need, 30)), (20.5, at(45, need, 30)),
+                 (21, at(45, need, 30))]
+        s = run(early)
+        self.assertEqual((s.partial, s.levels_gained, s.levels_gained_min), (True, None, 0))
+        self.assert_partial(run(early + [(21.5, at(5_000, need, 30)), (22, at(5_000, need, 30))]), 4_955, levels=0)
+        # still undecided at the next fall: unknown for the session
+        s = run(early + [(21.5, at(30, need, 30)), (22, at(30, need, 30))])
+        self.assert_partial(s, 0)
+        self.assertEqual(s.levels_gained_min, 0)
+        # another requirement after the break: at least one level-up, how many unknown (also test_long_gap_...)
+        s = run([(0, at(50_000, need, 30)), (0.5, at(50_000, need, 30)), (60.5, at(20_000, nxt, 31)),
+                 (61, at(20_000, nxt, 31))])
         self.assert_partial(s, 0)
         self.assertEqual(s.levels_gained_min, 0)
 
