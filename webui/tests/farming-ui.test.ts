@@ -1,9 +1,12 @@
 /* 0.1.6 Farming UI (owner specification FARMING_UI_SPEC_2026-12-13.md, reference owner_reference_2026-12-13.png): the
-   Farming page's layout, presentation only. The panels (Combat; Session and Potions; the development-only Farming area
-   first), the Advanced settings accordion (collapsed by default), the footer with the page's main Save and the real
-   persistence model, the state word beside every switch, the MP / HP note only where the code has that dependency, the
-   design-system scope and the owner's values, and nothing the page has no data or function for. The texts, commands and
-   controls themselves are pinned by farming-combat-skill.test.ts and keyboard-mapping-wiring.test.ts. Run: npm test. */
+   Farming page's layout, presentation only. The page's own header; the panels in reading, tab and one-column order
+   (Combat, Session, Potions; the development-only Farming area first), the Advanced settings accordion (collapsed by
+   default), the footer with the page's main Save and the real persistence model, the (i) beside every field label, the
+   "Open Keyboard Mapping" link through the app's page change, the state word beside every switch, a capability not
+   enabled in this build from the app's own texts only (owner correction, round 2), the MP / HP note only where the code
+   has that dependency, the design-system scope and the owner's values, and nothing the page has no data or function for.
+   The texts, commands and controls themselves are pinned by farming-combat-skill.test.ts and
+   keyboard-mapping-wiring.test.ts. Run: npm test. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -14,8 +17,15 @@ const headings = (h: string, tag: "h2" | "h3") =>
   [...dec(h).matchAll(new RegExp(`<${tag} class="farming-panel-heading[^"]*"[^>]*>(?:<svg[\\s\\S]*?</svg>)?([^<]*)<`, "g"))].map((m) => m[1]);
 const between = (h: string, a: string, b?: string) => { const i = h.indexOf(a); assert.ok(i >= 0, a); const j = b ? h.indexOf(b, i) : -1; return h.slice(i, j >= 0 ? j : undefined); };
 const count = (h: string, re: RegExp) => (h.match(re) ?? []).length;
+const src = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
 const FOOTER = "<footer class=\"farming-footer\"";
 const ADVANCED = "<section class=\"farming-advanced\"";
+const RIGHT = "farming-right-column";
+const NOT_ENABLED = "Not enabled in this build";
+/* a switch followed by its words: [the switch's markup, its words] */
+const switches = (h: string) => [...dec(h).matchAll(/(<button[^>]*role="switch"[^>]*>(?:(?!<\/button>)[^])*<\/button>)(?:<input[^>]*\/>)?<span class="farming-state[^"]*">([^<]*)<\/span>/g)]
+  .map((m) => [m[1], m[2]] as const);
+const tips = (h: string) => [...dec(h).matchAll(/data-ds-tip="([^"]*)"/g)].map((m) => m[1]);
 
 async function render(): Promise<Record<string, string>> {
   const { renderCases } = await import("./design-system/render.mjs");
@@ -29,24 +39,41 @@ test("the page is a design-system screen in its own scope, with the Keyboard Map
   }
 });
 
-test("the panels: Session and Potions, Combat (the grid shows Combat on the left); Advanced settings and the footer after them", async () => {
+test("the page header (spec 4, M1): crossed swords, the title and the subtitle on the page; the shell keeps its pill and Emergency stop", async () => {
+  for (const [k, h] of Object.entries(await render())) {
+    assert.match(dec(h), /<div class="farming-page" data-cat="farm-panel"><header class="farming-page-header"><svg[^>]*farming-page-header__icon[^>]*>[^]*?<\/svg><div class="farming-page-header__text"><h1 class="farming-page-title">Farming<\/h1><p class="farming-page-subtitle">Configure your farming session\.<\/p><\/div><\/header>/, k);
+    assert.equal(count(h, /<h1\b/g), 1, k);
+  }
+  // the shell draws no title for Farming (as for Keyboard Mapping); its freshness pill and Emergency stop are unchanged
+  const app = src("../src/App.tsx");
+  assert.match(app, /const ownTitle = keyboard \|\| page === "farming";/);
+  assert.match(app, /\{!ownTitle && <h1 className="app-shell__header-title">/);
+  assert.match(app, /\{!ownTitle && <div className="app-shell__header-subtitle">/);
+  assert.match(app, /\{fresh && <FreshPill f=\{fresh\} \/>\}/);
+  assert.match(app, /<div className="ml-auto">\{dashboard \? <F12Hint \/> : <EstopBar latched=\{latched\} \/>\}<\/div>/);
+  // ...and the page keeps its title while its data is missing
+  const idx = src("../src/screens/index.tsx");
+  assert.match(idx, /const frame = \(n: ReactElement\) => \(k === "farming" \? <FarmingFrame>\{n\}<\/FarmingFrame> : n\);/);
+  assert.match(idx, /if \(!pages\) return frame\(<Missing/);
+  assert.match(idx, /if \(!d \|\| d\.error\) return frame\(<Missing/);
+});
+
+test("the panels in reading, tab and one-column order: Combat, Session, Potions; Advanced settings and the footer after them", async () => {
   const c = await render();
-  assert.deepEqual(headings(c["customer"], "h2"), ["Session", "Potions", "Combat"]);
-  assert.deepEqual(headings(c["development"], "h2"), ["Farming area", "Session", "Potions", "Combat"]);
+  assert.deepEqual(headings(c["customer"], "h2"), ["Combat", "Session", "Potions"]);
+  assert.deepEqual(headings(c["development"], "h2"), ["Farming area", "Combat", "Session", "Potions"]);
   const h = c["customer"];
-  const at = ["farming-right-column", "farming-combat-panel", ADVANCED, FOOTER].map((k) => h.indexOf(k));
+  const at = ["farming-combat-panel", RIGHT, "farming-session-panel", "farming-potions-panel", ADVANCED, FOOTER].map((k) => h.indexOf(k));
   assert.ok(at.every((i, n) => i > 0 && (n === 0 || i > at[n - 1])), `DOM order ${at}`);
-  // the desktop grid: Combat in the first column, Session and Potions in the second (owner: about 46 / 54 %)
-  const css = readFileSync(new URL("../src/screens/farming/farming.css", import.meta.url), "utf8");
+  // the desktop grid: Combat in the first column, Session and Potions in the second (owner: about 46 / 54 %), by the DOM
+  // order alone (no placement rule); one column below about 960 px of content (owner decision D-4)
+  const css = src("../src/screens/farming/farming.css");
   assert.match(css, /\.farming-grid \{\s*display: grid;\s*grid-template-columns: minmax\(0, 0\.92fr\) minmax\(0, 1\.08fr\);/);
-  assert.match(css, /\.farming-grid > \.farming-combat-panel \{\s*grid-column: 1;\s*grid-row: 1;/);
-  assert.match(css, /\.farming-grid > \.farming-right-column \{\s*grid-column: 2;\s*grid-row: 1;/);
-  assert.match(css, /@container farming \(max-width: 900px\) \{\s*\.farming-grid \{\s*grid-template-columns: minmax\(0, 1fr\);/);
-  // without Smart Patrol's settings and without the combat skill's: no Session panel; no Potions panel when nothing is shown in it
-  const noSp = c["customer, no Smart Patrol settings"];
-  assert.deepEqual(headings(noSp, "h2"), ["Potions", "Combat"]);
-  const neither = c["customer, no combat skill settings"];
-  assert.deepEqual(headings(neither, "h2"), ["Session", "Potions", "Combat"]);
+  assert.doesNotMatch(css, /\.farming-grid > \.farming-(combat-panel|right-column)/);
+  assert.match(css, /@container farming \(max-width: 960px\) \{\s*\.farming-grid \{\s*grid-template-columns: minmax\(0, 1fr\);/);
+  // without Smart Patrol's settings: no Session panel; without the combat skill's: Potions still (the HP row)
+  assert.deepEqual(headings(c["customer, no Smart Patrol settings"], "h2"), ["Combat", "Potions"]);
+  assert.deepEqual(headings(c["customer, no combat skill settings"], "h2"), ["Combat", "Session", "Potions"]);
 });
 
 test("Advanced settings: collapsed by default, one button that controls its region; only the settings that exist", async () => {
@@ -56,6 +83,7 @@ test("Advanced settings: collapsed by default, one button that controls its regi
     const region = between(h, `id="${m![1]}"`, FOOTER);
     assert.match(region, new RegExp(`^id="${m![1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}" class="farming-advanced-body" hidden=""`), k);
     assert.match(text(between(h, ADVANCED, `id="${m![1]}"`)), /Advanced settings Platform tolerance, recognition, ropes & ladders, and other advanced options\./, k);
+    assert.doesNotMatch(between(h, ADVANCED, `id="${m![1]}"`), /Unsaved/, k);       // nothing edited
   }
   const h = (await render())["customer"];
   const region = between(h, "class=\"farming-advanced-body\"", FOOTER);
@@ -63,61 +91,151 @@ test("Advanced settings: collapsed by default, one button that controls its regi
   // the three advanced switches (the reference's "recognition, ropes & ladders") and the basic attack's values with their Save
   assert.equal(count(region, /role="switch"/g), 3);
   assert.match(text(region), /Attack range Range: automatic The basic attack uses 70 px\. Platform tolerance \(px\) Save farm settings/);
+  // the main grid's columns, equal heights
+  const css = src("../src/screens/farming/farming.css");
+  assert.match(css, /\.farming-advanced-body \{\s*display: grid;\s*grid-template-columns: minmax\(0, 0\.92fr\) minmax\(0, 1\.08fr\);\s*gap: 20px;\s*align-items: stretch;/);
 });
 
-test("every switch shows its state word from its actual state (the reference's Enabled / Disabled)", async () => {
+test("every switch shows its state word from its actual state; a capability not enabled in this build shows that, off and disabled", async () => {
   for (const [k, h] of Object.entries(await render())) {
-    const on = count(h, /role="switch"[^>]*aria-checked="true"|aria-checked="true"[^>]*role="switch"/g);
-    const all = count(h, /role="switch"/g);
-    assert.equal(count(h, /class="farming-state">Enabled</g), on, k);
-    assert.equal(count(h, /class="farming-state">Disabled</g), all - on, k);
+    const all = switches(h);
+    assert.equal(all.length, count(h, /role="switch"/g), `${k}: every switch has its words`);
+    for (const [sw, words] of all) {
+      const on = /aria-checked="true"/.test(sw);
+      if (words === NOT_ENABLED) {
+        assert.ok(!on && /disabled=""/.test(sw), `${k}: ${sw}`);
+      } else {
+        assert.equal(words, on ? "Enabled" : "Disabled", `${k}: ${sw}`);
+      }
+    }
   }
   const h = (await render())["customer"];
   assert.equal(count(h, /role="switch"/g), 8);       // five capabilities, the skill, jump attacks, MP potions (as before)
   assert.match(text(between(h, "farming-combat-panel")), /^[^]*?Combat Enabled /);
 });
 
-test("the Combat panel: its switch in the header, the skill rows, jump attacks and the saved attack key on a keycap", async () => {
-  const h = (await render())["customer"];
-  const combat = between(h, "farming-combat-panel", ADVANCED);
-  assert.match(combat, /<div class="farming-panel-header">[^]*?aria-label="Combat"[^]*?<\/div><div class="farming-panel-body">/);
-  // the skill (with the app's line across the panel), its on / off switch on its own row, then the level, range and jumps
-  assert.match(text(combat), /Combat skill None Lucky Seven - key A Lucky Seven on key A is saved\. .*Use the combat skill Enabled Keen Eyes level .*Skill range about 290 px \(estimate\) Jump attacks Use jump attacks /);
-  assert.match(combat, /<span class="farming-keycap">L Ctrl<\/span>/);
-  assert.match(text(combat), /Attack key L Ctrl Edit in Keyboard Mapping \(sidebar\)/);
-  // the attack key is the character's saved key, never a fixed one
-  const x = (await render())["development"];
-  assert.match(x, /<span class="farming-keycap">L Ctrl<\/span>/);
-  // no link that cannot navigate (the rows are not links: Keyboard Mapping is in the sidebar)
-  assert.doesNotMatch(h, /<a\b/);
+test("not enabled in this build (M6, owner correction): ONLY from the capability's own state the app sends; both states", async () => {
+  const c = await render();
+  const label = (h: string, l: string) => switches(h).find(([sw]) => sw.includes(`aria-label="${l}"`));
+  const CS = ["Use the combat skill", "Use jump attacks", "Use MP potions"];
+  // the release side's texts (skill_live / jump_live / mp_live false): disabled, off, "Not enabled in this build"
+  for (const l of CS) {
+    const s = label(c["customer"], l);
+    assert.ok(s, l);
+    assert.equal(s![1], NOT_ENABLED, l);
+    assert.match(s![0], /aria-checked="false"/, l);
+    assert.match(s![0], /disabled=""/, l);
+  }
+  // the same build with the capabilities enabled (the test build's texts): the saved values, switchable, no such words
+  for (const l of CS) {
+    const s = label(c["customer, enabled in this build"], l);
+    assert.ok(s, l);
+    assert.equal(s![1], "Enabled", l);
+    assert.match(s![0], /aria-checked="true"/, l);
+    assert.doesNotMatch(s![0], /disabled=""/, l);
+  }
+  assert.doesNotMatch(text(c["customer, enabled in this build"]), new RegExp(NOT_ENABLED));
+  // a run in progress disables them; the words stay the state (never "not enabled")
+  for (const l of CS) assert.equal(label(c["customer, enabled in this build, running"], l)![1], "Enabled", l);
+  // the words the page goes by are the app's (msbot/combat_config.py) and no build check decides it
+  const py = src("../../msbot/combat_config.py");
+  for (const s of ["This version does not use the combat skill yet.", "This version does not use jump attacks yet.",
+    "MP potions are not used in this version.", "it uses this skill while MP allows; otherwise your Attack key."]) {
+    assert.ok(py.includes(s), s);
+  }
+  const tsx = src("../src/screens/farming.tsx");
+  const inert = between(tsx, "function inertOf(", "\n}\n");
+  assert.doesNotMatch(inert, /release|TEST_BUILD|test build|live/i);
+  assert.match(inert, /cs\.text\.includes\(NOT_USED\.skill\)/);
+  assert.match(inert, /cs\.jumpText\.startsWith\(NOT_USED\.jump\)/);
+  assert.match(inert, /cs\.mpText\.endsWith\(NOT_USED\.mp\)/);
+  // the DRAFT texts: the current build only - never the release scope's wording; the app's "not used in this version"
+  // sentences stay in the (i) only, beside a switch that says "Not enabled in this build"
+  for (const [k, h] of Object.entries(c)) {
+    assert.doesNotMatch(text(h), /Not available in this version|not authorized|outstanding V1/, k);
+    assert.doesNotMatch(text(h), /does not use the combat skill yet|does not use jump attacks yet|MP potions are not used in this version/, k);
+  }
+  assert.ok(tips(c["customer"]).some((t) => t.endsWith("Lucky Seven on key A is saved. This version does not use the combat skill yet. When the bot attacks, it uses your Attack key.")));
+  assert.equal(tips(c["customer"]).filter((t) => t.includes("This capability is still being tested and is not enabled in this build.")).length, 3);
+  assert.equal(tips(c["customer, enabled in this build"]).filter((t) => t.includes("not enabled in this build")).length, 0);
 });
 
-test("Potions: the HP row with its switch, the saved key on a keycap and its level; the MP row with its switch and level", async () => {
-  const h = (await render())["customer"];
+test("an (i) with the design system's tooltip beside every field label: keyboard focus, a name, a short customer text", async () => {
+  for (const [k, h] of Object.entries(await render())) {
+    const labels = count(h, /<span class="farming-field-label">/g);
+    assert.ok(labels > 0, k);
+    assert.equal(count(dec(h), /<span class="farming-field-label">[^<]*<\/span><span class="farming-info" tabindex="0" role="img" aria-label="[^"]+" data-ds-tip="[^"]+">/g), labels, k);
+    for (const t of tips(h)) assert.doesNotMatch(t, /R-B8|pre-pass|J2|jump-grab|occlusion|located walk|native|constant|authoriz|V1/i, `${k}: ${t}`);
+  }
+  // the design system's tooltip (DsScope's layer shows [data-ds-tip] on pointer and focus)
+  assert.match(src("../src/screens/farming.tsx"), /tabIndex=\{0\} role="img" aria-label=\{`\$\{label\}: \$\{text\}`\} \{\.\.\.tip\(text\)\}/);
+});
+
+test("the Combat panel: its switch in the header, the skill rows, jump attacks, the attack key on a keycap and the Keyboard Mapping link", async () => {
+  const c = await render();
+  const h = c["customer"];
+  const combat = between(h, "farming-combat-panel", RIGHT);
+  assert.match(combat, /<div class="farming-panel-header">[^]*?aria-label="Combat"[^]*?<\/div><div class="farming-panel-body">/);
+  // the skill (with the app's line, a real condition here), its on / off switch on its own row, then the level, range and jumps
+  assert.match(text(combat), /Combat skill None Lucky Seven - key A Lucky Seven on key A is saved\. .*Use the combat skill Not enabled in this build Keen Eyes level .*Skill range about 290 px \(estimate\) Jump attacks Not enabled in this build Attack while jumping where the platform leaves room\. /);
+  assert.match(combat, /<span class="farming-keycap">L Ctrl<\/span>/);
+  assert.match(text(combat), /Attack key L Ctrl The basic attack key saved in Keyboard Mapping\. /);
+  // the visible switch words are gone (M4): the switch's name is its aria-label
+  assert.doesNotMatch(text(h), /Use jump attacks|Use MP potions/);
+  // a saved skill the build uses: one short line, the app's sentence in the (i)
+  const live = between(c["customer, enabled in this build"], "farming-combat-panel", RIGHT);
+  assert.match(text(live), /Combat skill None Lucky Seven - key A Used in combat while MP allows; otherwise your Attack key\. Use the combat skill Enabled /);
+  assert.ok(tips(live).some((t) => t.endsWith("When Smart Patrol attacks with combat on, it uses this skill while MP allows; otherwise your Attack key.")));
+  // the link: the app's own page change (Screen -> FarmingScreen openKeyboard); without it, the plain hint - never a dead link
+  const link = between(c["customer, with the app's page change"], "farming-combat-panel", RIGHT);
+  assert.match(dec(link), /<div class="farming-link-row"><button type="button" class="farming-link"><svg[^]*?<\/svg><span class="farming-link__text">Open Keyboard Mapping<\/span><svg[^]*?<\/svg><\/button><\/div>/);
+  assert.match(text(combat), /Edit in Keyboard Mapping \(sidebar\)/);
+  assert.doesNotMatch(h, /farming-link"|Open Keyboard Mapping/);
+  const idx = src("../src/screens/index.tsx");
+  assert.match(idx, /case "farming": return <FarmingScreen d=\{d\} release=\{release\} openKeyboard=\{go && \(\(\) => go\("keyboard"\)\)\} \/>;/);
+  assert.match(src("../src/App.tsx"), /release=\{release\} go=\{setPage\}/);
+  // the attack key is the character's saved key, never a fixed one
+  assert.match(c["development"], /<span class="farming-keycap">L Ctrl<\/span>/);
+  for (const [k, x] of Object.entries(c)) assert.doesNotMatch(x, /<a\b/, k);
+});
+
+test("Potions: the HP row with its switch, the saved key on a keycap and its level; the MP row with its switch, key and level", async () => {
+  const c = await render();
+  const h = c["customer"];
   const hp = between(h, "farming-potion-row farming-potion-row--hp", "farming-potion-row farming-potion-row--mp");
   assert.match(hp, /class="lucide[^"]* farming-hp-icon"/);
   assert.match(hp, /aria-label="HP potions"/);
   assert.match(hp, /<span class="farming-keycap">Delete<\/span><span class="farming-value">below 50 % HP<\/span>/);
-  assert.match(text(hp), /HP potion key Delete below 50 % HP Edit in Keyboard Mapping \(sidebar\) For FSoE \(100040000\) \(character keys\)\./);
-  const mp = between(h, "farming-potion-row farming-potion-row--mp", "farming-combat-panel");
+  assert.match(text(hp), /HP potions Enabled HP potion key Delete below 50 % HP For FSoE \(100040000\) \(character keys\)\./);
+  // MP: the key from the app's own MP potion lookup (state "ok", one key), the rest of the app's line in the (i)
+  const mp = between(h, "farming-potion-row farming-potion-row--mp", ADVANCED);
   assert.match(mp, /class="lucide[^"]* farming-mp-icon"/);
-  assert.match(text(mp), /MP potions Use MP potions Enabled MP potion level below 20 % MP For FSoE \(100040000\) \(its map settings\)\./);
-  assert.match(text(mp), /MP potions: not authorized \(outstanding V1 requirement\)/);
+  assert.match(mp, /<span class="farming-keycap">End<\/span><span class="farming-value">below 20 % MP<\/span>/);
+  assert.match(text(mp), /MP potions Not enabled in this build MP potion key End below 20 % MP For FSoE \(100040000\) \(its map settings\)\./);
+  assert.ok(tips(mp).some((t) => t.endsWith("Blue Potion on key End. MP potions are not used in this version.")));
+  // never the same fact twice (M4): the Smart Patrol MP line only where the combat settings show no MP row
+  assert.doesNotMatch(text(mp), /MP potions: /);
+  assert.equal(count(text(c["customer, no combat skill settings"]), /MP potions: not enabled in this build/g), 1);
+  // not exactly one key: no keycap, the app's whole line (it names the problem)
+  const several = between(c["customer, MP potion on several keys"], "farming-potion-row farming-potion-row--mp", ADVANCED);
+  assert.doesNotMatch(several, /farming-keycap/);
+  assert.match(text(several), /MP potion level below 20 % MP For FSoE \(100040000\) \(its map settings\)\. MP potions are on several keys \(End, 1\)\./);
 });
 
 test("the MP / HP note only when MP potions are on and HP potions are off (the code's dependency: combat_config MP_USED)", async () => {
   const c = await render();
   const NOTE = /MP potions currently require HP potions to be enabled\./;
-  const py = readFileSync(new URL("../../msbot/combat_config.py", import.meta.url), "utf8");
+  const py = src("../../msbot/combat_config.py");
   assert.match(py, /while HP potions are on/, "the dependency still exists in the app");
   assert.match(text(c["customer, MP potions on and HP potions off"]), NOTE);
   assert.match(c["customer, MP potions on and HP potions off"], /<div class="farming-warning" role="status">/);
-  for (const k of ["customer", "customer, MP potions off and HP potions off", "customer, no Smart Patrol settings", "customer, no combat skill settings"]) {
+  for (const k of ["customer", "customer, MP potions off and HP potions off", "customer, no Smart Patrol settings", "customer, no combat skill settings",
+    "customer, not enabled, MP potions on and HP potions off"]) {
     assert.doesNotMatch(text(c[k]), NOTE, k);
   }
 });
 
-test("Session: the approved duration choice; Custom shows the minutes box and Set", async () => {
+test("Session: the approved duration choice; Custom shows the minutes box and Set; the first run's 5 minutes", async () => {
   const c = await render();
   const s = between(c["customer"], "farming-session-panel", "farming-potions-panel");
   assert.match(s, /aria-label="Session duration"/);
@@ -125,30 +243,44 @@ test("Session: the approved duration choice; Custom shows the minutes box and Se
   const custom = between(c["customer, custom session length"], "farming-session-panel", "farming-potions-panel");
   assert.match(custom, /type="number" min="1" max="300" step="1" aria-label="Session duration in minutes"[^>]*value="255"/);
   assert.match(text(custom), /minutes Set/);
+  const first = between(c["customer, first run (5 minutes)"], "farming-session-panel", "farming-potions-panel");
+  assert.match(first, /aria-label="Session duration in minutes"[^>]*value="5"/);
+  for (const x of [s, custom, first]) assert.doesNotMatch(x, /Unsaved/);
 });
 
-test("the footer: the real persistence model in words, one main Save (Save combat settings), no unsaved mark when nothing is edited", async () => {
+test("the footer: the real persistence model in words, one main Save; an Unsaved mark beside every save that waits for its button", async () => {
   const c = await render();
   const f = between(c["customer"], FOOTER);
-  assert.match(text(f), /The Combat, HP potion and advanced switches and the preset session lengths are saved at once\. The combat skill, jump attack and MP potion settings are kept only after you save them\./);
+  assert.match(text(f), /Combat, HP potion and advanced switches save at once\. Skill, jump attack and MP potion changes are kept only after you save them\./);
   assert.match(f, /<button[^>]*class="[^"]*ds-btn--primary[^"]*farming-save-button[^"]*"[^>]*>[^]*?Save combat settings<\/button>/);
   assert.doesNotMatch(f, /Unsaved changes/);
   assert.equal(count(c["customer"], /farming-save-button/g), 1);
   // without the combat skill's settings: no main Save, only the immediate saves' sentence
   const noCs = between(c["customer, no combat skill settings"], FOOTER);
-  assert.doesNotMatch(noCs, /farming-save-button|kept only after/);
-  assert.match(text(noCs), /are saved at once\./);
+  assert.doesNotMatch(noCs, /farming-save-button|Save combat settings|kept only after/);
+  assert.match(text(noCs), /save at once\./);
   // without Smart Patrol's settings: only the combat sentence
-  assert.doesNotMatch(text(between(c["customer, no Smart Patrol settings"], FOOTER)), /saved at once/);
+  assert.doesNotMatch(text(between(c["customer, no Smart Patrol settings"], FOOTER)), /save at once/);
+  // M7: the edits that wait for a button show "Unsaved" beside it (their saved values are the app's)
+  const tsx = src("../src/screens/farming.tsx");
+  assert.match(tsx, /const minutesDirty = !!sp && draft\.length === CUSTOM_MINUTES && draft\.minutes\.trim\(\) !== String\(sp\.minutes\);/);
+  assert.match(tsx, /\{minutesDirty && <span className="farming-unsaved" role="status">Unsaved<\/span>\}/);
+  assert.match(tsx, /const farmDirty = farm\.tol !== d\.combat\.platform_tol_px \|\| \(!release && farm\.range !== d\.combat\.attack_range_px\);/);
+  assert.match(tsx, /\{dirty && <span className="farming-unsaved" role="status">Unsaved<\/span>\}/);
+  assert.match(tsx, /\{farmDirty && <span className="farming-unsaved">Unsaved<\/span>\}/);
+  assert.match(tsx, /\{p\?\.dirty && <span className="farming-unsaved" role="status">Unsaved changes<\/span>\}/);
 });
 
 test("a run in progress: the page's refusal note as a warning banner; the controls and the main Save disabled as before", async () => {
-  const h = (await render())["customer, running"];
-  assert.match(h, /class="ds-alert ds-alert--warning" role="status"><svg[^>]*>.*?<\/svg>Smart Patrol is running - stop it to change these settings\./s);
-  for (const l of ["Combat", "HP potions", "Use jump attacks", "Use MP potions", "Use the combat skill"]) {
-    assert.match(h, new RegExp(`aria-label="${l}"[^>]*disabled=""|disabled=""[^>]*aria-label="${l}"`), l);
+  const c = await render();
+  for (const k of ["customer, running", "customer, enabled in this build, running"]) {
+    const h = c[k];
+    assert.match(h, /class="ds-alert ds-alert--warning" role="status"><svg[^>]*>.*?<\/svg>Smart Patrol is running - stop it to change these settings\./s, k);
+    for (const l of ["Combat", "HP potions", "Use jump attacks", "Use MP potions", "Use the combat skill"]) {
+      assert.match(h, new RegExp(`aria-label="${l}"[^>]*disabled=""|disabled=""[^>]*aria-label="${l}"`), `${k}: ${l}`);
+    }
+    assert.match(h, /<button[^>]*disabled=""[^>]*farming-save-button|<button[^>]*farming-save-button[^>]*disabled=""/, k);
   }
-  assert.match(h, /<button[^>]*disabled=""[^>]*farming-save-button|<button[^>]*farming-save-button[^>]*disabled=""/);
 });
 
 test("the emergency stop: the header's (shell); on the page only while it is ACTIVE, with Reset and the F12 sentence", async () => {
@@ -160,22 +292,24 @@ test("the emergency stop: the header's (shell); on the page only while it is ACT
   assert.match(text(on), /Reset emergency stop/);
 });
 
-test("nothing the page has no data or function for: no summary, timestamp, Start, statistics, bars, art or link", async () => {
+test("nothing the page has no data or function for: no summary, timestamp, Start, statistics, bars or art", async () => {
   for (const [k, h] of Object.entries(await render())) {
     const t = text(h);
-    assert.doesNotMatch(t, /Farming Summary|Current Setup|UPDATED|ago\b|Last saved|EXP|CPU|Engine:|Recognition:|System Status|Profile:|Open Keyboard Mapping/, k);
+    assert.doesNotMatch(t, /Farming Summary|Current Setup|UPDATED|ago\b|Last saved|EXP|CPU|Engine:|Recognition:|System Status|Profile:/, k);
     assert.doesNotMatch(h, />\s*(?:<svg[^]*?<\/svg>)?\s*(?:Start|Pause|Stop)\s*</, k);
     assert.doesNotMatch(h, /<img\b|<picture\b|url\(|<a\b|role="progressbar"/, k);
   }
 });
 
 test("the owner's values: declared once on .farming-page, used through var(--farm-*)", () => {
-  const css = readFileSync(new URL("../src/screens/farming/farming.css", import.meta.url), "utf8");
+  const css = src("../src/screens/farming/farming.css");
   for (const v of ["--farm-bg-dark: #08091f;", "--farm-panel-bg: #15132f;", "--farm-purple: #a855f7;", "--farm-text: #f5f2ff;",
-    "--farm-divider: rgba(157, 126, 207, 0.19);", "--farm-hp: #ff518d;", "--farm-mp: #32bdff;", "--farm-warning: #edbc48;", "--farm-radius: 15px;"]) {
+    "--farm-divider: rgba(157, 126, 207, 0.19);", "--farm-hp: #ff518d;", "--farm-mp: #32bdff;", "--farm-warning: #edbc48;", "--farm-radius: 15px;",
+    "--farm-fs-page-title: 30px;"]) {
     assert.equal(css.split(v).length - 1, 1, v);
   }
   assert.match(css, /\.farming-panel \{[^}]*border-radius: var\(--farm-radius\);[^}]*background: var\(--farm-panel-fill\);[^}]*box-shadow: var\(--farm-panel-shadow\);/);
+  assert.match(css, /\.farming-page-title \{[^}]*font-size: var\(--farm-fs-page-title\);\s*font-weight: 750;/);
   assert.match(css, /@container farming \(max-width: 540px\)/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
   assert.doesNotMatch(css, /backdrop-filter|blur\(|@keyframes|animation:/);

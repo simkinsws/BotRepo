@@ -1,21 +1,31 @@
 /* Farming: where the bot farms (edges) and how it fights. Texts follow the Qt Farming page's own rules.
    0.1.6 Farming UI (owner specification FARMING_UI_SPEC_2026-12-13.md, reference owner_reference_2026-12-13.png): a
    design-system screen in its own DsScope with its own scoped stylesheet (./farming/farming.css, the owner's values as
-   --farm-* variables). Panels: Combat (left), Session and Potions (right), the Advanced settings accordion (collapsed by
-   default; no saved preference exists), the footer with the page's main Save. Presentation only: every command, value,
-   validation, save path and text is the one before. The persistence model is unchanged and the footer says it as it is:
-   the capability switches and the preset session lengths are saved at once (settings.set); Save combat settings saves the
-   combat skill, jump attack and MP potion settings (combat.save); a custom length has Set, the advanced values Save farm
-   settings. DOM order: Session, Potions, Combat, Advanced, footer (the desktop grid shows Combat on the left; the keys
-   wiring test pins the HP potion row before the attack key). */
+   --farm-* variables). The page draws its own title (FarmingFrame; the shell keeps the freshness pill and the Emergency
+   stop, App.tsx). Panels in reading, tab and one-column order: Combat, then Session and Potions (the desktop grid's right
+   column), the Advanced settings accordion (collapsed by default; no saved preference exists), the footer with the page's
+   main Save. Presentation only: every command, value, validation and save path is the one before. The persistence model
+   is unchanged and the footer says it as it is: the Combat, HP potion and advanced switches and the preset session lengths
+   are saved at once (settings.set); Save combat settings saves the combat skill, jump attack and MP potion settings
+   (combat.save); a custom length has Set, the advanced values Save farm settings - each edit that waits for its button
+   shows "Unsaved" beside it.
+   Round 2 (independent visual review 2026-12-13, M1-M7): the page header; an (i) with the design system's tooltip beside
+   each field label (hover and keyboard focus; the texts are DRAFTS for the owner); a real "Open Keyboard Mapping" link
+   through the app's own page change (`openKeyboard`, App.tsx -> Screen); one-line descriptions with the app's longer
+   explanations in the tooltips (warnings, problems and "not enabled" stay visible); a capability that is not enabled in
+   this build is shown disabled and off with "Not enabled in this build" (M6 with the owner's correction: a CURRENT build
+   restriction, not the release scope; only the capability's own state the app sends decides - its "not used" text from
+   combat_config's skill / jump / MP live state - never a release or test-build check, so an approved flip shows it
+   available with no UI change; the saved value is kept and sent back unchanged). */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useId, useState, type ReactNode } from "react";
 import {
-  ArrowLeftToLine, ArrowRightToLine, ChevronDown, Droplet, Eraser, Eye, FlaskConical, Footprints, Heart, Info, Keyboard,
-  MoveHorizontal, Save, Settings, Swords, Timer, TrainTrack, TriangleAlert, type LucideIcon,
+  ArrowLeftToLine, ArrowRight, ArrowRightToLine, ChevronDown, Compass, Crosshair, Droplet, Eraser, Eye, FlaskConical, Footprints,
+  Heart, Info, Keyboard, MoveHorizontal, Save, Settings, Swords, Timer, TrainTrack, TriangleAlert, type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { tip } from "@/components/ui/ds-context";
 import { DsScope } from "@/components/ui/ds-scope";
 import { AlertBanner } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
@@ -42,12 +52,74 @@ import "./farming/farming.css";
 /* A switch's state word, from its actual (or edited) state - the reference's "Enabled" */
 const stateWord = (on: boolean) => (on ? "Enabled" : "Disabled");
 
+/* M6: a capability not enabled in this build, from the capability's OWN state as the app sends it: msbot/combat_config.py
+   ends its texts with NOT_USED_YET (the saved skill's status), JUMP_NOT_USED (the jump attack line) and MP_NOT_USED (the
+   MP potion line) exactly while skill_live() / jump_live() / mp_live() are false; when one turns true the app sends
+   other words and the switch is available again, with no change here. farming-ui.test.ts checks the app still says them.
+   The combat skill's state arrives only with a saved skill (the choices carry none): with none saved the switch is
+   disabled while "None" is chosen, and a skill picked but not yet saved shows its edited state until the Save. */
+export const NOT_USED = {
+  skill: "This version does not use the combat skill yet.",
+  jump: "This version does not use jump attacks yet.",
+  mp: "MP potions are not used in this version.",
+};
+/* combat_config USED_TEXT's ending: the saved skill is used by a run (its short line on the page) */
+export const SKILL_USED = "it uses this skill while MP allows; otherwise your Attack key.";
+/* DRAFT texts (owner approval at visual acceptance): the current build only, never the release scope */
+export const NOT_ENABLED = "Not enabled in this build";
+const NOT_ENABLED_TIP = "This capability is still being tested and is not enabled in this build.";
+interface Inert { skill: boolean; jump: boolean; mp: boolean }
+function inertOf(cs: CombatSkill): Inert {
+  return {
+    skill: cs.text.includes(NOT_USED.skill),
+    jump: cs.jumpAttacks !== null && cs.jumpText.startsWith(NOT_USED.jump),
+    mp: cs.mpPotions !== null && cs.mpText.endsWith(NOT_USED.mp),
+  };
+}
+/* a combat setting's (i): what it does, then either the save note or "not enabled", then the app's own line */
+const SAVE_NOTE = "The change is kept after Save combat settings.";
+const capTip = (what: string, inert: boolean, app?: string | null) => [what, inert ? NOT_ENABLED_TIP : SAVE_NOTE, app].filter(Boolean).join(" ");
+/* the app's line without its "not used" sentence, where the switch already says "Not enabled in this build" (the whole
+   line stays in the (i)) */
+const drop = (line: string, sentence: string) => line.replace(sentence, "").replace(/\s{2,}/g, " ").trim();
+/* "a", "a and b", "a, b and c" */
+const listed = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+
+/* M2: the (i) beside a field label - the design system's tooltip (hover and keyboard focus, tip()); the texts are
+   DRAFTS for the owner's approval at visual acceptance */
+function InfoTip({ label, text }: { label: string; text: string }) {
+  return <span className="farming-info" tabIndex={0} role="img" aria-label={`${label}: ${text}`} {...tip(text)}><Info aria-hidden="true" /></span>;
+}
+function FieldLabel({ text, info }: { text: string; info: string }) {
+  return <span className="farming-label"><span className="farming-field-label">{text}</span><InfoTip label={text} text={info} /></span>;
+}
+const TIP = {
+  skill: "The attack skill the bot may use in combat. Only skills that are on a key in Keyboard Mapping are listed.",
+  useSkill: "Switches the chosen skill on or off.",
+  level: (name: string) => `Your character's ${name} level, used to estimate the skill's range.`,
+  range: "How far the skill reaches, estimated from its level. It is not measured in the game.",
+  jump: "Attacking while jumping, where the platform leaves room.",
+  attackKey: "Your basic attack key. Change it in Keyboard Mapping.",
+  duration: "A run stops by itself after this time. A preset is saved at once; a custom length is saved with Set.",
+  hp: "Drinks your HP potion when HP falls below the level. The key and the level are set in Keyboard Mapping.",
+  mp: "Drinks your MP potion when MP falls below the level, while HP potions are on. The key is set in Keyboard Mapping, the level in the map's settings.",
+  attackRange: "Set automatically for the basic attack.",
+  attackRangeDev: "How close a monster must be for a basic attack, in pixels.",
+  tolerance: "How far above or below your character's feet a monster may stand and still count as on your level, in pixels.",
+  caps: {
+    sp_native: "Finds monsters on screen faster, with the same results.",
+    sp_stand_jump_grab: "Lets your character jump to grab ropes and ladders that start above its reach.",
+    sp_located_walk: "Lets your character keep walking along its platform for a moment while scenery hides it.",
+  } as Record<string, string>,
+};
+const withApp = (draft: string, app: string | null | undefined) => (app ? `${draft} ${app}` : draft);
+
 /* Combat values: the same settings the Qt Farming page edits (SettingsModel -> bound widgets); Save = farm.save. INV-79
    (owner decision, 0.1.6 C1): in customer builds the attack range is read-only "Range: automatic" - Smart Patrol's basic
    attack keeps its built-in range, the saved value is left untouched and never sent; development builds keep the number
    box. Farming UI: in the Advanced settings; its values live in FarmingBody (useFarmDraft), so a combat save (which
-   reloads the combat form) never discards an unsaved tolerance. */
-function CombatForm({ d, release, cs, draft }: { d: any; release?: boolean; cs: CombatSkill | null; draft: FarmDraft }) {
+   reloads the combat form) never discards an unsaved tolerance; M7: "Unsaved" while they differ from the saved ones. */
+function CombatForm({ d, release, cs, draft, dirty }: { d: any; release?: boolean; cs: CombatSkill | null; draft: FarmDraft; dirty: boolean }) {
   const { range, setRange, tol, setTol, msg, setMsg } = draft;
   const apply = async () => {
     for (const [name, v, cur] of [...(release ? [] : [["attack_range_px", range, d.combat.attack_range_px]]),
@@ -60,37 +132,59 @@ function CombatForm({ d, release, cs, draft }: { d: any; release?: boolean; cs: 
   return (
     <div className="farming-rows">
       {release
-        ? <div className="farming-setting-row"><div className="farming-setting-text"><span className="farming-field-label">Attack range</span></div>
+        ? <div className="farming-setting-row"><div className="farming-setting-text"><FieldLabel text="Attack range" info={TIP.attackRange} /></div>
           <div className="farming-setting-control farming-setting-control--text"><span className="farming-value">{RANGE_AUTOMATIC}</span>
             <span className="farming-help-text">{basicRangeNote(cs)}</span></div></div>
-        : <label className="farming-setting-row"><span className="farming-field-label">Attack range (px)</span>
-          <Input type="number" min={5} max={600} className="farming-number" value={range} onChange={(e) => setRange(Math.round(Number(e.target.value)))} /></label>}
-      <label className="farming-setting-row"><span className="farming-field-label">Platform tolerance (px)</span>
-        <Input type="number" min={0} max={100} className="farming-number" value={tol} onChange={(e) => setTol(Math.round(Number(e.target.value)))} /></label>
+        : <div className="farming-setting-row"><FieldLabel text="Attack range (px)" info={TIP.attackRangeDev} />
+          <Input type="number" min={5} max={600} aria-label="Attack range (px)" className="farming-number" value={range} onChange={(e) => setRange(Math.round(Number(e.target.value)))} /></div>}
+      <div className="farming-setting-row"><FieldLabel text="Platform tolerance (px)" info={TIP.tolerance} />
+        <Input type="number" min={0} max={100} aria-label="Platform tolerance (px)" className="farming-number" value={tol} onChange={(e) => setTol(Math.round(Number(e.target.value)))} /></div>
       <div className="farming-actions"><Button onClick={apply}><Save />Save farm settings</Button>
+        {dirty && <span className="farming-unsaved" role="status">Unsaved</span>}
         <ReplyNote r={msg} className="farming-reply" /></div>
     </div>
   );
 }
 
-/* What the Combat skill control puts on the page (Farming UI): its rows in the Combat panel, the MP potion switch and level
-   in the Potions panel (`controls` beside the label, `details` under them), its Save in the footer. `dirty`: the edited
-   values differ from the saved ones (the app's payload). */
-interface CombatParts { skill: ReactNode; jump: ReactNode | null; mp: { controls: ReactNode; details: ReactNode } | null; mpOn: boolean;
+/* What the Combat skill control puts on the page (Farming UI): its rows in the Combat panel, the MP potion switch (beside
+   the MP potions label) and its lines (under it) in the Potions panel, its Save in the footer. `dirty`: the edited values
+   differ from the saved ones (the app's payload). */
+interface CombatParts { skill: ReactNode; jump: ReactNode | null; mp: { toggle: ReactNode; details: ReactNode; tip: string } | null; mpOn: boolean;
   dirty: boolean; save: ReactNode }
+
+/* The MP potion's key as the app sends it (combat_config.page "mp_potion": state "ok" = exactly one key the bot can
+   press, "keys" its name, "name" the item) for a keycap, and the app's line after its "<item> on key <key>." opening.
+   null: no single key, or a line that does not open so - the whole line is shown as before. */
+function mpKeyParts(raw: unknown, text: string): { key: string; rest: string } | null {
+  if (!raw || typeof raw !== "object") return null;
+  const m = raw as { state?: unknown; keys?: unknown; name?: unknown };
+  if (m.state !== "ok" || !Array.isArray(m.keys) || m.keys.length !== 1 || typeof m.keys[0] !== "string" || typeof m.name !== "string") return null;
+  const lead = `${m.name} on key ${m.keys[0]}.`;
+  return text.startsWith(lead) ? { key: m.keys[0], rest: text.slice(lead.length).trim() } : null;
+}
+
+/* A switch with its state word; a capability not enabled in this build (M6): disabled, off, "Not enabled in this build" */
+function Toggle({ label, on, disabled, inert, onChange }: { label: string; on: boolean; disabled: boolean; inert: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <span className="farming-toggle">
+      <Switch className="farming-switch" checked={!inert && on} disabled={disabled || inert} aria-label={label} onCheckedChange={(v) => onChange(v === true)} />
+      {inert ? <span className="farming-state farming-state--unavailable">{NOT_ENABLED}</span> : <span className="farming-state">{stateWord(on)}</span>}
+    </span>
+  );
+}
 
 /* 0.1.6 C1: the "Combat skill" control - a skill the app offers (an attack skill of the combat profile that is on a key
    in Keyboard Mapping), on / off, the passive level when the skill has one, and the resulting range with the source label
-   the app sends. Save = combat.save; the app writes combat.json and reads it back ("Saved" only then). Nothing here makes
-   the bot press the skill: this version does not use it. Existing components only (Choice, Switch, Button, ReplyNote).
-   `msg`: the Save answer, held by CombatSkillSection so it outlives the form's reset.
+   the app sends. Save = combat.save; the app writes combat.json and reads it back ("Saved" only then). Existing
+   components only (Choice, Switch, Button, ReplyNote). `msg`: the Save answer, held by CombatSkillSection so it outlives
+   the form's reset.
    0.1.6 settings: the jump attack switch (one, on by default) and the MP potion switch, with the app's own lines for the
-   SAVED setting (what a run does with them now: "not used in this version" unless an app run may use them); ONE Save
-   sends everything (combatSaveArgs). `mpPotion`: the Smart Patrol map's potion data (its MP potion level).
+   SAVED setting; ONE Save sends everything (combatSaveArgs). `mpPotion`: the Smart Patrol map's potion data (its MP potion
+   level); `mpRaw`: the app's MP potion lookup (its key, for the keycap).
    Farming UI: the form builds its parts and `layout` places them on the page (the reset by key reloads only the parts;
    the page's other edited values are held above it, in FarmingBody). */
-function CombatSkillForm({ cs, running, msg, setMsg, mpPotion, layout }: { cs: CombatSkill; running: boolean; msg: Reply | null;
-  setMsg: (r: Reply) => void; mpPotion: SpPotion | null; layout: (p: CombatParts | null) => ReactNode }) {
+function CombatSkillForm({ cs, running, msg, setMsg, mpPotion, mpRaw, layout }: { cs: CombatSkill; running: boolean; msg: Reply | null;
+  setMsg: (r: Reply) => void; mpPotion: SpPotion | null; mpRaw: unknown; layout: (p: CombatParts | null) => ReactNode }) {
   const first = cs.skill && cs.choices.some((c) => c.id === cs.skill) ? cs.skill : NO_SKILL;
   const [skill, setSkill] = useState<string>(first);
   const [on, setOn] = useState<boolean>(cs.enabled);
@@ -101,78 +195,79 @@ function CombatSkillForm({ cs, running, msg, setMsg, mpPotion, layout }: { cs: C
   const range = rangeFor(choice, level);
   const line = skillLine(cs);
   const none = skill === NO_SKILL;
+  const inert = inertOf(cs);
   const dirty = skill !== first || on !== cs.enabled || level !== cs.passiveLevel || jump !== (cs.jumpAttacks === true) || mp !== (cs.mpPotions === true);
   const save = async () => {
     const r = await send("combat.save", combatSaveArgs(cs, skill, on, level, jump, mp));
     setMsg({ ...r, detail: saveReplyText(r.ok, r.detail) });
   };
-  /* the skill (the reference's "Primary Skill") and its on / off switch on two rows; the app's line under the skill,
-     across the panel (DOM: label, control, line) */
+  /* the line under the skill: the app's line whenever it says something the user must see (a problem, nothing chosen,
+     switched off); a saved skill the build uses gets one line, and one not enabled in this build its line without the
+     "not used" sentence (the switch says it) - the app's whole line is then in the (i) */
+  const used = !line.warn && !!cs.skill && cs.enabled && line.text === cs.text && cs.text.endsWith(SKILL_USED);
+  const shown = used ? "Used in combat while MP allows; otherwise your Attack key." : inert.skill ? drop(line.text, NOT_USED.skill) : line.text;
   const skillRows = (<>
     <div className="farming-setting-row farming-setting-row--wide">
-      <span className="farming-field-label">Combat skill</span>
+      <FieldLabel text="Combat skill" info={withApp(TIP.skill, shown !== line.text ? line.text : null)} />
       <div className="farming-setting-control">
         <Choice label="Combat skill" value={skill} options={skillOptions(cs)} disabled={running} className="farming-select"
           onChange={(v) => { setSkill(v); if (v === NO_SKILL) setOn(false); }} /></div>
-      <div className={line.warn ? "text-[12.5px] text-warning" : "farming-setting-description"}>{line.text}</div>
+      <div className={line.warn ? "text-[12.5px] text-warning" : "farming-setting-description"}>{shown}</div>
       {cs.profileNote && <div className="text-[12.5px] text-warning">{cs.profileNote}</div>}
     </div>
     <div className="farming-setting-row">
-      <span className="farming-field-label">Use the combat skill</span>
-      <div className="farming-setting-control"><span className="farming-toggle"><Switch className="farming-switch" checked={!none && on}
-        disabled={running || none} aria-label="Use the combat skill" onCheckedChange={(v) => setOn(v === true)} />
-        <span className="farming-state">{stateWord(!none && on)}</span></span></div>
+      <FieldLabel text="Use the combat skill" info={capTip(TIP.useSkill, inert.skill)} />
+      <div className="farming-setting-control"><Toggle label="Use the combat skill" on={!none && on} disabled={running || none} inert={inert.skill}
+        onChange={setOn} /></div>
     </div>
     {choice?.passive && <div className="farming-setting-row">
-      <div className="farming-setting-text"><span className="farming-field-label">{choice.passive.name} level</span>
+      <div className="farming-setting-text"><FieldLabel text={`${choice.passive.name} level`} info={TIP.level(choice.passive.name)} />
         <div className="farming-setting-description">Your character's current {choice.passive.name} level.</div></div>
       <div className="farming-setting-control">
         <Choice label={`${choice.passive.name} level`} value={level == null ? LEVEL_UNSET : String(level)} options={levelOptions(choice)}
           disabled={running} className="farming-select" onChange={(v) => setLevel(v === LEVEL_UNSET ? null : Number(v))} /></div>
     </div>}
     {range && <div className="farming-setting-row">
-      <div className="farming-setting-text"><span className="farming-field-label">Skill range</span></div>
+      <div className="farming-setting-text"><FieldLabel text="Skill range" info={TIP.range} /></div>
       <div className="farming-setting-control farming-setting-control--text"><span className="farming-value">{range.text}</span>
         {range.note && <span className="farming-help-text">{range.note}</span>}</div>
     </div>}
   </>);
-  /* the switch keeps its visible words ("Use jump attacks", "Use MP potions"); the state word follows. DOM order: label,
-     switch, the app's line, state (the grid puts the state beside the switch) */
+  /* the switch's name is its aria-label; the visible words beside it are its state (DOM: label, switch, state, line) */
   const jumpRow = cs.jumpAttacks === null ? null : (
     <div className="farming-setting-row farming-setting-row--switch">
-      <span className="farming-field-label">Jump attacks</span>
-      <span className="farming-toggle">
-        <Switch className="farming-switch" checked={jump} disabled={running} aria-label="Use jump attacks" onCheckedChange={(v) => setJump(v === true)} />
-        <span className="farming-switch-label">Use jump attacks</span></span>
-      {cs.jumpText && <div className="farming-setting-description">{cs.jumpText}</div>}
-      <span className="farming-state">{stateWord(jump)}</span>
+      <FieldLabel text="Jump attacks" info={capTip(TIP.jump, inert.jump, cs.jumpText)} />
+      <Toggle label="Use jump attacks" on={jump} disabled={running} inert={inert.jump} onChange={setJump} />
+      <div className="farming-setting-description">Attack while jumping where the platform leaves room.</div>
     </div>);
+  const key = mpKeyParts(mpRaw, cs.mpText);
+  const mpLine = inert.mp ? drop(cs.mpText, NOT_USED.mp) : cs.mpText;
   const mpRow = cs.mpPotions === null ? null : {
-    controls: <>
-      <span className="farming-toggle"><Switch className="farming-switch" checked={mp} disabled={running} aria-label="Use MP potions"
-        onCheckedChange={(v) => setMp(v === true)} /><span className="farming-switch-label">Use MP potions</span>
-        <span className="farming-state">{stateWord(mp)}</span></span>
-      <span className="farming-potion-key"><span className="farming-help-text">MP potion level</span>
-        <span className="farming-value">{mpLevelText(mpPotion)}</span></span>
-    </>,
+    tip: capTip(TIP.mp, inert.mp, cs.mpText),
+    toggle: <Toggle label="Use MP potions" on={mp} disabled={running} inert={inert.mp} onChange={setMp} />,
     details: <>
+      {key
+        ? <span className="farming-potion-key"><span className="farming-help-text">MP potion key</span><span className="farming-keycap">{key.key}</span>
+          <span className="farming-value">{mpLevelText(mpPotion)}</span></span>
+        : <span className="farming-potion-key"><span className="farming-help-text">MP potion level</span><span className="farming-value">{mpLevelText(mpPotion)}</span></span>}
       {mpPotion && mpPotion.mpPct != null && <div className="farming-help-text">For {mpPotion.label} (its map settings).</div>}
-      {cs.mpText && <div className="farming-setting-description">{cs.mpText}</div>}
+      {/* without the keycap the app's line names the key or the problem: shown; with it, the rest is in the (i) */}
+      {!key && mpLine && <div className="farming-setting-description">{mpLine}</div>}
     </>,
   };
   return <>{layout({
-    skill: skillRows, jump: jumpRow, mp: mpRow, mpOn: mp, dirty,
+    skill: skillRows, jump: jumpRow, mp: mpRow, mpOn: mp && !inert.mp, dirty,
     save: <><ReplyNote r={msg} className="farming-reply" /><Button variant="primary" className="farming-save-button" disabled={running} onClick={save}><Save />Save combat settings</Button></>,
   })}</>;
 }
 
 /* The Combat skill control with its Save answer: a saved setting arrives as a new payload and resets the form to the
    app's values (key), while the answer ("Saved") stays here and remains visible. */
-function CombatSkillSection({ cs, running, mpPotion, layout }: { cs: CombatSkill; running: boolean; mpPotion: SpPotion | null;
+function CombatSkillSection({ cs, running, mpPotion, mpRaw, layout }: { cs: CombatSkill; running: boolean; mpPotion: SpPotion | null; mpRaw: unknown;
   layout: (p: CombatParts | null) => ReactNode }) {
   const [msg, setMsg] = useLatestMsg();
   return <CombatSkillForm key={`${cs.skill}|${cs.enabled}|${cs.passiveLevel}|${cs.jumpAttacks}|${cs.mpPotions}|${cs.choices.map((c) => c.label).join(",")}`}
-    cs={cs} running={running} mpPotion={mpPotion} layout={layout} msg={msg} setMsg={setMsg} />;
+    cs={cs} running={running} mpPotion={mpPotion} mpRaw={mpRaw} layout={layout} msg={msg} setMsg={setMsg} />;
 }
 
 /* F-13 completion: the Smart Patrol session settings (settings.set sp_*). Every change is refused while a run is active;
@@ -245,8 +340,8 @@ function hpParts(p: SpPotion): { key: string; level: string } | null {
   return p.key ? { key: keyText(p.key), level: `below ${p.pct} % HP` } : null;
 }
 
-function FarmingBody({ d, release, sp, cs, ready }: { d: any; release?: boolean; sp: SpSettings | null; cs: CombatSkill | null;
-  ready: Record<string, CapReadiness> | null }) {
+function FarmingBody({ d, release, sp, cs, ready, openKeyboard }: { d: any; release?: boolean; sp: SpSettings | null; cs: CombatSkill | null;
+  ready: Record<string, CapReadiness> | null; openKeyboard?: () => void }) {
   const f = (v: number | null) => (v == null ? "not set" : v.toFixed(1));
   const draft = useSpDraft(sp);
   const farm = useFarmDraft(d);
@@ -269,6 +364,9 @@ function FarmingBody({ d, release, sp, cs, ready }: { d: any; release?: boolean;
     if (v === CUSTOM_MINUTES) return;
     draft.setMinutes(v); draft.setMsg(await send("settings.set", { name: "sp_minutes", value: Number(v) }));
   };
+  /* M7: the edits that wait for their own button (the saved values are the app's) */
+  const minutesDirty = !!sp && draft.length === CUSTOM_MINUTES && draft.minutes.trim() !== String(sp.minutes);
+  const farmDirty = farm.tol !== d.combat.platform_tol_px || (!release && farm.range !== d.combat.attack_range_px);
   const combat = cap("sp_combat"), hp = cap("sp_hp_potions");
   const advancedCaps = ["sp_native", "sp_stand_jump_grab", "sp_located_walk"].map(cap).filter((c): c is SpCapability => !!c);
   const potion = sp ? potionRow(sp.potion) : null;
@@ -276,24 +374,48 @@ function FarmingBody({ d, release, sp, cs, ready }: { d: any; release?: boolean;
 
   const place = (p: CombatParts | null) => {
     const potions = !!sp || !!p?.mp;
-    const info = [sp ? "The Combat, HP potion and advanced switches and the preset session lengths are saved at once." : "",
-      p ? "The combat skill, jump attack and MP potion settings are kept only after you save them." : ""].filter(Boolean).join(" ");
+    /* the real persistence model, for the parts this page shows */
+    const waits = p ? listed(["skill", ...(p.jump ? ["jump attack"] : []), ...(p.mp ? ["MP potion"] : [])]) : "";
+    const info = [sp ? "Combat, HP potion and advanced switches save at once." : "",
+      waits ? `${waits[0].toUpperCase()}${waits.slice(1)} changes are kept only after you save them.` : ""].filter(Boolean).join(" ");
     return (<>
       <div className="farming-grid" data-right={potions ? undefined : "none"}>
+        <section className="farming-panel farming-combat-panel">
+          <div className="farming-panel-header"><h2 className="farming-panel-heading"><Swords aria-hidden="true" />Combat</h2>
+            {combat && <CapSwitch c={combat} off={off} onSet={setCap} />}</div>
+          <div className="farming-panel-body">
+            {combat && capDetail(combat, ready)}
+            {p?.skill}
+            {p?.jump}
+            <div className="farming-setting-row farming-setting-row--key">
+              <FieldLabel text="Attack key" info={TIP.attackKey} />
+              <span className={atk.warn ? "text-warning" : "farming-keycap"}>{atk.text}</span>
+              {!atk.warn && <div className="farming-setting-description">The basic attack key saved in Keyboard Mapping.</div>}
+            </div>
+            {/* M3: the app's own page change (App.tsx); without it (a page rendered alone) the plain hint, never a dead link */}
+            <div className="farming-link-row">
+              {openKeyboard
+                ? <button type="button" className="farming-link" onClick={openKeyboard}><Keyboard className="farming-hint-icon" aria-hidden="true" />
+                  <span className="farming-link__text">Open Keyboard Mapping</span><ArrowRight className="farming-link__arrow" aria-hidden="true" /></button>
+                : <span className="farming-key-hint"><Keyboard className="farming-hint-icon" aria-hidden="true" />{EDIT_HINT}</span>}
+            </div>
+          </div>
+        </section>
         {potions && <div className="farming-right-column">
           {sp && <section className="farming-panel farming-session-panel">
             <div className="farming-panel-header"><h2 className="farming-panel-heading"><Timer aria-hidden="true" />Session</h2></div>
             <div className="farming-panel-body">
               <div className="farming-setting-row">
-                <div className="farming-setting-text"><span className="farming-field-label">Session duration</span>
+                <div className="farming-setting-text"><FieldLabel text="Session duration" info={TIP.duration} />
                   <div className="farming-setting-description">How long a Smart Patrol run lasts.</div></div>
                 <div className="farming-setting-control farming-setting-control--stack">
                   <Choice label="Session duration" value={draft.length} options={durationOptions(sp)} disabled={off} className="farming-select" onChange={chooseLength} />
-                  {draft.length === CUSTOM_MINUTES && <label className="farming-minutes">
+                  {draft.length === CUSTOM_MINUTES && <span className="farming-minutes-row"><label className="farming-minutes">
                     <Input type="number" min={sp.minMinutes} max={sp.maxMinutes} step={1} disabled={off} aria-label="Session duration in minutes"
                       className="farming-number" value={draft.minutes} onChange={(e) => draft.setMinutes(e.target.value)} />
                     <span className="farming-minutes__unit">minutes</span>
-                    <Button disabled={off} onClick={saveMinutes}><Save />Set</Button></label>}
+                    <Button disabled={off} onClick={saveMinutes}><Save />Set</Button></label>
+                    {minutesDirty && <span className="farming-unsaved" role="status">Unsaved</span>}</span>}
                   <ReplyNote r={draft.msg} className="farming-reply" />
                 </div>
               </div>
@@ -304,24 +426,24 @@ function FarmingBody({ d, release, sp, cs, ready }: { d: any; release?: boolean;
             <div className="farming-panel-body farming-potions">
               {sp && <div className="farming-potion-row farming-potion-row--hp">
                 <Heart className="farming-hp-icon" aria-hidden="true" />
-                <div className="farming-setting-text"><span className="farming-field-label">{hp ? capLabel(hp) : "HP potions"}</span></div>
+                <div className="farming-setting-text"><FieldLabel text={hp ? capLabel(hp) : "HP potions"} info={TIP.hp} /></div>
                 {hp && <CapSwitch c={hp} off={off} onSet={setCap} />}
-                {sp.potion && potion && <span className="farming-potion-key"><span className="farming-help-text">HP potion key</span>
-                  {hpKey ? <><span className="farming-keycap">{hpKey.key}</span><span className="farming-value">{hpKey.level}</span></>
-                    : <span className="farming-value">{potion.text}</span>}</span>}
                 <div className="farming-potion-row__details">
-                  {sp.potion && potion && <div className="farming-help-text farming-hint-line"><Keyboard className="farming-hint-icon" aria-hidden="true" />{EDIT_HINT}</div>}
+                  {sp.potion && potion && <span className="farming-potion-key"><span className="farming-help-text">HP potion key</span>
+                    {hpKey ? <><span className="farming-keycap">{hpKey.key}</span><span className="farming-value">{hpKey.level}</span></>
+                      : <span className="farming-value">{potion.text}</span>}</span>}
                   {sp.potion && <div className="farming-help-text">For {sp.potion.label} ({sp.potion.source}).</div>}
                   {hp && capDetail(hp, ready)}
                 </div>
               </div>}
               <div className="farming-potion-row farming-potion-row--mp">
                 <Droplet className="farming-mp-icon" aria-hidden="true" />
-                <div className="farming-setting-text"><span className="farming-field-label">MP potions</span></div>
-                {p?.mp?.controls}
+                <div className="farming-setting-text"><FieldLabel text="MP potions" info={p?.mp ? p.mp.tip : TIP.mp} /></div>
+                {p?.mp?.toggle}
                 <div className="farming-potion-row__details">
                   {p?.mp?.details}
-                  {sp && <div className="farming-help-text">{sp.mp}</div>}
+                  {/* the Smart Patrol line only where the combat settings show no MP row (never the same fact twice) */}
+                  {!p?.mp && sp && <div className="farming-setting-description">{sp.mp}</div>}
                 </div>
               </div>
               {p && p.mp && p.mpOn && hp && !hp.on && <div className="farming-warning" role="status">
@@ -329,44 +451,30 @@ function FarmingBody({ d, release, sp, cs, ready }: { d: any; release?: boolean;
             </div>
           </section>
         </div>}
-        <section className="farming-panel farming-combat-panel">
-          <div className="farming-panel-header"><h2 className="farming-panel-heading"><Swords aria-hidden="true" />Combat</h2>
-            {combat && <CapSwitch c={combat} off={off} onSet={setCap} />}</div>
-          <div className="farming-panel-body">
-            {combat && capDetail(combat, ready)}
-            {p?.skill}
-            {p?.jump}
-            <div className="farming-setting-row farming-setting-row--key">
-              <span className="farming-field-label">Attack key</span>
-              <span className={atk.warn ? "text-warning" : "farming-keycap"}>{atk.text}</span>
-              <span className="farming-key-hint"><Keyboard className="farming-hint-icon" aria-hidden="true" />{EDIT_HINT}</span>
-              {!atk.warn && <div className="farming-setting-description">The basic attack key saved in Keyboard Mapping.</div>}
-            </div>
-          </div>
-        </section>
       </div>
       <section className="farming-advanced">
         <button type="button" className="farming-advanced-trigger" aria-expanded={advanced} aria-controls={advId} onClick={() => setAdvanced((v) => !v)}>
           <Settings className="farming-advanced-trigger__icon" aria-hidden="true" />
           <span className="farming-advanced-trigger__text"><span className="farming-section-title">Advanced settings</span>
             <span className="farming-setting-description">Platform tolerance, recognition, ropes &amp; ladders, and other advanced options.</span></span>
+          {farmDirty && <span className="farming-unsaved">Unsaved</span>}
           <ChevronDown className="farming-advanced-trigger__chevron" aria-hidden="true" />
         </button>
         <div id={advId} className="farming-advanced-body" hidden={!advanced}>
           {advancedCaps.length > 0 && <div className="farming-panel farming-advanced-group">
-            <div className="farming-panel-header"><h3 className="farming-panel-heading farming-panel-heading--sub">Smart Patrol</h3></div>
+            <div className="farming-panel-header"><h3 className="farming-panel-heading farming-panel-heading--sub"><Compass aria-hidden="true" />Smart Patrol</h3></div>
             <div className="farming-panel-body">
               {advancedCaps.map((c) => { const Icon = CAP_ICONS[c.name]; return (
                 <div key={c.name} className="farming-setting-row">
                   <div className="farming-setting-text farming-setting-text--icon">{Icon && <Icon className="farming-cap-icon" aria-hidden="true" />}
-                    <span className="farming-field-label">{capLabel(c)}</span>{capDetail(c, ready)}</div>
+                    <FieldLabel text={capLabel(c)} info={TIP.caps[c.name] ?? capLabel(c)} />{capDetail(c, ready)}</div>
                   <div className="farming-setting-control"><CapSwitch c={c} off={off} onSet={setCap} /></div>
                 </div>); })}
             </div>
           </div>}
           <div className="farming-panel farming-advanced-group">
-            <div className="farming-panel-header"><h3 className="farming-panel-heading farming-panel-heading--sub">Basic attack</h3></div>
-            <div className="farming-panel-body"><CombatForm d={d} release={release} cs={cs} draft={farm} /></div>
+            <div className="farming-panel-header"><h3 className="farming-panel-heading farming-panel-heading--sub"><Crosshair aria-hidden="true" />Basic attack</h3></div>
+            <div className="farming-panel-body"><CombatForm d={d} release={release} cs={cs} draft={farm} dirty={farmDirty} /></div>
           </div>
         </div>
       </section>
@@ -413,19 +521,35 @@ function FarmingBody({ d, release, sp, cs, ready }: { d: any; release?: boolean;
       </div>
     </section>}
     {/* fails closed: without a readable run state the control is disabled (the app refuses a save during a run too) */}
-    {cs ? <CombatSkillSection cs={cs} running={sp ? sp.running : true} mpPotion={sp ? sp.potion : null} layout={place} /> : place(null)}
+    {cs ? <CombatSkillSection cs={cs} running={sp ? sp.running : true} mpPotion={sp ? sp.potion : null} mpRaw={d.combat_skill?.mp_potion} layout={place} /> : place(null)}
   </>);
 }
 
-export function FarmingScreen({ d, release }: { d: any; release?: boolean }) {
-  const sp = normalizeSmartPatrol(d.smart_patrol);
-  const cs = normalizeCombatSkill(d.combat_skill);
+/* M1: the page's frame - its own design-system scope, the owner's values and its title (the shell draws no title for
+   Farming, App.tsx; the freshness pill and the Emergency stop stay in the shell's header). Also around the "data not
+   available" note (screens/index.tsx), so the page never shows without its title. */
+export function FarmingFrame({ children }: { children: ReactNode }) {
   return (
     <DsScope className="farming-scope km-editor">
       <div className="farming-page" data-cat="farm-panel">
-        {sp ? <SpReadiness s={sp}>{(ready) => <FarmingBody d={d} release={release} sp={sp} cs={cs} ready={ready} />}</SpReadiness>
-          : <FarmingBody d={d} release={release} sp={null} cs={cs} ready={null} />}
+        <header className="farming-page-header">
+          <Swords className="farming-page-header__icon" aria-hidden="true" />
+          <div className="farming-page-header__text"><h1 className="farming-page-title">Farming</h1>
+            <p className="farming-page-subtitle">Configure your farming session.</p></div>
+        </header>
+        {children}
       </div>
     </DsScope>
+  );
+}
+
+export function FarmingScreen({ d, release, openKeyboard }: { d: any; release?: boolean; openKeyboard?: () => void }) {
+  const sp = normalizeSmartPatrol(d.smart_patrol);
+  const cs = normalizeCombatSkill(d.combat_skill);
+  return (
+    <FarmingFrame>
+      {sp ? <SpReadiness s={sp}>{(ready) => <FarmingBody d={d} release={release} sp={sp} cs={cs} ready={ready} openKeyboard={openKeyboard} />}</SpReadiness>
+        : <FarmingBody d={d} release={release} sp={null} cs={cs} ready={null} openKeyboard={openKeyboard} />}
+    </FarmingFrame>
   );
 }

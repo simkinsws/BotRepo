@@ -40,8 +40,10 @@ test("render: Farming shows the attack key and the HP potion read-only, with no 
   const { renderCases } = await import("./design-system/render.mjs");
   const c = (await renderCases(undefined, "../keyboard-mapping-wiring/cases.tsx")) as Record<string, string>;
   const ok = c["farming, character keys"];
-  assert.match(text(ok), /Attack key L Ctrl Edit in Keyboard Mapping \(sidebar\)/);
-  assert.match(text(ok), /HP potion key Delete below 50 % HP Edit in Keyboard Mapping \(sidebar\)/);
+  // 0.1.6 Farming UI round 2: the Keyboard Mapping hint is the Combat panel's last line (the link, or this hint where the
+  // page is rendered without the app's page change); the HP potion row no longer repeats it
+  assert.match(text(ok), /Attack key L Ctrl The basic attack key saved in Keyboard Mapping\. Edit in Keyboard Mapping \(sidebar\)/);
+  assert.match(text(ok), /HP potion key Delete below 50 % HP For FSoE/);
   assert.match(text(ok), /For FSoE \(100040000\) \(character keys\)\./);
   for (const h of [ok, c["farming, keys unreadable"], c["farming, no HP potion"]]) {
     assert.doesNotMatch(h, /<select/);
@@ -53,7 +55,7 @@ test("render: Farming shows the attack key and the HP potion read-only, with no 
   assert.doesNotMatch(text(bad), /Attack key (L Ctrl|ctrl|X)\b/);
   assert.match(text(bad), /the HP potion setting is not shown/);
   assert.doesNotMatch(text(bad), /HP potion key/);
-  assert.match(text(c["farming, no HP potion"]), /HP potion key No HP potion .*Attack key X /);
+  assert.match(text(c["farming, no HP potion"]), /Attack key X .*HP potion key No HP potion/);   // Combat first (round 2, M5)
 });
 
 test("render: Settings shows the keys in the Character card, not in Bot settings; the note on null", async () => {

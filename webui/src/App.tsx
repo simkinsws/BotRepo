@@ -98,6 +98,9 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
   // height instead of scrolling (spec 7), and its page ambient lights the main column in place of the shell's
   // (km-ambient-host, appShell.css)
   const keyboard = page === "keyboard";
+  // Farming draws its own title and description too (0.1.6 Farming UI, M1); the header keeps its freshness pill and
+  // Emergency stop
+  const ownTitle = keyboard || page === "farming";
   // the Dashboard: its title in the header, the page ambient behind it, its own dimming of stale cards (never of its
   // control area), and its one Emergency stop at the bottom of its page instead of the header's
   const dashboard = !screen;
@@ -138,11 +141,11 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
             Emergency stop and F12 notice stay visible and clickable */}
         <div className="app-shell__header" data-estop-zone="">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-            {!keyboard && <h1 className="app-shell__header-title">{screen ? screen.title : DASHBOARD_TITLE}</h1>}
+            {!ownTitle && <h1 className="app-shell__header-title">{screen ? screen.title : DASHBOARD_TITLE}</h1>}
             {fresh && <FreshPill f={fresh} />}
             <div className="ml-auto">{dashboard ? <F12Hint /> : <EstopBar latched={latched} />}</div>
           </div>
-          {!keyboard && <div className="app-shell__header-subtitle">{screen ? screen.subtitle : DASHBOARD_SUBTITLE}</div>}
+          {!ownTitle && <div className="app-shell__header-subtitle">{screen ? screen.subtitle : DASHBOARD_SUBTITLE}</div>}
           {stale && <StaleBanner text={stale} />}
         </div>
         {/* the one scrolling region of a screen; the screens keep the legacy text colour they inherited before. The
@@ -152,7 +155,7 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
           <div className={cn("app-shell__body", stale && !dashboard && "opacity-45 grayscale")}>
             {screen && isScreen(page) ? (
               <div className={cn("app-shell__page mx-auto flex max-w-[1400px] flex-col gap-3 px-3 pb-3 min-[1100px]:px-5 min-[1100px]:pb-5", !keyboard && "pt-3")}>
-                <Screen k={page} pages={pages} nearby={model.tiles.find((t) => t.key === "monsters")?.value ?? null} lab={lab} changeMap={changeMap} release={release}
+                <Screen k={page} pages={pages} nearby={model.tiles.find((t) => t.key === "monsters")?.value ?? null} lab={lab} changeMap={changeMap} release={release} go={setPage}
                   preview={<MapPreviewCard info={snap.map_preview} data={mapData} height={190} />}
                   bridge={[["Status updates", `#${snap.seq}`], ["Freshness", fresh ? fresh.kind : "-"],
                     ["Game picture age", snap.age_ms != null ? `${snap.age_ms} ms` : "-"], ["Last update", `${Math.round(silentMs / 100) / 10} s ago`]]} />

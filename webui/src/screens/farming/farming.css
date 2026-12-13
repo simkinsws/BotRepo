@@ -51,7 +51,12 @@
   --farm-header-border-color: rgba(161, 116, 218, 0.18);
   --farm-header-shadow: inset 0 1px 0 rgba(225, 190, 255, 0.12);
   --farm-heading-icon: #c497f6;
-  /* typography (spec 5, 13) */
+  /* NOT an owner value (round 2, reported in the README): spec 4 asks for "a restrained purple glow" on the header's
+     crossed swords without giving one; the review's suggestion - the heading icon colour at a low alpha */
+  --farm-title-icon-glow: drop-shadow(0 0 6px rgba(196, 151, 246, 0.35));
+  /* typography (spec 4, 5, 13) */
+  --farm-fs-page-title: 30px;
+  --farm-fs-page-title-compact: 25px;
   --farm-fs-heading: 22px;
   --farm-fs-heading-compact: 19px;
   --farm-fs-label: 16px;
@@ -145,20 +150,47 @@
   color: var(--farm-text);
   background: var(--farm-page-bg);
 }
+/* the page header (spec 4): the crossed swords with a restrained glow, the title, the subtitle; the freshness pill and
+   the Emergency stop / F12 notice stay in the shell's header (App.tsx) */
+.farming-page-header {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-width: 0;
+}
+.farming-page-header__icon {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  color: var(--farm-heading-icon);
+  filter: var(--farm-title-icon-glow);
+}
+.farming-page-header__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.farming-page-title {
+  margin: 0;
+  color: var(--farm-text);
+  font-size: var(--farm-fs-page-title);
+  font-weight: 750;
+  letter-spacing: -0.6px;
+  line-height: 1.15;
+}
+.farming-page-subtitle {
+  margin: 0;
+  color: var(--farm-text-secondary);
+  font-size: var(--farm-fs-label);
+  line-height: 1.4;
+}
+/* DOM, tab and one-column order: Combat, then the right column (Session, Potions) */
 .farming-grid {
   display: grid;
   grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
   gap: 20px;
   align-items: stretch;
-}
-/* the DOM order is Session, Potions, Combat (see farming.tsx); the reference shows Combat on the left */
-.farming-grid > .farming-combat-panel {
-  grid-column: 1;
-  grid-row: 1;
-}
-.farming-grid > .farming-right-column {
-  grid-column: 2;
-  grid-row: 1;
 }
 .farming-grid[data-right="none"] {
   grid-template-columns: minmax(0, 1fr);
@@ -209,9 +241,18 @@
   height: 28px;
   color: var(--farm-heading-icon);
 }
-/* a group heading inside Advanced settings (one level below the panels) */
+/* a group heading inside Advanced settings (one level below the panels): a compact band with a small icon */
 .farming-panel-heading--sub {
+  gap: 12px;
   font-size: var(--farm-fs-label);
+}
+.farming-panel-heading--sub svg {
+  width: 20px;
+  height: 20px;
+}
+.farming-advanced-group > .farming-panel-header {
+  min-height: 48px;
+  padding: 10px 24px;
 }
 .farming-panel-body {
   padding: 4px 26px 20px;
@@ -242,6 +283,31 @@
 }
 .farming-help-text[data-tone="warn"] {
   color: var(--farm-warning);
+}
+/* a field label with its (i): the design system's tooltip on hover and keyboard focus (spec 6) */
+.farming-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.farming-info {
+  display: inline-flex;
+  flex: none;
+  color: var(--farm-heading-icon);
+  cursor: help;
+  border-radius: var(--farm-pill-radius);
+}
+.farming-info svg {
+  width: 18px;
+  height: 18px;
+}
+.farming-info:hover {
+  color: var(--farm-purple-light);
+}
+.farming-info:focus-visible {
+  outline: var(--ds-focus-ring);
+  outline-offset: 2px;
 }
 /* a read-only value (a level, the automatic range): the dropdown's text style, never a control */
 .farming-value {
@@ -315,13 +381,12 @@
   text-align: right;
 }
 
-/* the attack key row: label and description left, the keycap right, the Keyboard Mapping hint under them (the DOM keeps
-   label, key, hint, description - the order the keys wiring test reads) */
+/* the attack key row: label and description left, the keycap right (DOM: label, key, description) */
 .farming-setting-row--key {
-  grid-template-areas: "label key" "desc key" "hint hint";
+  grid-template-areas: "label key" "desc key";
   row-gap: 4px;
 }
-.farming-setting-row--key > .farming-field-label {
+.farming-setting-row--key > .farming-label {
   grid-area: label;
 }
 .farming-setting-row--key > .farming-keycap {
@@ -336,9 +401,38 @@
 .farming-setting-row--key > .farming-setting-description {
   grid-area: desc;
 }
-.farming-setting-row--key > .farming-key-hint {
-  grid-area: hint;
-  margin-top: 14px;
+/* the Combat panel's last line (the reference's "Open Keyboard Mapping"): a link-styled button through the app's own
+   page change; the plain hint where the page has no page change (rendered alone) */
+.farming-link-row {
+  display: flex;
+  padding-top: 16px;
+}
+.farming-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  color: var(--farm-purple-light);
+  font: inherit;
+  font-size: var(--farm-fs-label);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+.farming-link:hover {
+  color: var(--farm-text);
+}
+.farming-link:focus-visible {
+  outline: var(--ds-focus-ring);
+  outline-offset: 3px;
+}
+.farming-link__arrow {
+  flex: none;
+  width: 18px;
+  height: 18px;
 }
 .farming-key-hint {
   display: inline-flex;
@@ -353,50 +447,36 @@
   height: 20px;
   color: var(--farm-purple-light);
 }
-.farming-hint-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.farming-hint-line > .farming-hint-icon {
-  width: 16px;
-  height: 16px;
-}
-
-/* a row whose app line is long (the combat skill): label and control on one line, the line across the panel under them
-   (DOM: label, control, line) */
+/* a row whose app line can be long (the combat skill): label and control on one line, the line across the panel under
+   them (DOM: label, control, line) */
 .farming-setting-row--wide {
   grid-template-areas: "label control" "desc desc";
   row-gap: 8px;
 }
-.farming-setting-row--wide > .farming-field-label {
+.farming-setting-row--wide > .farming-label {
   grid-area: label;
 }
 .farming-setting-row--wide > .farming-setting-control {
   grid-area: control;
 }
-.farming-setting-row--wide > :not(.farming-field-label, .farming-setting-control) {
+.farming-setting-row--wide > :not(.farming-label, .farming-setting-control) {
   grid-column: 1 / -1;
 }
-/* a switch row whose switch keeps its visible words (jump attacks): label, the switch with its words and the state word
-   on one line, the app's line across the panel under them (DOM: label, switch, line, state) */
+/* a switch row with a one-line description (jump attacks): label and the switch with its state word on one line, the
+   description under them (DOM: label, switch, description) */
 .farming-setting-row--switch {
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  grid-template-areas: "label toggle state" "desc desc desc";
-  column-gap: 12px;
-  row-gap: 8px;
+  grid-template-areas: "label toggle" "desc desc";
+  row-gap: 4px;
 }
-.farming-setting-row--switch > .farming-field-label {
+.farming-setting-row--switch > .farming-label {
   grid-area: label;
 }
 .farming-setting-row--switch > .farming-toggle {
   grid-area: toggle;
+  justify-self: end;
 }
 .farming-setting-row--switch > .farming-setting-description {
   grid-area: desc;
-}
-.farming-setting-row--switch > .farming-state {
-  grid-area: state;
 }
 
 /* ------------------------------------------------------------------------------------------------ controls */
@@ -405,14 +485,15 @@
   align-items: center;
   gap: 12px;
 }
-.farming-switch-label {
-  color: var(--farm-text-secondary);
-  font-size: var(--farm-fs-description);
-}
-/* the state word: wide enough for "Disabled", so the switch never moves */
+/* the state word (the reference's about 16 px): wide enough for "Disabled", so the switch never moves */
 .farming-state {
-  min-width: 64px;
+  min-width: 72px;
   color: var(--farm-text);
+  font-size: var(--farm-fs-label);
+}
+/* a capability not enabled in this build (M6): its plain words, at the description size */
+.farming-state--unavailable {
+  color: var(--farm-text-secondary);
   font-size: var(--farm-fs-description);
 }
 .farming-scope .ds-switch.farming-switch {
@@ -449,6 +530,15 @@
 .farming-scope .farming-switch[data-state="checked"] .ds-switch__thumb {
   transform: translateX(26px);
 }
+/* disabled and on (a run in progress): a dimmed purple track, so it never reads as off - colours only, never opacity or
+   filter (the design system's disabled rule); the owner's palette */
+.farming-scope .ds-switch.farming-switch[data-state="checked"]:disabled {
+  border-color: var(--farm-border);
+  background: var(--farm-purple-deep);
+}
+.farming-scope .farming-switch[data-state="checked"]:disabled .ds-switch__thumb {
+  background: var(--farm-text-secondary);
+}
 
 .farming-scope .ds-select__trigger.farming-select {
   width: auto;
@@ -477,6 +567,12 @@
   outline: var(--ds-focus-ring);
   outline-offset: 2px;
 }
+/* the reference's bold white chevron (the design system's is 14 px, secondary); it stays inside the 34 px right padding */
+.farming-scope .ds-select__trigger.farming-select:not(:disabled) .ds-select__chevron {
+  width: 18px;
+  height: 18px;
+  color: var(--farm-text);
+}
 
 .farming-keycap {
   display: inline-flex;
@@ -495,9 +591,31 @@
   box-shadow: var(--farm-keycap-shadow);
 }
 
+/* a number box with the dropdown's surface (the owner's select values), so it sits beside the selects as their kind */
 .farming-scope .ds-input.farming-number {
   flex: none;
   width: 96px;
+  min-height: 46px;
+  font-size: var(--farm-fs-select);
+  font-weight: 600;
+  border-radius: var(--farm-select-radius);
+}
+.farming-scope .ds-input.farming-number:not(:disabled) {
+  color: var(--farm-text);
+  border: 1px solid var(--farm-select-border-color);
+  background: var(--farm-select-fill);
+  box-shadow: var(--farm-select-shadow);
+  transition: var(--farm-select-transition);
+}
+.farming-scope .ds-input.farming-number:hover:not(:disabled) {
+  border-color: var(--farm-select-hover-border);
+}
+.farming-minutes-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
 }
 .farming-minutes {
   display: inline-flex;
@@ -567,12 +685,17 @@
   align-items: center;
   gap: 10px;
 }
+/* the key / level line and the row's other lines in ONE column, under the title (the icon's 28 px + the 14 px gap) */
 .farming-potion-row__details {
   display: flex;
   flex: 1 0 100%;
   flex-direction: column;
-  gap: 2px;
+  align-items: flex-start;
+  gap: 4px;
   padding-left: 42px;
+}
+.farming-potion-row__details > .farming-potion-key {
+  margin-bottom: 4px;
 }
 .farming-warning {
   display: flex;
@@ -642,11 +765,15 @@
 .farming-advanced-trigger[aria-expanded="true"] .farming-advanced-trigger__chevron {
   transform: rotate(180deg);
 }
+/* the main grid's columns and gutter; equal heights */
 .farming-advanced-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
   gap: 20px;
-  align-items: start;
+  align-items: stretch;
+}
+.farming-advanced-body > :only-child {
+  grid-column: 1 / -1;
 }
 .farming-advanced-body[hidden] {
   display: none;
@@ -778,15 +905,12 @@
 }
 
 /* ------------------------------------------------------------------------------------------------ compact (spec 13) */
-@container farming (max-width: 900px) {
+/* one column below about 960 px of content (the owner's 900 px block is "Illustrative"; at a 1000 x 800 window the
+   content is about 902 px, where two columns squeeze the rows - owner decision D-4, 2026-12-13: single column) */
+@container farming (max-width: 960px) {
   .farming-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 16px;
-  }
-  .farming-grid > .farming-combat-panel,
-  .farming-grid > .farming-right-column {
-    grid-column: auto;
-    grid-row: auto;
   }
   .farming-panel-header {
     min-height: 56px;
@@ -810,17 +934,22 @@
     gap: 10px;
   }
   .farming-setting-row--key {
-    grid-template-areas: "label" "desc" "key" "hint";
+    grid-template-areas: "label" "desc" "key";
   }
   .farming-setting-row--key > .farming-keycap {
     justify-self: start;
   }
   .farming-setting-row--switch {
-    grid-template-columns: auto minmax(0, 1fr);
-    grid-template-areas: "label label" "toggle state" "desc desc";
+    grid-template-areas: "label" "toggle" "desc";
+  }
+  .farming-setting-row--switch > .farming-toggle {
+    justify-self: start;
   }
   .farming-setting-row--wide {
     grid-template-areas: "label" "control" "desc";
+  }
+  .farming-page-title {
+    font-size: var(--farm-fs-page-title-compact);
   }
   .farming-setting-control,
   .farming-setting-control--stack,
@@ -832,6 +961,9 @@
   .farming-scope .ds-select__trigger.farming-select {
     width: 100%;
     min-width: 0;
+  }
+  .farming-minutes-row {
+    justify-content: flex-start;
   }
   .farming-scope.km-editor .ds-btn.farming-save-button {
     width: 100%;
