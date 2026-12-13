@@ -23,7 +23,10 @@ import test_smart_patrol_stage2 as T  # noqa: E402
 
 from msbot import geometry_catalog as GC  # noqa: E402
 from msbot.farm.config import FarmConfig  # noqa: E402
+from msbot.farm.planner import Decision, State  # noqa: E402
+from msbot.observation import MonsterObs  # noqa: E402
 from msbot.smart_patrol import geograph as GG  # noqa: E402
+from msbot.smart_patrol import policy as P  # noqa: E402
 from msbot.smart_patrol import sightings as SG  # noqa: E402
 from msbot.smart_patrol.controller import Controller, Intent, SmartPatrolConfig  # noqa: E402
 from msbot.smart_patrol.executor import ExecConfig, SessionLimits, SmartPatrolSession  # noqa: E402
@@ -207,10 +210,12 @@ class TestExploreGoal(unittest.TestCase):
         self.assertNotEqual((c.goal or (None,))[0], 12)
 
     def test_a_failed_transition_ends_the_trip(self):
-        c = ctl(); c.goal = (12, 1.0, "explore")
+        c = ctl(); c.sightings.saw([], 0.0)                           # (review NIT-3: a real trip in force, so the
+        c.goal = c._trip = (12, 1.0, "explore")                       # end is also booked for R2)
         with mock.patch.object(c, "_tick", return_value=Intent("WAIT", None, "x", 14, recovered="abandoned")):
             c.tick(None, None, None, 2.0)
-        self.assertIsNone(c.goal)
+        self.assertIsNone(c.goal); self.assertIsNone(c._trip)
+        self.assertEqual(c.sightings.fails, {12: 1})
 
 
 class TestExploreSuppression(unittest.TestCase):
@@ -295,6 +300,207 @@ class TestGoalNote(unittest.TestCase):
         self.assertEqual(ses._w(200.0, it, "-").get("goal_note"), note)
         self.assertNotIn("goal_note", ses._w(200.1, it, "-"))
         ses.stop("test end")
+
+    def test_switch_off_rows_are_the_base_rows(self):
+        """review MINOR-1: with the switch OFF a goal decision writes no note, so the session row has exactly the base
+        fields (the same monster-goal decision with the switch ON adds the note)."""
+        rows = {}
+        for on in (False, True):
+            c = ready(ctl(explore_unseen=on), 14); seen_on(c, 16, 60.0, 190.0)
+            with travel(c):
+                it = c._goal_step(14, LOC, None, 200.0, None)
+            self.assertIn("monster goal: platform 16", it.reason)
+            self.assertEqual(c.goal_note is None, not on)
+            kb, es, clk, eng = T.rig(True)
+            ses = SmartPatrolSession(c, eng, es, Path(tempfile.mkdtemp()), ExecConfig(), SessionLimits(), clock=clk)
+            ses.screen_measurement = None
+            rows[on] = ses._w(200.0, it, "-")
+            ses.stop("test end")
+        self.assertNotIn("goal_note", rows[False])
+        self.assertEqual(rows[True].pop("goal_note")["kind"], "monster")
+        self.assertEqual(set(rows[False]), set(rows[True]))           # otherwise the same fields
+
+
+def farm(c, now, x=60.0):
+    """ONE idle patrol tick through Controller._farm: the planner says SEARCH (nothing on this platform); perception
+    stubs only (not this test's subject). Returns (intent, the patrol starters that were asked: T2 drop / rope round /
+    T1 jump)."""
+    asked = []
+    started = lambda name: (lambda *a, **k: asked.append(name) or Intent("JUMP", None, f"{name} leg", c.platform))  # noqa: E731
+    c.snap, c.mode = SimpleNamespace(identity=P.RECOGNIZED), "FARM"
+    c.nav.reached = {"left", "right"}                                 # the platform is scanned
+    obs = SimpleNamespace(player=None, monster_bars=())
+    loc = SimpleNamespace(x=x, offset=(0, 0))
+    with mock.patch.multiple(c, _planner_cfg=lambda *a: c.planner.cfg, _on_platform=lambda *a: (),
+                             _obs_for_planner=lambda *a: None, _funnel=lambda *a: None, _keep_walk=lambda *a: False,
+                             _walked=lambda *a: 0.0, _start_drop=started("T2 drop"), _start_jump=started("T1 jump")), \
+            mock.patch.object(c.planner, "decide", return_value=Decision(State.SEARCH, "searching", action="right")), \
+            mock.patch.object(c.nav, "next_leg", side_effect=lambda *a: asked.append("rope round")), \
+            mock.patch.object(c.nav, "observe"):
+        return c._farm(obs, loc, None, now), asked
+
+
+class TestPausedTripAtFarmLevel(unittest.TestCase):
+    """review MAJOR-1: while an exploration trip is paused by a fight (R1), the ordinary patrol starts no leg of its own
+    (T2 drop, rope round, T1 jump) - no N1 excursion or R2 booking can come from one; on a jump chain's rope-less
+    stepping stone the trip resumes at once instead (as any goal route)."""
+
+    def paused(self, p, x=60.0):
+        c = ready(ctl(), p); looked(c)
+        with travel(c):
+            it = c._goal_step(p, SimpleNamespace(x=x), None, 200.0, None)
+        self.assertIn("explore goal: platform 12", it.reason)
+        c.mode = "FARM"                                               # (the leg is over; the trip goes on)
+        c.last_attack_t, c._idle_since = 210.0, (p, 211.0)            # fought after the trip's leg began; idle 1 s
+        return c
+
+    def test_no_patrol_leg_under_a_paused_trip(self):
+        c = self.paused(14)
+        n1, goal = c.n1_trip, c.goal
+        it, asked = farm(c, 212.0)
+        self.assertEqual((it.state, it.reason), ("SEARCH", "searching"))   # farms here normally
+        self.assertEqual(asked, [])                                   # no T2 drop, rope round or T1 jump
+        self.assertEqual((c.goal, c.n1_trip, c.mode), (goal, n1, "FARM"))
+        c.goal = None                                                 # the same tick with no goal: the patrol's own
+        _, asked = farm(c, 212.5)                                     # starters are asked (unchanged behaviour)
+        self.assertEqual(asked[0], "T2 drop")
+
+    def test_the_trip_resumes_once_idle_again(self):
+        c = self.paused(14)
+        with travel(c):
+            it, asked = farm(c, 214.5)                                # idle LEAVE_AFTER_S since 211
+        self.assertIn("explore goal: platform 12", it.reason)
+        self.assertEqual(asked, [])
+
+    def test_on_a_jump_chain_stepping_stone_the_trip_resumes_at_once(self):
+        p = 3
+        self.assertNotIn(p, ctl().rope_platforms)                      # (HHG II 3: rope-less, a jump to 12)
+        c = self.paused(p, x=14.0)
+        c.jump_chain = True
+        it, asked = farm(c, 212.0, x=14.0)                            # idle only 1 s: no pause here
+        self.assertEqual(it.state, "JUMP")
+        self.assertIn("explore goal: platform 12", it.reason)
+        self.assertIn("jump leg: platform 3 -> 12", it.reason)
+        self.assertEqual(asked, [])
+        c = self.paused(14); c.jump_chain = True                      # a rope platform: still paused
+        it, _ = farm(c, 212.0)
+        self.assertEqual(it.state, "SEARCH")
+
+
+class TestViewPairing(unittest.TestCase):
+    """review MINOR-2 / MINOR-4: a picture marks platforms in view only from a position paired within VIEW_PAIR_S and
+    never while a jump attack is pending (now, or at the paired tick); the monster placement keeps its 0.25 s."""
+
+    def setup(self, pending_then=False):
+        c = ctl(); c.platform = 14
+        x, y = 60.0, c.world.surface_y(14, 60.0)
+        c._hist.append((10.0, 14, x, y, 400.0, 370.0, pending_then))
+        sc = c.farm_cfg.screen_px_per_minimap_px
+        y16 = c.world.surface_y(16, 60.0)
+        mon = MonsterObs("m", 400.0, 370.0 + (y16 - y) * sc, (0, 0, 1, 1), 0.9, "left")   # a monster on 16
+        obs = SimpleNamespace(player=SimpleNamespace(x=400.0, feet_y=370.0), frame_size=(800, 600))
+        return c, obs, SimpleNamespace(x=x), mon
+
+    def sight(self, c, obs, loc, mon, picture_t, now):
+        c._sight(MonsterView("rb8", True, (mon,), picture_t, int(picture_t * 1000)), obs, loc, now)
+        return 16 in c.sightings.last_seen, len(c.sightings.seen.get(16, ()))
+
+    def test_pairing(self):
+        for picture_t, want in ((10.05, (True, 1)),                   # within VIEW_PAIR_S: in view + placed
+                                (10.15, (False, 1)),                  # 0.15 s: placed (0.25 s), no view
+                                (10.3, (False, 0))):                  # beyond 0.25 s: neither
+            with self.subTest(picture_t=picture_t):                   # (now 0.4 s later: this tick's own position
+                c, obs, loc, mon = self.setup()                       # is not the nearest to the picture)
+                self.assertEqual(self.sight(c, obs, loc, mon, picture_t, picture_t + 0.4), want)
+
+    def test_no_picture_size(self):
+        c, obs, loc, mon = self.setup()
+        self.assertEqual(self.sight(c, replace_size(obs, (0, 0)), loc, mon, 10.0, 10.1), (False, 1))
+        self.assertIsNone(c.sightings.view_t0)
+
+    def test_never_while_a_jump_attack_is_pending(self):
+        c, obs, loc, mon = self.setup()
+        c.jattack = SimpleNamespace(pending=("in_place", 14, 9.9, None))   # pending now
+        self.assertEqual(self.sight(c, obs, loc, mon, 10.0, 10.1), (False, 1))
+        c, obs, loc, mon = self.setup(pending_then=True)              # pending at the paired tick only
+        c.jattack = SimpleNamespace(pending=None)
+        self.assertEqual(self.sight(c, obs, loc, mon, 10.0, 10.1), (False, 1))
+        c, obs, loc, mon = self.setup()
+        c.jattack = SimpleNamespace(pending=None)                     # landed: in view again
+        self.assertEqual(self.sight(c, obs, loc, mon, 10.0, 10.1), (True, 1))
+
+    def test_the_history_records_a_pending_jump_attack(self):
+        c, obs, loc, _ = self.setup()
+        c.jattack = SimpleNamespace(pending=("advance", 14, 11.0, None))
+        c._sight(None, obs, loc, 11.1)
+        self.assertIs(c._hist[-1][6], True)
+
+
+def replace_size(obs, size):
+    return SimpleNamespace(player=obs.player, frame_size=size)
+
+
+class TestTripBooking(unittest.TestCase):
+    """review MINOR-4 / NIT-1: every way an exploration trip ends is booked for R2 through tick() - the ends inside
+    _goal_step (in view, the maximum, no longer plannable) and displaced, LATCHED, unverified and after-occlusion ends;
+    also a trip that starts and ends in the same tick."""
+
+    def trip(self, p=14):
+        c = ready(ctl(), p); looked(c)
+        with travel(c):
+            c._goal_step(p, LOC, None, 200.0, None)
+        self.assertEqual((c.goal, c._trip), ((12, 200.0, "explore"),) * 2)
+        return c
+
+    def tick(self, c, now, it=None, step=False):
+        def body(*a, **k):
+            if step:
+                with travel(c):
+                    out = c._goal_step(c.platform, LOC, None, now, None)
+                return out or Intent("SEARCH", "right", "searching", c.platform)
+            return it
+        with mock.patch.object(c, "_tick", side_effect=body):
+            c.tick(None, None, None, now)
+
+    def test_ends_inside_the_goal_step(self):
+        c = self.trip(); c.sightings.saw([12], 201.0)                 # in view since the trip began: seen
+        self.tick(c, 202.0, step=True)
+        self.assertEqual((c.goal, c._trip, c.sightings.fails[12]), (None, None, 0))
+        c = self.trip()                                               # the maximum: a miss
+        self.tick(c, 200.0 + SG.EXPLORE_TRIP_MAX_S, step=True)
+        self.assertEqual((c.goal, c.sightings.fails[12]), (None, 1))
+        c = self.trip()                                               # no longer plannable: a miss
+        with mock.patch.object(SG, "plan", return_value=None):
+            self.tick(c, 205.0, step=True)
+        self.assertEqual((c.goal, c.sightings.fails[12]), (None, 1))
+
+    def test_failed_and_unexpected_ends(self):
+        for name, it in (("displaced", Intent("WAIT", None, "x", 0, recovered="displaced")),
+                         ("LATCHED", Intent("LATCHED", None, "x", 14)),
+                         ("unverified", Intent("WAIT", None, "x", 12, accepted_level_change=(14, 12), verified=False))):
+            with self.subTest(name):
+                c = self.trip()
+                self.tick(c, 205.0, it=it)
+                self.assertEqual((c.goal, c._trip, c.sightings.fails), (None, None, {12: 1}))
+
+    def test_after_an_occlusion(self):
+        c = self.trip()                                               # the trip's rope leg is in TRAVEL
+        self.assertEqual(c.mode, "TRAVEL")
+        c.after_occlusion(205.0)                                      # the leg is given up; the goal ends there
+        self.assertIsNone(c.goal)
+        self.tick(c, 205.1, it=Intent("SEARCH", "right", "searching", 14))   # booked at the next tick
+        self.assertEqual((c._trip, c.sightings.fails), (None, {12: 1}))
+
+    def test_a_trip_that_starts_and_ends_in_one_tick(self):
+        c = ready(ctl(), 14); looked(c)
+
+        def body(*a, **k):                                            # the goal starts its leg, which fails at once
+            with travel(c):
+                c._goal_step(14, LOC, None, 200.0, None)
+            return Intent("WAIT", None, "x", 14, recovered="abandoned")
+        with mock.patch.object(c, "_tick", side_effect=body):
+            c.tick(None, None, None, 200.0)
+        self.assertEqual((c.goal, c._trip, c.sightings.fails), (None, None, {12: 1}))
 
 
 if __name__ == "__main__":
