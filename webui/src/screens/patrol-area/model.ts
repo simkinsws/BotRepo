@@ -235,7 +235,7 @@ export const canClear = (l: Loaded | null, picture: boolean, edited: Rect | null
 /** The badge beside "Selected area". */
 export function areaBadge(l: Loaded | null, dirty: boolean): { tone: "success" | "warning" | "info" | "neutral"; text: string } | null {
   if (!l) return null;
-  if (dirty) return { tone: "warning", text: UNSAVED };
+  if (dirty) return { tone: "warning", text: "Not saved yet" };          // the footer says "Unsaved changes"
   switch (l.state) {
     case "ok": return l.review ? { tone: "warning", text: "Review needed" } : { tone: "success", text: "Saved" };
     case "unreadable": return { tone: "warning", text: "Not used" };
@@ -278,7 +278,7 @@ export const NOT_LOADED = "The patrol area could not be loaded. Close this windo
 export const CHECKING = "Checking the area...";
 export const CHECK_FAILED = "The area could not be checked right now. It is checked again when you save.";
 export const UNSAVED = "Unsaved changes";
-export const DISCARD = { title: "Discard your changes?", text: "The patrol area you drew is not saved. Close without saving it?", confirm: "Discard" };
+export const DISCARD = { title: "Discard your changes?", text: "Your changes to the patrol area are not saved. Close without saving them?", confirm: "Discard" };
 export const CLEAR = { title: "Remove the patrol area?", text: "The area is removed and the map is saved without a patrol area, so Smart Patrol uses the whole map.", confirm: "Remove area" };
 export const MODE_HELP: Record<Mode, string> = {
   draw: "Drag on the map to draw the area. Drag a handle to resize it.",

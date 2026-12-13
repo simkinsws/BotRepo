@@ -251,12 +251,12 @@ test("a saved area: Saved, Python's findings, platforms fully / partly inside, e
 test("a drawn area: Unsaved changes, Cancel, Save enabled; a stale check shows 'Checking', never the old findings", async () => {
   const c = await render();
   const h = c["drawn, unsaved, partly inside"];
-  assert.match(text(h), /Selected area Unsaved changes 3 platforms are inside \(2 of them only partly\)\. Only a small piece of 1 platform is inside\./);
+  assert.match(text(h), /Selected area Not saved yet 3 platforms are inside \(2 of them only partly\)\. Only a small piece of 1 platform is inside\./);
   assert.match(between(h, "ds-dialog__foot"), /Unsaved changes/);
   assert.match(between(h, "ds-dialog__foot"), />Cancel</);
   assert.ok(!disabledBtn(h, "Save area"));
   const stale = c["drawn, still checking"];
-  assert.match(text(stale), /Unsaved changes Checking the area\.\.\./);
+  assert.match(text(stale), /Not saved yet Checking the area\.\.\./);
   assert.doesNotMatch(text(stale), /platforms are inside/);
   assert.equal(count(between(stale, 'class="patrol-area-map"', "</svg>"), /data-state="(?:full|partial)"/g), 0);
   const small = c["drawn, too small"];
