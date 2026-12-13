@@ -1,24 +1,136 @@
-/* The Farming page (0.1.6 Farming UI, owner direction 2026-12-13: the approved visual reference
-   farming_redesign_reference/owner_reference_2026-12-11.png in the accepted Dashboard / Keyboard Mapping style).
-   Imported only by screens/farming.tsx, which renders inside its own DsScope (".farming-scope km-editor"): every rule is
-   scoped to a .farming-* class, so no other screen and no global token changes. Presentation only: the page's commands,
-   values, texts and validation are unchanged.
+/* The Farming page (0.1.6 Farming UI; owner specification FARMING_UI_SPEC_2026-12-13.md, reference
+   owner_reference_2026-12-13.png). Imported only by screens/farming.tsx, inside its DsScope (".farming-scope km-editor").
+   The owner's values are declared ONCE, verbatim, as --farm-* variables on .farming-page (the design-system guard allows
+   literals here only in that block); every rule below uses them. The existing accessible components are styled through
+   their own classes (Switch: .ds-switch + .farming-switch, Select trigger: .ds-select__trigger + .farming-select, Button:
+   .ds-btn + .farming-save-button); their menus keep the existing portal and dark theme. Container queries on
+   .farming-scope (Qt WebEngine's Chromium supports them; the Dashboard uses them too). Static: short hover transitions
+   only (owner values), none under prefers-reduced-motion. */
 
-   Reused, not redefined (no new value: every colour, gradient, shadow, radius and type size is a design-system token):
-   - the Keyboard Mapping V2 surface treatment: the scope root also carries "km-editor", so tokens.css's
-     ".ds-root.km-editor" values (card gradients, borders and inner highlights, glossy secondary buttons, the stronger
-     button sheen) apply to the cards and buttons here;
-   - the Dashboard's panel surface: the design system's [data-cat] category card (--ds-cat-card-bg / -shadow) in the
-     accent colour on every card, the illuminated top rim, bold card titles, the 20 px section icon, the glowing enabled
-     Emergency stop (dashboard.css "surfaces (polish)" and its danger button rule, composed the same way);
-   - the Keyboard Mapping key pill (--ds-km-pill-*: keyboardMapping.components.css .km-pill) for the attack key;
-   - the components: Card, CardHeader, Button, Switch, Input, AlertBanner; the existing select (calibration Choice).
-   The shell (App.tsx: header, title, sidebar, its ambient) is closed and not touched; the page adds no ambient of its own
-   (it sits inside the shell's padded page, so a page ambient would show an edge). Static only: no animation, transition,
-   blur or backdrop filter. Unlayered, like the module, shell and Dashboard stylesheets. */
+/* ------------------------------------------------------------------------------------------------ the owner's values */
+.farming-page {
+  /* colour palette (spec 5) */
+  --farm-bg-dark: #08091f;
+  --farm-bg-main: #100d2b;
+  --farm-panel-bg: #15132f;
+  --farm-panel-bottom: #14112d;
+  --farm-header-top: #342051;
+  --farm-header-bottom: #21183f;
+  --farm-border: #594180;
+  --farm-border-highlight: #8b60c2;
+  --farm-purple: #a855f7;
+  --farm-purple-light: #d095ff;
+  --farm-purple-deep: #6415b5;
+  --farm-text: #f5f2ff;
+  --farm-text-secondary: #bbb5ce;
+  --farm-text-muted: #9189a8;
+  --farm-divider: rgba(157, 126, 207, 0.19);
+  --farm-hp: #ff518d;
+  --farm-mp: #32bdff;
+  --farm-warning: #edbc48;
+  --farm-success: #35dc8e;
+  --farm-radius: 15px;
+  /* main page background (spec 5) */
+  --farm-page-bg:
+    radial-gradient(ellipse at 5% 85%, rgba(107, 35, 190, 0.12), transparent 42%),
+    radial-gradient(ellipse at 85% 0%, rgba(93, 39, 170, 0.08), transparent 40%),
+    linear-gradient(155deg, #08091f 0%, #100d29 55%, #14102f 100%);
+  /* panels and their headers (spec 5) */
+  --farm-panel-border-color: rgba(151, 105, 218, 0.58);
+  --farm-panel-fill:
+    radial-gradient(ellipse at 0% 0%, rgba(132, 61, 211, 0.13), transparent 55%),
+    linear-gradient(155deg, #1b1538 0%, #15132f 55%, #14112d 100%);
+  --farm-panel-shadow:
+    inset 0 1px 0 rgba(224, 188, 255, 0.13),
+    inset 0 0 20px rgba(136, 68, 212, 0.035),
+    0 5px 18px rgba(0, 0, 0, 0.22),
+    0 0 12px rgba(134, 65, 219, 0.055);
+  --farm-header-fill:
+    radial-gradient(ellipse at 10% 0%, rgba(180, 104, 255, 0.18), transparent 75%),
+    linear-gradient(110deg, #342051 0%, #281b47 55%, #21183f 100%);
+  --farm-header-border-color: rgba(161, 116, 218, 0.18);
+  --farm-header-shadow: inset 0 1px 0 rgba(225, 190, 255, 0.12);
+  --farm-heading-icon: #c497f6;
+  /* typography (spec 5, 13) */
+  --farm-fs-heading: 22px;
+  --farm-fs-heading-compact: 19px;
+  --farm-fs-label: 16px;
+  --farm-fs-description: 14px;
+  --farm-fs-help: 13px;
+  /* dropdowns (spec 6) */
+  --farm-fs-select: 15px;
+  --farm-select-border-color: rgba(173, 139, 220, 0.62);
+  --farm-select-radius: 10px;
+  --farm-select-fill:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.045), transparent 48%),
+    linear-gradient(180deg, #211c3e, #15132d);
+  --farm-select-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.09), 0 2px 5px rgba(0, 0, 0, 0.17);
+  --farm-select-transition: border-color 140ms ease, box-shadow 140ms ease;
+  --farm-select-hover-border: #b68af1;
+  /* toggle switches (spec 6) */
+  --farm-pill-radius: 999px;
+  --farm-switch-border-color: rgba(170, 145, 204, 0.35);
+  --farm-switch-fill: linear-gradient(180deg, #39334c, #282238);
+  --farm-switch-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.28);
+  --farm-switch-transition: background 150ms ease, box-shadow 150ms ease;
+  --farm-switch-on-border: #cc8cff;
+  --farm-switch-on-fill:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.24), transparent 48%),
+    linear-gradient(135deg, #c16cff, #923aef 55%, #6d20cf);
+  --farm-switch-on-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.38), 0 0 9px rgba(170, 70, 255, 0.22);
+  --farm-thumb-radius: 50%;
+  --farm-thumb-fill: linear-gradient(180deg, #ffffff, #e5d5fa);
+  --farm-thumb-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+  --farm-thumb-transition: transform 150ms ease;
+  /* keycaps (spec 6) */
+  --farm-fs-keycap: 15px;
+  --farm-keycap-text: #f7f3ff;
+  --farm-keycap-border-color: rgba(190, 157, 233, 0.65);
+  --farm-keycap-radius: 10px;
+  --farm-keycap-fill: linear-gradient(180deg, #28223f, #17132e);
+  --farm-keycap-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.13), inset 0 -3px 0 rgba(0, 0, 0, 0.18), 0 2px 4px rgba(0, 0, 0, 0.2);
+  /* potion rows (spec 9) */
+  --farm-potion-radius: 9px;
+  --farm-potion-hp-fill: linear-gradient(90deg, rgba(255, 53, 114, 0.045), transparent 85%);
+  --farm-potion-mp-fill: linear-gradient(90deg, rgba(30, 155, 255, 0.055), transparent 85%);
+  --farm-hp-icon: #ff518d;
+  --farm-hp-glow: drop-shadow(0 0 4px rgba(255, 65, 130, 0.35));
+  --farm-mp-icon: #32bdff;
+  --farm-mp-glow: drop-shadow(0 0 4px rgba(38, 169, 255, 0.35));
+  /* warning (spec 9) */
+  --farm-warning-border-color: rgba(226, 174, 50, 0.45);
+  --farm-warning-radius: 10px;
+  --farm-warning-fill: linear-gradient(110deg, rgba(119, 83, 20, 0.20), rgba(119, 83, 20, 0.08));
+  --farm-warning-text: #f4e5bf;
+  /* Advanced settings (spec 10) */
+  --farm-advanced-border-color: rgba(151, 105, 218, 0.60);
+  --farm-advanced-fill:
+    radial-gradient(ellipse at 10% 0%, rgba(161, 80, 242, 0.16), transparent 75%),
+    linear-gradient(110deg, #2c1b49, #1b1536);
+  --farm-advanced-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  /* Save button (spec 11) */
+  --farm-fs-save: 18px;
+  --farm-save-text: #ffffff;
+  --farm-save-border-color: #d49aff;
+  --farm-save-radius: 12px;
+  --farm-save-fill:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.32) 0%, rgba(255, 255, 255, 0.11) 24%, transparent 48%),
+    linear-gradient(180deg, #b657f5 0%, #8b26d8 45%, #6514ad 80%, #7f20c5 100%);
+  --farm-save-shadow:
+    inset 0 1px 2px rgba(255, 255, 255, 0.48),
+    inset 0 -2px 5px rgba(60, 0, 100, 0.30),
+    0 0 7px rgba(187, 91, 255, 0.30),
+    0 4px 12px rgba(0, 0, 0, 0.25);
+  --farm-save-hover-shadow:
+    inset 0 1px 2px rgba(255, 255, 255, 0.50),
+    0 0 12px rgba(185, 80, 255, 0.40),
+    0 4px 14px rgba(0, 0, 0, 0.28);
+  --farm-save-transition: box-shadow 150ms ease, filter 150ms ease, transform 100ms ease;
+  /* reduced motion (spec 14) */
+  --farm-motion-none: 0ms;
+}
 
-/* ------------------------------------------------------------------------------------------------ integration */
-/* the scope is the container the page's grid follows (its content width, not the window's) */
+/* ------------------------------------------------------------------------------------------------ page and grid */
 .farming-scope {
   container-type: inline-size;
   container-name: farming;
@@ -27,297 +139,601 @@
 .farming-page {
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-4);
+  gap: 20px;
   min-width: 0;
+  min-height: 100%;
+  color: var(--farm-text);
+  background: var(--farm-page-bg);
 }
-
-/* ------------------------------------------------------------------------------------------------ layout (reference) */
-/* Desktop and Compact: Smart Patrol, Potions & recovery and the Emergency stop on the left, Combat on the right (the
-   reference's two columns). The DOM order (Smart Patrol, Potions, Combat, Emergency stop) is the reading order and the
-   one-column order below. Combat's extra height goes to the last left row (1fr): Smart Patrol and Potions keep their
-   own height and the Emergency stop card ends with Combat. */
 .farming-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
-  grid-template-rows: auto auto 1fr;
-  grid-template-areas:
-    "patrol combat"
-    "potions combat"
-    "estop combat";
-  gap: var(--ds-space-4);
-  align-items: start;
-  min-width: 0;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+  gap: 20px;
+  align-items: stretch;
 }
-.farming-grid > * {
-  min-width: 0;
+/* the DOM order is Session, Potions, Combat (see farming.tsx); the reference shows Combat on the left */
+.farming-grid > .farming-combat-panel {
+  grid-column: 1;
+  grid-row: 1;
 }
-.farming-card--patrol { grid-area: patrol; }
-.farming-card--potions { grid-area: potions; }
-.farming-card--combat { grid-area: combat; }
-.farming-card--estop { grid-area: estop; align-self: stretch; }
-/* without Smart Patrol's settings (an app that does not send them): Combat, then the Emergency stop, full width */
-.farming-grid[data-patrol="none"] {
+.farming-grid > .farming-right-column {
+  grid-column: 2;
+  grid-row: 1;
+}
+.farming-grid[data-right="none"] {
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: none;
-  grid-template-areas:
-    "combat"
-    "estop";
 }
-@container farming (width < 860px) {
-  .farming-grid {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: none;
-    grid-template-areas:
-      "patrol"
-      "potions"
-      "combat"
-      "estop";
-  }
+.farming-right-column {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+.farming-potions-panel {
+  flex: 1;
 }
 
-/* ------------------------------------------------------------------------------------------------ surfaces */
-/* One panel surface for every card (the Dashboard's): the design system's category card in the accent colour, declared
-   on the page root (data-cat="farm-panel", markup) and inherited by the cards */
-.farming-scope [data-cat="farm-panel"] {
-  --ds-cat: var(--ds-accent);
-  --ds-cat-rgb: var(--ds-accent-rgb);
-  --farming-panel-bg: var(--ds-cat-card-bg);
-  --farming-panel-rim: rgba(var(--ds-accent-light-rgb), 0.7);
-}
-.farming-scope .farming-card {
-  display: flex;
-  flex-direction: column;
+/* ------------------------------------------------------------------------------------------------ panels */
+.farming-panel {
   min-width: 0;
-  border-top-color: var(--farming-panel-rim);
-  background: var(--farming-panel-bg);
-  box-shadow: var(--ds-card-shadow), var(--ds-cat-card-shadow);
+  overflow: hidden;
+  border: 1px solid var(--farm-panel-border-color);
+  border-radius: var(--farm-radius);
+  background: var(--farm-panel-fill);
+  box-shadow: var(--farm-panel-shadow);
 }
-/* the Combat card's two parts (reference: Basic attack, Combat skill): inset panels with the accent rim */
-.farming-scope .farming-sub {
+.farming-panel-header {
   display: flex;
-  flex-direction: column;
-  min-width: 0;
-  padding: var(--ds-space-3) var(--ds-space-4) var(--ds-space-4);
-  border-color: rgba(var(--ds-accent-light-rgb), 0.28);
-  border-top-color: var(--farming-panel-rim);
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 64px;
+  padding: 16px 24px;
+  background: var(--farm-header-fill);
+  border-bottom: 1px solid var(--farm-header-border-color);
+  box-shadow: var(--farm-header-shadow);
 }
-.farming-subs {
+.farming-panel-heading {
   display: flex;
-  flex-direction: column;
-  gap: var(--ds-space-3);
-  min-width: 0;
+  align-items: center;
+  gap: 16px;
+  margin: 0;
+  color: var(--farm-text);
+  font-size: var(--farm-fs-heading);
+  font-weight: 700;
+  letter-spacing: -0.3px;
 }
-.farming-scope .ds-card-header {
-  margin-bottom: var(--ds-space-3);
+.farming-panel-heading svg {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  color: var(--farm-heading-icon);
 }
-.farming-scope .farming-sub .ds-card-header {
-  margin-bottom: var(--ds-space-2);
+/* a group heading inside Advanced settings (one level below the panels) */
+.farming-panel-heading--sub {
+  font-size: var(--farm-fs-label);
 }
-.farming-scope .ds-card-title {
-  font-weight: var(--ds-fw-bold);
-}
-.farming-scope .ds-card-header__icon {
-  width: var(--ds-icon-xl);
-  height: var(--ds-icon-xl);
+.farming-panel-body {
+  padding: 4px 26px 20px;
 }
 
-/* ------------------------------------------------------------------------------------------------ rows */
+/* ------------------------------------------------------------------------------------------------ typography */
+.farming-section-title {
+  color: var(--farm-text);
+  font-size: var(--farm-fs-heading);
+  font-weight: 700;
+}
+.farming-field-label {
+  color: var(--farm-text);
+  font-size: var(--farm-fs-label);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.farming-setting-description {
+  color: var(--farm-text-secondary);
+  font-size: var(--farm-fs-description);
+  font-weight: 400;
+  line-height: 1.5;
+}
+.farming-help-text {
+  color: var(--farm-text-muted);
+  font-size: var(--farm-fs-help);
+  line-height: 1.5;
+}
+.farming-help-text[data-tone="warn"] {
+  color: var(--farm-warning);
+}
+/* a read-only value (a level, the automatic range): the dropdown's text style, never a control */
+.farming-value {
+  color: var(--farm-text);
+  font-size: var(--farm-fs-select);
+  font-weight: 600;
+}
+
+/* ------------------------------------------------------------------------------------------------ setting rows */
 .farming-rows {
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-2);
-  min-width: 0;
-  font-size: var(--ds-fs-md);
-  line-height: var(--ds-lh-snug);
-  color: var(--ds-text-primary);
 }
-/* a label, its value or control, and its notes (the former "w-36" label column) */
-.farming-row {
+.farming-setting-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 20px;
+  padding: 19px 0;
+  border-bottom: 1px solid var(--farm-divider);
+}
+.farming-setting-row:last-child {
+  border-bottom: none;
+}
+.farming-setting-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.farming-setting-text > .farming-setting-description,
+.farming-setting-text > .farming-help-text,
+.farming-setting-text > .text-warning {
+  margin-top: 4px;
+}
+/* the warning lines the Farming tests pin by class (text-[12.5px] text-warning): the description size, never smaller */
+.farming-setting-text > .text-warning {
+  font-size: var(--farm-fs-description);
+  line-height: 1.5;
+}
+.farming-setting-text--icon {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  column-gap: 14px;
+  align-items: center;
+}
+.farming-setting-text--icon > :not(svg) {
+  grid-column: 2;
+}
+.farming-cap-icon {
+  width: 24px;
+  height: 24px;
+  color: var(--farm-heading-icon);
+}
+.farming-setting-control {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--ds-space-2) var(--ds-space-3);
-  min-width: 0;
-  min-height: var(--ds-control-sm);
-}
-.farming-row__label {
-  flex: 0 0 144px;
-  min-width: 0;
-  color: var(--ds-text-secondary);
-}
-.farming-row__value {
-  min-width: 0;
-  font-weight: var(--ds-fw-semibold);
-  color: var(--ds-text-primary);
-}
-.farming-row__note {
-  min-width: 0;
-  font-size: var(--ds-fs-sm);
-  color: var(--ds-text-muted);
-}
-.farming-row__wide {
-  flex: 1 0 100%;
+  justify-content: flex-end;
+  gap: 16px;
   min-width: 0;
 }
-/* a line under the rows (the app's own status and help texts) */
-.farming-line {
-  min-width: 0;
-  font-size: var(--ds-fs-sm);
-  color: var(--ds-text-muted);
+.farming-setting-control--stack {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 12px;
 }
-.farming-actions {
-  display: flex;
-  flex-wrap: wrap;
+.farming-setting-control--text {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  text-align: right;
+}
+
+/* the attack key row: label and description left, the keycap right, the Keyboard Mapping hint under them (the DOM keeps
+   label, key, hint, description - the order the keys wiring test reads) */
+.farming-setting-row--key {
+  grid-template-areas: "label key" "desc key" "hint hint";
+  row-gap: 4px;
+}
+.farming-setting-row--key > .farming-field-label {
+  grid-area: label;
+}
+.farming-setting-row--key > .farming-keycap {
+  grid-area: key;
+  justify-self: end;
+}
+.farming-setting-row--key > .text-warning {
+  grid-row: 2;
+  grid-column: 1 / -1;
+  font-size: var(--farm-fs-description);
+}
+.farming-setting-row--key > .farming-setting-description {
+  grid-area: desc;
+}
+.farming-setting-row--key > .farming-key-hint {
+  grid-area: hint;
+  margin-top: 14px;
+}
+.farming-key-hint {
+  display: inline-flex;
   align-items: center;
-  gap: var(--ds-space-2);
-  margin-top: var(--ds-space-1);
-  min-width: 0;
+  gap: 10px;
+  color: var(--farm-text-secondary);
+  font-size: var(--farm-fs-description);
 }
-.farming-divider {
-  width: 100%;
-  height: 1px;
-  margin: var(--ds-space-1) 0;
-  border: 0;
-  background: var(--ds-border-subtle);
+.farming-hint-icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--farm-purple-light);
 }
-.farming-number {
+.farming-help-text > .farming-hint-icon {
+  width: 16px;
+  height: 16px;
+  margin-right: 6px;
+  vertical-align: -3px;
+}
+
+/* a switch row whose switch keeps its visible words (jump attacks): label and the app's line left, the switch with its
+   words and the state word right (DOM: label, switch, line, state) */
+.farming-setting-row--switch {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: "label toggle state" "desc toggle state";
+  column-gap: 12px;
+  row-gap: 4px;
+}
+.farming-setting-row--switch > .farming-field-label {
+  grid-area: label;
+}
+.farming-setting-row--switch > .farming-toggle {
+  grid-area: toggle;
+}
+.farming-setting-row--switch > .farming-setting-description {
+  grid-area: desc;
+}
+.farming-setting-row--switch > .farming-state {
+  grid-area: state;
+}
+
+/* ------------------------------------------------------------------------------------------------ controls */
+.farming-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+.farming-switch-label {
+  color: var(--farm-text-secondary);
+  font-size: var(--farm-fs-description);
+}
+/* the state word: wide enough for "Disabled", so the switch never moves */
+.farming-state {
+  min-width: 64px;
+  color: var(--farm-text);
+  font-size: var(--farm-fs-description);
+}
+.farming-scope .ds-switch.farming-switch {
+  position: relative;
+  flex: none;
+  width: 58px;
+  height: 32px;
+  border-radius: var(--farm-pill-radius);
+}
+.farming-scope .ds-switch.farming-switch:not(:disabled) {
+  border: 1px solid var(--farm-switch-border-color);
+  background: var(--farm-switch-fill);
+  box-shadow: var(--farm-switch-shadow);
+  transition: var(--farm-switch-transition);
+}
+.farming-scope .ds-switch.farming-switch[data-state="checked"]:not(:disabled) {
+  border-color: var(--farm-switch-on-border);
+  background: var(--farm-switch-on-fill);
+  box-shadow: var(--farm-switch-on-shadow);
+}
+.farming-scope .farming-switch .ds-switch__thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--farm-thumb-radius);
+  transition: var(--farm-thumb-transition);
+}
+.farming-scope .farming-switch:not(:disabled) .ds-switch__thumb {
+  background: var(--farm-thumb-fill);
+  box-shadow: var(--farm-thumb-shadow);
+}
+.farming-scope .farming-switch[data-state="checked"] .ds-switch__thumb {
+  transform: translateX(26px);
+}
+
+.farming-scope .ds-select__trigger.farming-select {
+  width: auto;
+  max-width: 100%;
+  min-width: 170px;
+  min-height: 46px;
+  padding: 10px 16px;
+  font-size: var(--farm-fs-select);
+  font-weight: 600;
+  border-radius: var(--farm-select-radius);
+  transition: var(--farm-select-transition);
+}
+.farming-scope .ds-select__trigger.farming-select:not(:disabled) {
+  color: var(--farm-text);
+  border: 1px solid var(--farm-select-border-color);
+  background: var(--farm-select-fill);
+  box-shadow: var(--farm-select-shadow);
+}
+.farming-scope .ds-select__trigger.farming-select:hover:not(:disabled) {
+  border-color: var(--farm-select-hover-border);
+}
+/* focus: the design system's one focus ring (#C084FC; the owner's #c68cff is reported) */
+.farming-scope .ds-select__trigger.farming-select:focus-visible {
+  outline: var(--ds-focus-ring);
+  outline-offset: 2px;
+}
+
+.farming-keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 60px;
+  min-height: 44px;
+  padding: 8px 16px;
+  color: var(--farm-keycap-text);
+  font-size: var(--farm-fs-keycap);
+  font-weight: 650;
+  white-space: nowrap;
+  border: 1px solid var(--farm-keycap-border-color);
+  border-radius: var(--farm-keycap-radius);
+  background: var(--farm-keycap-fill);
+  box-shadow: var(--farm-keycap-shadow);
+}
+
+.farming-scope .ds-input.farming-number {
   flex: none;
   width: 96px;
 }
 .farming-minutes {
   display: inline-flex;
   align-items: center;
-  gap: var(--ds-space-2);
+  gap: 10px;
 }
-
-/* the attack key in the Keyboard Mapping key pill (the same tokens and sizes as .km-pill, a little larger like
-   .km-pill--lg) */
-.farming-keycap {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 52px;
-  height: 28px;
-  padding: 0 var(--ds-space-2);
-  border: 1px solid var(--ds-km-pill-border);
-  border-radius: var(--ds-radius-tag);
-  background: var(--ds-km-pill-bg);
-  box-shadow: var(--ds-km-pill-shadow);
-  color: var(--ds-text-primary);
-  font-size: var(--ds-fs-sm);
-  font-weight: var(--ds-fw-semibold);
-  white-space: nowrap;
+.farming-minutes__unit {
+  color: var(--farm-text-secondary);
+  font-size: var(--farm-fs-description);
 }
-
-/* ------------------------------------------------------------------------------------------------ Smart Patrol */
-/* a capability: its icon, its customer name, the switch and the app's line (reference: icon, name, switch, state) */
-.farming-cap {
-  display: grid;
-  grid-template-columns: var(--ds-icon-xl) minmax(0, 1fr) auto minmax(0, 0.9fr);
-  align-items: center;
-  gap: var(--ds-space-3);
-  min-width: 0;
-  min-height: 34px;
+/* the app's answer (ReplyNote): the page's help size, the whole sentence (its 340 px cut would hide a refusal's reason) */
+.farming-reply {
+  max-width: 100%;
+  font-size: var(--farm-fs-help);
+  white-space: normal;
 }
-.farming-cap__icon {
-  width: var(--ds-icon-xl);
-  height: var(--ds-icon-xl);
-  color: var(--ds-accent-light);
-  filter: var(--ds-cat-icon-glow);
-}
-.farming-cap__label {
-  min-width: 0;
-  color: var(--ds-text-primary);
-  font-weight: var(--ds-fw-medium);
-}
-.farming-cap__state {
-  min-width: 0;
-  font-size: var(--ds-fs-sm);
-  color: var(--ds-text-muted);
-}
-.farming-cap__state::first-letter {
-  text-transform: uppercase;
-}
-.farming-cap__state[data-tone="warn"] {
-  color: var(--ds-warning-text);
-}
-/* no icon for a capability the page does not know (the app's own name): the name starts in the second column */
-.farming-cap > .farming-cap__label:first-child {
-  grid-column: 1 / 3;
-}
-
-/* ------------------------------------------------------------------------------------------------ Potions & recovery */
-.farming-potion {
-  display: grid;
-  grid-template-columns: var(--ds-icon-xl) minmax(0, 1fr);
-  align-items: start;
-  gap: var(--ds-space-1) var(--ds-space-3);
-  min-width: 0;
-}
-.farming-potion__icon {
-  width: var(--ds-icon-xl);
-  height: var(--ds-icon-xl);
-  margin-top: 4px;
-  filter: var(--ds-cat-icon-glow);
-}
-.farming-potion__icon[data-kind="hp"] { color: var(--ds-danger); }
-.farming-potion__icon[data-kind="mp"] { color: var(--ds-blue); }
-.farming-potion .farming-row__label {
-  flex-basis: 120px;
-}
-/* the app's MP potion line (one sentence, its own wording) beside its icon */
-.farming-potion__mp {
-  min-width: 0;
-  padding-top: 4px;
-  font-size: var(--ds-fs-md);
-  color: var(--ds-text-secondary);
-}
-
-/* ------------------------------------------------------------------------------------------------ Emergency stop */
-/* the card ends with the Combat card (the left column's last row takes Combat's extra height, like the Dashboard's
-   equal-height rows); its content stays at the top, under its title */
-.farming-estop {
+.farming-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--ds-space-3) var(--ds-space-4);
-  min-width: 0;
-}
-.farming-estop__text {
-  display: flex;
-  flex: 1 1 260px;
-  flex-direction: column;
-  gap: var(--ds-space-1);
-  min-width: 0;
-}
-.farming-estop__state {
-  font-size: var(--ds-fs-xl);
-  font-weight: var(--ds-fw-semibold);
-  color: var(--ds-text-primary);
-}
-.farming-estop__state[data-latched="true"] {
-  color: var(--ds-danger-text);
-}
-.farming-estop__help {
-  font-size: var(--ds-fs-md);
-  line-height: var(--ds-lh-snug);
-  color: var(--ds-text-secondary);
-}
-/* the enabled Emergency stop glows like the Dashboard's (dashboard.css, its control bar) */
-.farming-estop .ds-btn--danger:not(:disabled, [aria-disabled="true"]) {
-  background: var(--ds-km-stat-danger-bg), var(--ds-btn-danger-bg);
-  box-shadow: var(--ds-btn-danger-shadow), var(--ds-km-stat-danger-shadow);
-}
-.farming-estop .ds-btn--danger:hover:not(:disabled, [aria-disabled="true"]) {
-  background: var(--ds-km-stat-danger-bg), var(--ds-btn-danger-bg-hover);
+  gap: 12px;
+  padding-top: 16px;
 }
 
-/* ------------------------------------------------------------------------------------------------ legacy text classes */
-/* Texts that keep their legacy classes (the warning lines and the attack key note, pinned by the Farming tests, and the
-   shared ReplyNote / development area markup) in the design system's text colours on the new surface (the Dashboard
-   does the same for the map legend) */
+/* ------------------------------------------------------------------------------------------------ potions */
+.farming-potions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 16px;
+}
+.farming-potion-row {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 17px 12px;
+  border-radius: var(--farm-potion-radius);
+}
+.farming-potion-row--hp {
+  background: var(--farm-potion-hp-fill);
+}
+.farming-potion-row--mp {
+  background: var(--farm-potion-mp-fill);
+}
+.farming-potion-row > .farming-setting-text {
+  flex: 1 1 200px;
+}
+.farming-hp-icon,
+.farming-mp-icon {
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+.farming-hp-icon {
+  color: var(--farm-hp-icon);
+  filter: var(--farm-hp-glow);
+}
+.farming-mp-icon {
+  color: var(--farm-mp-icon);
+  filter: var(--farm-mp-glow);
+}
+.farming-potion-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.farming-potion-row__details {
+  display: flex;
+  flex: 1 0 100%;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 42px;
+}
+.farming-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 16px;
+  color: var(--farm-warning-text);
+  font-size: var(--farm-fs-help);
+  line-height: 1.5;
+  border: 1px solid var(--farm-warning-border-color);
+  border-radius: var(--farm-warning-radius);
+  background: var(--farm-warning-fill);
+}
+.farming-warning svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  color: var(--farm-warning);
+}
+
+/* ------------------------------------------------------------------------------------------------ Advanced settings */
+.farming-advanced {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.farming-advanced-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  width: 100%;
+  min-height: 86px;
+  padding: 18px 26px;
+  color: var(--farm-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border: 1px solid var(--farm-advanced-border-color);
+  border-radius: var(--farm-radius);
+  background: var(--farm-advanced-fill);
+  box-shadow: var(--farm-advanced-shadow);
+}
+.farming-advanced-trigger:focus-visible {
+  outline: var(--ds-focus-ring);
+  outline-offset: 2px;
+}
+.farming-advanced-trigger__icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  color: var(--farm-heading-icon);
+}
+.farming-advanced-trigger__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.farming-advanced-trigger__chevron {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+.farming-advanced-trigger[aria-expanded="true"] .farming-advanced-trigger__chevron {
+  transform: rotate(180deg);
+}
+.farming-advanced-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.farming-advanced-body[hidden] {
+  display: none;
+}
+
+/* ------------------------------------------------------------------------------------------------ footer */
+.farming-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--farm-divider);
+}
+.farming-footer__info {
+  display: flex;
+  flex: 1 1 320px;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  color: var(--farm-text-secondary);
+  font-size: var(--farm-fs-description);
+  line-height: 1.5;
+}
+.farming-footer__icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+.farming-footer__status,
+.farming-footer__save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.farming-unsaved {
+  color: var(--farm-warning);
+  font-size: var(--farm-fs-description);
+  font-weight: 600;
+}
+.farming-scope.km-editor .ds-btn.farming-save-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-width: 245px;
+  min-height: 58px;
+  padding: 14px 26px;
+  font-size: var(--farm-fs-save);
+  font-weight: 700;
+  cursor: pointer;
+  border-radius: var(--farm-save-radius);
+  transition: var(--farm-save-transition);
+}
+/* the owner's fill carries its own sheen: the design-system button's sheen layer is not drawn over it */
+.farming-scope.km-editor .ds-btn.farming-save-button::before {
+  display: none;
+}
+.farming-scope.km-editor .ds-btn.farming-save-button:not(:disabled) {
+  color: var(--farm-save-text);
+  border: 1px solid var(--farm-save-border-color);
+  background: var(--farm-save-fill);
+  box-shadow: var(--farm-save-shadow);
+}
+.farming-scope.km-editor .ds-btn.farming-save-button svg {
+  width: 24px;
+  height: 24px;
+}
+.farming-scope.km-editor .ds-btn.farming-save-button:hover:not(:disabled) {
+  filter: brightness(1.08);
+  box-shadow: var(--farm-save-hover-shadow);
+}
+.farming-scope.km-editor .ds-btn.farming-save-button:active:not(:disabled) {
+  transform: translateY(1px);
+  filter: brightness(0.96);
+}
+/* disabled: the owner's "opacity: 0.45" would draw the white label at about 3:1 on the faded purple; the design system's
+   readable neutral disabled set (>= 4.5:1, never by opacity) stays - reported to the owner */
+.farming-scope.km-editor .ds-btn.farming-save-button:disabled {
+  cursor: not-allowed;
+  box-shadow: none;
+}
+/* focus: the design system's one focus ring (#C084FC; the owner's #ead0ff is reported) */
+.farming-scope.km-editor .ds-btn.farming-save-button:focus-visible {
+  outline: var(--ds-focus-ring);
+  outline-offset: 3px;
+}
+
+/* ------------------------------------------------------------------------------------------------ banners, legacy text */
+.farming-scope .ds-alert {
+  font-size: var(--farm-fs-description);
+}
+.farming-scope .farming-estop {
+  align-items: center;
+}
+.farming-estop__text {
+  flex: 1;
+  min-width: 0;
+}
+.farming-area {
+  padding-top: 16px;
+}
 .farming-scope .text-warning {
-  color: var(--ds-warning-text);
+  color: var(--farm-warning);
 }
 .farming-scope .text-success {
   color: var(--ds-success-text);
@@ -326,28 +742,96 @@
   color: var(--ds-danger-text);
 }
 .farming-scope .text-muted {
-  color: var(--ds-text-secondary);
+  color: var(--farm-text-secondary);
 }
 .farming-scope .text-faint {
-  color: var(--ds-text-muted);
+  color: var(--farm-text-muted);
 }
-/* the warning lines under the Combat skill rows: the size of the other lines there */
-.farming-rows > .text-warning {
-  font-size: var(--ds-fs-sm);
-}
-
-/* ------------------------------------------------------------------------------------------------ compact and narrow */
-/* Compact (a two-column page below 1100 px of content): the Combat skill row keeps its switch beside the select, which
-   gives up width down to 140 px (its text is truncated with the full name as its title, the select's own behaviour) */
-@container farming (width < 1100px) {
-  .farming-row--skill > .ds-select__trigger {
-    flex: 1 1 140px;
-    width: auto;
-    max-width: 224px;
+/* the design system's compact scale draws button labels at 12 px below 1100 px; the page's buttons had 13 px labels */
+@media (max-width: 1099px) {
+  .farming-scope .ds-btn--md {
+    font-size: var(--ds-fs-md);
   }
 }
-@container farming (width < 860px) {
-  .farming-row__label {
-    flex-basis: 128px;
+.farming-scope .ds-btn--sm {
+  font-size: var(--ds-fs-md);
+}
+
+/* ------------------------------------------------------------------------------------------------ compact (spec 13) */
+@container farming (max-width: 900px) {
+  .farming-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .farming-grid > .farming-combat-panel,
+  .farming-grid > .farming-right-column {
+    grid-column: auto;
+    grid-row: auto;
+  }
+  .farming-panel-header {
+    min-height: 56px;
+    padding: 14px 18px;
+  }
+  .farming-panel-body {
+    padding: 4px 18px 16px;
+  }
+  .farming-setting-row {
+    gap: 12px;
+    padding: 15px 0;
+  }
+  .farming-advanced-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container farming (max-width: 540px) {
+  .farming-setting-row {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 10px;
+  }
+  .farming-setting-row--key {
+    grid-template-areas: "label" "desc" "key" "hint";
+  }
+  .farming-setting-row--key > .farming-keycap {
+    justify-self: start;
+  }
+  .farming-setting-row--switch {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: "label label" "desc desc" "toggle state";
+  }
+  .farming-setting-control,
+  .farming-setting-control--stack,
+  .farming-setting-control--text {
+    align-items: flex-start;
+    justify-content: flex-start;
+    text-align: left;
+  }
+  .farming-scope .ds-select__trigger.farming-select {
+    width: 100%;
+    min-width: 0;
+  }
+  .farming-scope.km-editor .ds-btn.farming-save-button {
+    width: 100%;
+    min-width: 0;
+  }
+  .farming-panel-heading {
+    font-size: var(--farm-fs-heading-compact);
+  }
+  .farming-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .farming-potion-row__details {
+    padding-left: 0;
+  }
+}
+
+/* ------------------------------------------------------------------------------------------------ reduced motion (spec 14) */
+@media (prefers-reduced-motion: reduce) {
+  .farming-page *,
+  .farming-page *::before,
+  .farming-page *::after {
+    transition-duration: var(--farm-motion-none);
+    animation-duration: var(--farm-motion-none);
   }
 }
