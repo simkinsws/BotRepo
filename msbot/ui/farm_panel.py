@@ -1089,7 +1089,7 @@ class FarmPanel(QGroupBox):
 
     def sp_confirm_text(self, mid, res):
         """The Start confirmation of the Smart Patrol input run: it NAMES the map (label + id), the movement keys,
-        every capability on / off with why, MP potions off (not authorized), the duration and F12. A capability that
+        every capability on / off with why, the MP potions line, the duration and F12. A capability that
         is not named as ON here is not active (Resolved).
         0.1.6 settings (review MAJOR-1): a TEST BUILD (app_config.TEST_BUILD) names itself on the FIRST line, in
         capitals; jump attacks set up for a combat run get their ON line (the fixed jump key, no kind names); a combat

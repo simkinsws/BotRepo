@@ -189,8 +189,8 @@ def effective_config(store, map_id, combat, potions, guard_keys, hp_only=False, 
     if potions:
         cfg = SK.with_potions(cfg, saved)
         if hp_only and cfg.mp_potion_key:            # the real game window: HP potions only (the user's approval)
-            notes.append(f"MP potions off: only HP potions are approved (the map's MP key {cfg.mp_potion_key!r} is "
-                         f"not used)")
+            notes.append(f"{MAP_MP_OFF} ({cfg.mp_potion_key!r}; MP potions come only from the Keyboard Mapping "
+                         f"MP potion key, where approved)")
             cfg = replace(cfg, mp_potion_key="")
     x = ExecConfig(allow_attack=combat, **xkw)
     for feature in ("combat", "potions"):
@@ -216,7 +216,7 @@ def effective_config(store, map_id, combat, potions, guard_keys, hp_only=False, 
     return cfg, combat, potions, notes, SK.session_keys(ExecConfig(allow_attack=combat, **xkw), cfg, combat, potions)
 
 
-MAP_MP_OFF = "MP potions off: only HP potions are approved"    # effective_config's note (hp_only) of an unused map key
+MAP_MP_OFF = "MP potions off: the map's own MP key is not used"    # effective_config's note (hp_only) of an unused map key
 MP_SWITCHED_OFF = "MP potions off: switched off on the Farming page"   # 0.1.6 settings: the saved MP switch is off
 MP_LEVEL_OWN = "your character's level"                                 # 0.1.6 key scope P2: which MP potion level
 MP_LEVEL_MAP = "this map's level, none saved for your character"        # ... a run uses (combat_extras' note)

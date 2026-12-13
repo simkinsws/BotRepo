@@ -37,8 +37,8 @@ Lookup (pure functions; D-7: an ambiguity is shown, never guessed):
   0.1.6 C2: the two endings follow what an app run may press NOW (read at call time): skill_use_text() is USED_TEXT
   only while app_config.skill_live() (SKILL_ATTACK_LIVE_APPROVED AND the run authorization naming "skill"), else
   NOT_USED_YET; mp_use_text() is MP_USED only while app_config.mp_live() (MP_POTION_LIVE_APPROVED AND the run
-  authorization naming "mp_potions"), else MP_NOT_USED (pre-flip item 2: never a constant alone). Both constants are
-  False (NOT approved) and no app run authorization names either yet.
+  authorization naming "mp_potions"), else MP_NOT_USED (pre-flip item 2: never a constant alone). In 0.1.6 both
+  constants are True and app_config.c2_authorize names both.
 0.1.6 C3 (jump attacks, smart_patrol/jump_attack.py): an OPTIONAL "jump_attack" field, a list of jump attack kinds
   ("in_place", "advance", "retreat"; none twice). 0.1.6 settings (owner, S3 revision 2): ONE switch, ON BY DEFAULT -
   the field missing = ON; an explicit [] = OFF (a save writes [] when it is switched off); any non-empty list (the

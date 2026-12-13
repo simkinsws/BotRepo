@@ -9,8 +9,8 @@ requested kinds into a run's ExecConfig.jump_attack - combat on, the live consta
 CAPABILITY, and the jump key (Alt, fixed: no new key, no Keyboard Mapping change), both walk keys and the attack key in
 the session's keys AND the key-release guard's list; anything else is off with a note (fail closed). The app
 (app_config.resolve / jump_live, app_run) asks only while the constant is True and authorizes by name through
-app_config.c2_authorize (refuses today); the lab session tool (--jump-attack) through c2_authorized (no lab grant can
-name it today). Readiness / Farming text: combat_config.jump_attack_text, readiness.jump_attack.
+app_config.c2_authorize (0.1.6: grants it); the lab session tool (--jump-attack) through c2_authorized (no lab grant
+can name it today). Readiness / Farming text: combat_config.jump_attack_text, readiness.jump_attack.
 
 What a jump attack is: ONE gated sequence inside the farm loop's own attack gate (FarmLoop._attack, the ONLY attack path;
 its rules - facing turn first, interval, max turn taps, max bursts per target, the observation-after-the-last-key rule -

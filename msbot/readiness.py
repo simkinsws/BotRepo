@@ -87,7 +87,7 @@ Levels, from the engine's verified behaviour (code read 2026-12-07):
                                unchanged (another version's format, a file it cannot read: combat_config.kept):
                                unavailable. A check that fails: not_verified. Never raises. No text claims the skill is used or that the bot attacks
                                (combat_config.NOT_USED_YET). 0.1.6 C2: only while an app run may press the skill
-                               (app_config.skill_live: SKILL_ATTACK_LIVE_APPROVED - False, NOT approved - AND the run
+                               (app_config.skill_live: SKILL_ATTACK_LIVE_APPROVED - True in 0.1.6 - AND the run
                                authorization naming "skill"; never the constant alone) an ok key is ready
                                (combat_config.USED_TEXT) and the unchecked text says the Attack key is used
                                (combat_skill_unchecked()).
@@ -95,7 +95,7 @@ Levels, from the engine's verified behaviour (code read 2026-12-07):
                                ONLY when keys_root is given, jump attacks are switched on (combat_config.jump_on: ON by
                                default - no combat.json or no field -, off by []; a damaged file is combat_skill's
                                line) AND an app run may jump-attack (app_config.jump_live: JUMP_ATTACK_LIVE_APPROVED -
-                               False, NOT approved - AND the run authorization naming "jump_attack"; never the constant
+                               True in 0.1.6 - AND the run authorization naming "jump_attack"; never the constant
                                alone): then ready, text combat_config.jump_attack_text. 0.1.6 settings: with the switch
                                ON BY DEFAULT an item whenever it is on would add an "unavailable" line to every report
                                of a build that never jumps, so without jump_live the report is unchanged (the Farming

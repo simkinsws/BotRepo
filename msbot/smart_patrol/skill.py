@@ -1,6 +1,7 @@
 """0.1.6 "Combat & Job Support", package C2 = M6.2 (standing skill attack) + M6.3 (MP potions), OFFLINE
 (C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/V016_COMBAT_JOB_SUPPORT_PROPOSAL.md, revision 3; R2.1 range, R2.2, R2.3;
-revision 1 design 3.3-3.6). LIVE USE IS NOT APPROVED: both constants below are False.
+revision 1 design 3.3-3.6). Both constants below are True: the 0.1.6 test builds and, since the owner's D-a
+(2026-12-13), the 0.1.6 release; an app run still needs app_config.c2_authorize naming the capability.
 
 The two live locks (changed only by a reviewed commit, after the owner's approval and the independent safety review):
   SKILL_ATTACK_LIVE_APPROVED  the character's combat skill (combat.json + its ONE Keyboard Mapping key) may replace the

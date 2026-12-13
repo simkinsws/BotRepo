@@ -322,7 +322,7 @@ class PageData:
     def smart_patrol(self):
         """F-13 completion: the Smart Patrol session settings for the Farming page - the minutes, the five capabilities
         (on / off, approved for the app), the HP potion key and level of the map Smart Patrol would run on (that map's
-        settings: what the run reads), MP potions as not authorized, and whether a run is active (then every change is
+        settings: what the run reads), MP potions as the app's MP state, and whether a run is active (then every change is
         refused). Read only. 0.1.6 settings: the potion also carries that map's MP potion level ("mp_pct"; 0.1.6 key
         scope P2: only the FALLBACK - a run uses the character's saved level, combat_config.page "mp_potion_pct", and
         this one only while none is saved, assembly.combat_extras); "mp_potions" follows app_config.mp_text (the live

@@ -132,7 +132,7 @@ OBS_AGE = "decision: observation age ms"   # profile value: decision time - the 
 
 def _app_authorize(cap):
     """0.1.6 C3: the app run's authorization by name for the session's execution checks (jump_attack.refused), read
-    at call time: app_config.c2_authorize (refuses every name today)."""
+    at call time: app_config.c2_authorize (0.1.6: grants skill, mp_potions and jump_attack only)."""
     from . import app_config as AC
     return AC.c2_authorize(cap)
 

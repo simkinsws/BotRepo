@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 # App capability approvals (P3 of the F-13 completion milestone): for the authorized private Cosmic lab only. Changed
 # only by a reviewed commit. False: the capability is off with a named note, never a refusal.
 APP_COMBAT_APPROVED = True
-APP_POTIONS_APPROVED = True              # HP potions only; MP potions stay off whatever this says
+APP_POTIONS_APPROVED = True              # HP potions; MP potions only through mp_live() (0.1.6 C2)
 APP_NATIVE_APPROVED = True
 APP_STAND_JUMP_GRAB_APPROVED = True
 APP_LOCATED_WALK_APPROVED = True
@@ -111,7 +111,7 @@ class Resolved:
     configuration: dict = field(default=None, compare=False)   # session_keys.configuration_report (read-only)
     skill: object = None                 # 0.1.6 C2: the combat skill the run presses (skill.SkillSpec) or None
     jump_attack: tuple = ()              # 0.1.6 C3: the jump attack kinds the run uses (jump_attack.setup) or ()
-    explore_unseen: bool = False         # INV-80: combat AND APP_EXPLORE_UNSEEN_APPROVED (a release: always False)
+    explore_unseen: bool = False         # INV-80: combat AND APP_EXPLORE_UNSEEN_APPROVED (the 0.1.6 release: True with combat)
 
     def as_features(self):
         """The summary's 'features', in the lab session tool's field names (plus the app's own capabilities)."""
@@ -232,7 +232,7 @@ def resolve(store, map_id, request, attack_key, guard_keys):
          differs from the map's SAVED attack key, no HP potion key is saved, a key the guard would not release;
       4. the length clamped to [MIN_SECONDS, MAX_SECONDS]; no climb test cap (APP_CLIMB_CAP: product behaviour).
     0.1.6 C2: assembly.combat_extras adds the combat skill and the Keyboard Mapping MP potion, each only while its live
-    constant (skill.py) is True AND c2_authorize names it (safety review M1; never today); their problems are notes
+    constant (skill.py) is True AND c2_authorize names it (safety review M1; 0.1.6: all three); their problems are notes
     (the basic attack / HP potions only), never a refusal. MP potions are off and named (MP_NOTE) while mp_live() is
     False. 0.1.6 C3: the saved jump attacks (jump_attack.configured) through jump_attack.setup, only while
     JUMP_ATTACK_LIVE_APPROVED is True (else nothing is read): a note, never a refusal."""
@@ -257,7 +257,7 @@ def resolve(store, map_id, request, attack_key, guard_keys):
                                                                      list(guard), hp_only=True, attack_key=attack_key)
     cfg, skill, fc_notes, keys = assembly.combat_extras(store, cfg, combat, potions, fc_notes, list(guard),
                                                         attack_key=attack_key,       # 0.1.6 C2 (inert while False;
-                                                        authorize=c2_authorize)      # M1: refused by name today)
+                                                        authorize=c2_authorize)      # M1: named by c2_authorize)
     if cfg.mp_potion_key and not mp_live():                 # hp_only already did it; never an MP key unless approved
         cfg = replace(cfg, mp_potion_key="")                # (defence in depth)
         xkw = {} if attack_key is None else {"key_attack": attack_key}
