@@ -34,6 +34,11 @@ STAGE_EXP = "dashboard: exp/level"
 IDLE, RUNNING, STOPPED = "idle", "running", "stopped"
 
 
+def _count(attacks):
+    """A run's count of sent attack bursts: an int >= 0, else None (unknown; a bool, a negative or a float too)."""
+    return attacks if isinstance(attacks, int) and not isinstance(attacks, bool) and attacks >= 0 else None
+
+
 @dataclass(frozen=True)
 class DashboardSnapshot:
     """One immutable view of the session. None = unknown (never shown as 0). A range (lo, hi) holds the true figure;
@@ -68,12 +73,12 @@ class DashboardSnapshot:
 
 
 class DashboardStats:
-    """Session figures for the dashboard. Host contract: start(now) when the session starts (a new start, or reset(),
-    at every character change: another character reads like a death or a level-up); update(frame, now, attacks) with
-    every loop frame (BGR ndarray of the game client; at least 1 Hz; attacks: the run's attack bursts sent so far, None
-    when unknown); snapshot() from any thread, at most about 10 Hz, never in a spinning loop; stop() at the end. `now`
-    is the host's monotonic clock in seconds, the same for every call. `vitals` is the customer's calibration
-    (`config.VitalsConfig`); without it HP / MP read NOT_CONFIGURED."""
+    """Session figures for the dashboard. Host contract: start(now, attacks) when the session starts (a new start, or
+    reset(), at every character change: another character reads like a death or a level-up); update(frame, now,
+    attacks) with every loop frame (BGR ndarray of the game client; at least 1 Hz); snapshot() from any thread, at most
+    about 10 Hz, never in a spinning loop; stop(now, attacks) at the end. `now` is the host's monotonic clock in
+    seconds, the same for every call; `attacks` the run's attack bursts sent so far, None when unknown. `vitals` is the
+    customer's calibration (`config.VitalsConfig`); without it HP / MP read NOT_CONFIGURED."""
 
     def __init__(self, vitals=None, reader=None, confirm=2, exp_interval_s=EXP_READ_INTERVAL_S, profiler=None):
         self.vitals = vitals if vitals is not None else VitalsConfig()
@@ -94,25 +99,45 @@ class DashboardStats:
         self._hp = self._mp = self._hp_status = self._mp_status = None
         self._run_key = self._run_front = self._late = None
         self._front_s, self._front = 0.0, False   # O-1: time with frames before the first EXP value; the last frame
-        # the latest update at which an attack burst may have been sent (the count changed, or was unknown), the count
-        # then, and how the start-side counting began (snapshot's reasons)
+        # the latest update (or the stop) at which an attack burst may have been sent (the count changed, or was
+        # unknown), the run's count then (start(): its count at the start), and how the start-side counting began
         self._atk_t, self._atk_n, self._atk_why = None, 0, None
         self._errors = 0
         self._tracker.reset()
 
-    def start(self, now):
-        """A new session at `now` (clears the previous one)."""
+    def start(self, now, attacks=None):
+        """A new session at `now` (clears the previous one). `attacks`: the run's attack bursts sent so far at `now`
+        (a Reset during a run: its count then); the session counts bursts from it. None, or not an int >= 0: 0 (any
+        count above it then reads as a burst: conservative)."""
+        attacks = _count(attacks)
         with self._lock:
             self._clear()
             self._state = RUNNING
             self._t_start = self._t_last = self._next_exp = float(now)
+            self._atk_n = 0 if attacks is None else attacks
 
-    def stop(self, now=None):
-        """End of the session: the figures stay, the duration is frozen at `now` (default: the latest update)."""
+    def stop(self, now=None, attacks=None):
+        """End of the session: the figures stay, the duration is frozen at `now` (default: the latest update).
+        `attacks`: the run's final count of sent bursts, by update's rule (None = unknown: a burst may have been sent
+        up to the stop)."""
+        attacks = _count(attacks)
         with self._lock:
             if self._state == RUNNING:
                 self._t_stop = self._t_last if now is None else max(float(now), self._t_last)
                 self._state = STOPPED
+                self._attacked(self._t_stop, attacks)
+
+    def _attacked(self, t, attacks):
+        """Under the lock: an update (or the stop) at `t` with the run's count `attacks` (None = unknown). A count that
+        changed, or is unknown, means a burst may have been sent since the previous one (a count that fell is no loop's
+        own count: the same, conservative); its time is kept."""
+        if attacks is None or attacks != self._atk_n:
+            if self._atk_t is None:
+                self._atk_why = ("after an attack burst may have been sent" if attacks is not None else
+                                 "with the bot's attack count unknown")
+            self._atk_t = t
+            if attacks is not None:
+                self._atk_n = attacks
 
     def reset(self):
         """Back to idle: every figure unknown until the next start()."""
@@ -125,9 +150,7 @@ class DashboardStats:
         running, or `now` earlier than the previous update). The frame is not kept. `attacks`: the run's attack bursts
         sent so far (an int >= 0, sampled after the frame was taken); None, or anything else, = unknown, counted as a
         burst that may have been sent (see `snapshot`)."""
-        now = float(now)
-        if not isinstance(attacks, int) or isinstance(attacks, bool) or attacks < 0:
-            attacks = None
+        now, attacks = float(now), _count(attacks)
         with self._update_lock:
             with self._lock:
                 if self._state != RUNNING or now < self._t_last:
@@ -146,14 +169,7 @@ class DashboardStats:
                     return False                   # stopped or restarted meanwhile
                 first_error = bool(errors) and self._errors == 0
                 self._errors += len(errors)
-                if attacks is None or attacks != self._atk_n:   # a burst may have been sent since the last update (a
-                                                                # count that fell is no loop's own count: the same)
-                    if self._atk_t is None:
-                        self._atk_why = ("after the bot's first attack" if attacks is not None else
-                                         "with the bot's attack count unknown")
-                    self._atk_t = now
-                    if attacks is not None:
-                        self._atk_n = attacks
+                self._attacked(now, attacks)
                 if self._t_first is None:
                     self._t_first = now                # the session's first update: the start-side rule counts from it
                 elif self._late is None and self._atk_t is not None and (usable or self._front):
@@ -228,17 +244,19 @@ class DashboardStats:
           FIRST VALID (confirmed) EXP reading, however long after start() it comes. A late first reading does not by
           itself make a figure a bound: time without a frame (the host gives None while the game is not in front, its
           B2 rule, and the bot sends no key then; or no update at all) counts nothing, and neither does time before the
-          bot's first attack burst (switching to the game, or waiting there, before the first reading). The bound
-          stays only where, from the first update whose count is above 0 (or unknown), frames reached the reader for
-          more than GAP_MAX_S in total before the first read of the start value with the EXP bar unread (the game in
+          bot's first attack burst of the session (switching to the game, or waiting there, before the first
+          reading). The bound stays only where, from the first update whose count differs from the one start() was
+          given (0 at a run's start; the run's count at a Reset during it), or is unknown, frames reached the reader
+          for more than GAP_MAX_S in total before the first read of the start value with the EXP bar unread (the game in
           front, e.g. a menu over the status bar, while the bot fights): gains then are unknown, for the whole
           session. The gap that ends at that first update counts whole (the burst may have been sent at its start); a
           gap between updates counts when a frame came at either end of it, and a frame given while the foreground is
           unknown counts as in front (all conservative). Neither the session duration (from start()) nor EXP per hour
           by it changes;
         - END: the current EXP value was last read more than GAP_MAX_S before the session's end (now, or the stop),
-          AND the count rose, or was unknown, at an update later than GAP_MAX_S before that last read (the margin:
-          EXP of a burst sent just before the last read can show after it): gains since are unknown. With no burst
+          AND the count changed, or was unknown, at an update (or at the stop: its final count) later than GAP_MAX_S
+          before that last read (the margin: EXP of a burst sent just before the last read can show after it): gains
+          since are unknown. With no burst
           since then the stale value is exact: no burst, no EXP. Not latched: it clears when the value is read again
           (as the tracker's own flag).
         RESIDUAL, not handled: a stretch of GAP_MAX_S or less at either end is taken as accounted. At the start there
@@ -248,10 +266,11 @@ class DashboardStats:
         the bot's last attack landing after focus loss, or party or summon EXP) is before the baseline: outside the
         figure by O-1's definition. The count is sampled once per update, after its frame was taken, and dated at
         the frame's time: a burst can be dated up to that frame's age (plus the loop's own lag in counting it, one of
-        its ticks) early, so the END margin is that much shorter; a burst sent after the last update is not seen by
-        the END rule (while running, until the next update; at a stop, for the last host feed period before it). EXP
-        not earned by the bot's bursts (the player's own attacks, e.g. during a run that sends no attack; party or
-        summon EXP) is seen by neither rule: an exact UNDER-count by it at either end."""
+        its ticks) early, so the END margin is that much shorter; while running, a burst sent after the last update
+        is not seen by the END rule until the next update (a stop takes the run's final count). After a Reset during a
+        run, EXP of a burst sent just before the Reset that shows only after it, before the first reading, is before
+        the baseline (O-1). EXP not earned by the bot's bursts (the player's own attacks, e.g. during a run that sends
+        no attack; party or summon EXP) is seen by neither rule: an exact UNDER-count by it at either end."""
         with self._lock:
             if self._state == IDLE:
                 return DashboardSnapshot(IDLE, None, None, None, None, None, None, None, None, None, None, None, None,

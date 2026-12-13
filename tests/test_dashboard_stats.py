@@ -211,7 +211,8 @@ class TestDelayedReadings(unittest.TestCase):
         # sent from the first update) with the EXP bar unread for more than GAP_MAX_S before the first reading: gains
         # then are unknown, so the figures are a bound. An unknown attack count (None) counts the same (conservative).
         # ADAPTED (owner, 2026-12-13): only the reason's wording changed, the figures are those of the earlier rule
-        for attacks, why in ((1, "after the bot's first attack"), (None, "with the bot's attack count unknown")):
+        for attacks, why in ((1, "after an attack burst may have been sent"),
+                             (None, "with the bot's attack count unknown")):
             for late, partial in ((4.0, False), (6.0, True)):
                 with self.subTest(attacks=attacks, late=late):
                     dash, fake = synthetic()
@@ -282,8 +283,8 @@ class TestDelayedReadings(unittest.TestCase):
                 self.assertEqual((s.partial, s.exp_gained), (partial, None if partial else 200))
                 self.assertEqual(s.exp_gained_range, (200, None) if partial else (200, 200))
                 if partial:
-                    self.assertIn("EXP bar unread for 6.5 s after the bot's first attack, before its first reading",
-                                  s.unresolved)
+                    self.assertIn("EXP bar unread for 6.5 s after an attack burst may have been sent, before its first "
+                                  "reading", s.unresolved)
                 else:
                     self.assertIsNone(s.unresolved)
 
@@ -311,8 +312,91 @@ class TestDelayedReadings(unittest.TestCase):
                     self.assertIn("EXP not read for the last 10.0 s", s.unresolved)
                 else:
                     self.assertIsNone(s.unresolved)
-                dash.stop(now=30.0)                      # stopped 20 s after the last read, no burst since: unchanged
+                dash.stop(now=30.0, attacks=n)           # stopped 20 s after the last read, no burst since: unchanged
                 self.assertEqual(dash.snapshot().partial, partial)
+
+    def test_a_burst_right_before_the_stop(self):
+        # review MINOR-1: the value already stale (last read 10.0 s, stopped at 20.2 s, no burst while unread); the
+        # stop's own count decides: unchanged -> exact; one more burst, or unknown (None, the default) -> a bound
+        for final, partial in ((0, False), (1, True), (None, True)):
+            with self.subTest(final=final):
+                dash, fake = synthetic()
+                dash.start(0.0, 0)
+                t = 0.0
+                while t <= 20.0:
+                    fake.value = None if t > 10.0 else (4160, 5, 100) if t < 2.0 else (4500, 5, 100)
+                    dash.update(FRAME, t, 0)
+                    t += 0.5
+                self.assertFalse(dash.snapshot().partial)
+                dash.stop(now=20.2, attacks=final)
+                s = dash.snapshot()
+                self.assertEqual((s.state, s.partial, s.exp_gained), ("stopped", partial, None if partial else 340))
+                if partial:
+                    self.assertIn("EXP not read for the last 10.2 s", s.unresolved)
+
+    def test_count_changes_and_invalid_values(self):
+        # review MINOR-3, the rule pinned: start(0, 5), the count 5 at every update except from (a fall to 3) or at
+        # (None, or an invalid value: True, -1, 3.0, each taken as None) the update of `at`; the bar read until 10.0 s,
+        # then unread to 20.0 s. The marked update is the latest one at which a burst may have been sent: a fall is
+        # kept as the new count (later 3s mark nothing), an unknown value leaves the count at 5 (the 5 after it marks
+        # nothing). A bound only when that update is later than 10.0 - GAP_MAX_S
+        for value in (3, None, True, -1, 3.0):
+            falling = type(value) is int and value == 3              # 3.0 == 3 and True are not counts
+            for at_t in (4.0, 6.0):
+                with self.subTest(value=value, at=at_t):
+                    dash, fake = synthetic()
+                    dash.start(0.0, 5)
+                    t = 0.0
+                    while t <= 20.0:
+                        fake.value = None if t > 10.0 else (4160, 5, 100) if t < 2.0 else (4500, 5, 100)
+                        dash.update(FRAME, t, value if (t >= at_t if falling else t == at_t) else 5)
+                        t += 0.5
+                    self.assertEqual((dash._atk_t, dash._atk_n), (at_t, 3 if falling else 5))
+                    self.assertEqual(dash.snapshot().partial, at_t > 5.0)
+
+    def test_falling_count_before_the_first_reading(self):
+        # review MINOR-3 / NIT-1: a count that falls (no loop's own count) counts as a burst: the start bound, worded
+        # for a burst that may have been sent (not "the bot's first attack")
+        dash, fake = synthetic()
+        dash.start(0.0, 5)
+        t = 0.0
+        while t < 6.0:
+            dash.update(FRAME, t, 3)
+            t += 0.5
+        for v in (at(1000, 10_000, 50), at(1200, 10_000, 50)):
+            fake.value = v
+            for _ in range(2):
+                dash.update(FRAME, t, 3)
+                t += 0.5
+        s = dash.snapshot()
+        self.assertEqual((s.partial, s.exp_gained_range), (True, (200, None)))
+        self.assertIn("EXP bar unread for 6.0 s after an attack burst may have been sent, before its first reading",
+                      s.unresolved)
+
+    def test_start_counts_bursts_from_its_own_count(self):
+        # review MAJOR-1: a session started during a run (a Reset) with the run's count at 50: the bar unread 6 s in
+        # front with no burst since -> exact; one burst after the start -> a bound. An invalid start count is 0
+        for later, partial in ((50, False), (51, True)):
+            with self.subTest(later=later):
+                dash, fake = synthetic()
+                dash.start(0.0, 50)
+                t = 0.0
+                while t < 6.0:
+                    dash.update(FRAME, t, later)
+                    t += 0.5
+                for v in (at(1000, 10_000, 50), at(1200, 10_000, 50)):
+                    fake.value = v
+                    for _ in range(2):
+                        dash.update(FRAME, t, later)
+                        t += 0.5
+                s = dash.snapshot()
+                self.assertEqual((s.partial, s.exp_gained), (partial, None if partial else 200))
+                if partial:
+                    self.assertIn("EXP bar unread for 6.0 s after an attack burst may have been sent", s.unresolved)
+        for bad in (None, True, -1, 3.0):
+            dash, _ = synthetic()
+            dash.start(0.0, bad)
+            self.assertEqual(dash._atk_n, 0, bad)
 
     def test_first_reading_after_the_game_came_to_the_front(self):
         # owner decision O-1 (2026-12-12): the EXP baseline is the first valid reading. 6 s (or 60 s) with the game
