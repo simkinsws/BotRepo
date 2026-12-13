@@ -20,6 +20,8 @@ reader) are used only while jump_attack.JUMP_ATTACK_LIVE_APPROVED is True (NOT a
 "jump_attack" (never today), with combat and every key they press (Alt, fixed; the arrows; the attack key) in the
 session keys and the guard's list (jump_attack.setup); otherwise off with a note - and while the constant is False
 nothing is read and no note is added.
+INV-80: exploration trips (SmartPatrolConfig.explore_unseen) follow from combat while APP_EXPLORE_UNSEEN_APPROVED is
+True (the 0.1.6 TEST build only; a release keeps it False: off, no note, no Start-confirmation line). No key or setting.
 
 Nothing here sends a key or reads the screen: resolve() only reads the map's saved settings (msbot.map_settings, through
 the shared assembly.effective_config, the lab session tool's own rule)."""
@@ -33,6 +35,12 @@ APP_POTIONS_APPROVED = True              # HP potions only; MP potions stay off 
 APP_NATIVE_APPROVED = True
 APP_STAND_JUMP_GRAB_APPROVED = True
 APP_LOCATED_WALK_APPROVED = True
+# INV-80 (look where you cannot see; SmartPatrolConfig.explore_unseen, sightings.py): exploration trips toward the
+# platform out of view longest. Owner decision D-1 (a), 2026-12-13: the 0.1.6 TEST build only (a test-build commit sets
+# this True); a release keeps it False. Not a user setting and no key: it follows from combat (monster goals). False:
+# off, nothing read, no note and no Start-confirmation line - the release run is unchanged.
+APP_EXPLORE_UNSEEN_APPROVED = False
+EXPLORE_NOTE = "exploration of platforms out of view (INV-80): on - test build only, not validated live"
 
 MAX_SECONDS = 2400.0                     # P4: the longest app session (40 minutes; holds a >= 1,830 s long session)
 DEFAULT_SECONDS = 300.0                  # P4: the default length = the validated lab sessions' length
@@ -91,6 +99,7 @@ class Resolved:
     configuration: dict = field(default=None, compare=False)   # session_keys.configuration_report (read-only)
     skill: object = None                 # 0.1.6 C2: the combat skill the run presses (skill.SkillSpec) or None
     jump_attack: tuple = ()              # 0.1.6 C3: the jump attack kinds the run uses (jump_attack.setup) or ()
+    explore_unseen: bool = False         # INV-80: combat AND APP_EXPLORE_UNSEEN_APPROVED (a release: always False)
 
     def as_features(self):
         """The summary's 'features', in the lab session tool's field names (plus the app's own capabilities)."""
@@ -110,7 +119,9 @@ class Resolved:
                     climb_cap=self.climb_cap, refusal=self.refusal,
                     skill=None if self.skill is None else self.skill.to_json(),
                     skill_attack_live_approved=_skill().skill_live(), mp_potion_live_approved=_skill().mp_live(),
-                    jump_attack=list(self.jump_attack), jump_attack_live_approved=_jump().live())
+                    jump_attack=list(self.jump_attack), jump_attack_live_approved=_jump().live(),
+                    explore_unseen=self.explore_unseen,
+                    explore_unseen_approved=approved("APP_EXPLORE_UNSEEN_APPROVED"))
 
 
 def _skill():
@@ -225,6 +236,9 @@ def resolve(store, map_id, request, attack_key, guard_keys):
                                  ExecConfig(allow_attack=True, **xkw))
         if jn:
             notes.append(jn)
+    explore = bool(combat and approved("APP_EXPLORE_UNSEEN_APPROVED"))   # INV-80: the test build only (release: off,
+    if explore:                                                           # no note)
+        notes.append(EXPLORE_NOTE)
     notes += [n for n in fc_notes if not n.startswith("--")]   # e.g. the map's MP key that is not used
     refusals = _refusals(fc_notes)          # (no HP potion key saved: "no potion key is set" - the MP key is dropped)
     lim = SessionLimits()                   # the session's own HP stop (FarmConfig.validate checks the farm one)
@@ -250,4 +264,4 @@ def resolve(store, map_id, request, attack_key, guard_keys):
                     refusal="; ".join(refusals) if refusals else None, map_id=str(map_id), request=request,
                     attack_key=str(attack_key), release_keys=guard, approvals=approvals,
                     configuration=SK.configuration_report(store, map_id, attack_key=attack_key),
-                    skill=skill if combat else None, jump_attack=jump if combat else ())
+                    skill=skill if combat else None, jump_attack=jump if combat else (), explore_unseen=explore)

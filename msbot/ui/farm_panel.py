@@ -1092,8 +1092,9 @@ class FarmPanel(QGroupBox):
         is not named as ON here is not active (Resolved).
         0.1.6 settings (review MAJOR-1): a TEST BUILD (app_config.TEST_BUILD) names itself on the FIRST line, in
         capitals; jump attacks set up for a combat run get their ON line (the fixed jump key, no kind names); a combat
-        skill or jump attacks that resolve() switched off get their note's line. None of these exists in the release
-        (the live constants are False: no TEST_BUILD, no jump attack kinds, no such note), so its text is unchanged."""
+        skill or jump attacks that resolve() switched off get their note's line; INV-80 exploration, when on, its ON
+        line. None of these exists in the release (the live constants are False: no TEST_BUILD, no jump attack kinds,
+        no such note, no exploration), so its text is unchanged."""
         from ..smart_patrol import app_config as AC
         fc, nl = res.farm_cfg, chr(10)
         used = {fc.key_attack} if res.combat else set()
@@ -1132,6 +1133,8 @@ class FarmPanel(QGroupBox):
             lines.append("Jump attacks: ON (jump key Alt).")
         elif off_line("jump attacks off"):                                         # 0.1.6 (MAJOR-1): why not
             lines.append(off_line("jump attacks off"))
+        if res.combat and getattr(res, "explore_unseen", False):                   # INV-80: the test build only
+            lines.append("Exploration of platforms out of view (INV-80): ON - test build only, not validated live.")
         if fc.mp_potion_key:                                                       # 0.1.6 C2: only when resolved
             lines.append(f"MP potions: ON - key '{fc.mp_potion_key}' below {fc.mp_potion_pct:.0f} % MP.")
         elif not AC.mp_live():

@@ -376,6 +376,9 @@ class SmartPatrolRun:
         jump = tuple(getattr(resolved, "jump_attack", ()) or ())
         if jump and not (resolved.combat and JA.live() and JA.authorized(AC.c2_authorize)[0] is True):
             raise ValueError("jump attacks are not approved for this build - nothing was built")
+        explore = bool(getattr(resolved, "explore_unseen", False))   # INV-80: the approval constant AND combat, again
+        if explore and not (resolved.combat and AC.approved("APP_EXPLORE_UNSEEN_APPROVED")):
+            raise ValueError("exploration (INV-80) is not approved for this build - nothing was built")
         if resolved.combat and rb8 is None:
             raise ValueError("combat needs R-B8 (its monster source) - nothing was built")
         if rb8 is not None and getattr(rb8, "fatal", None):
@@ -384,7 +387,8 @@ class SmartPatrolRun:
         from ..stage_profile import StageProfiler
         _, reg = assembly.registration(self.catalog, self.map_id)
         sp_cfg, ex_cfg, limits = PROFILE.product(combat=resolved.combat, stand_jump_grab=resolved.stand_jump_grab,
-                                                 located_walk=resolved.located_walk, seconds=resolved.seconds)
+                                                 located_walk=resolved.located_walk, seconds=resolved.seconds,
+                                                 explore_unseen=explore)
         ex_cfg = replace(ex_cfg, key_attack=resolved.farm_cfg.key_attack)   # the React key (resolve checked it)
         if skill is not None:                                               # 0.1.6 C2: resolve's skill (its key is
             ex_cfg = replace(ex_cfg, skill=skill,                           # in session_keys, so the guard's list;

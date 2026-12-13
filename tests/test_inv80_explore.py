@@ -14,16 +14,23 @@ Geometry: Henesys Hunting Ground II (the recorded INV-80 case) - only as test da
 import sys
 import tempfile
 import unittest
+from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
+import test_smart_patrol_app_run_input as RI  # noqa: E402
 import test_smart_patrol_stage2 as T  # noqa: E402
 
 from msbot import geometry_catalog as GC  # noqa: E402
 from msbot.farm.config import FarmConfig  # noqa: E402
+from msbot.farm.input import InputEngine  # noqa: E402
 from msbot.farm.planner import Decision, State  # noqa: E402
+from msbot.smart_patrol import app_config as AC  # noqa: E402
+from msbot.smart_patrol import app_run as AR  # noqa: E402
+from msbot.smart_patrol import profile as PROFILE  # noqa: E402
 from msbot.observation import MonsterObs  # noqa: E402
 from msbot.smart_patrol import geograph as GG  # noqa: E402
 from msbot.smart_patrol import policy as P  # noqa: E402
@@ -502,6 +509,70 @@ class TestTripBooking(unittest.TestCase):
             c.tick(None, None, None, 200.0)
         self.assertEqual((c.goal, c._trip, c.sightings.fails), (None, None, {12: 1}))
 
+
+class TestAppWiring(unittest.TestCase):
+    """Owner D-1 (a): the app's Smart Patrol run takes explore_unseen only from app_config.APP_EXPLORE_UNSEEN_APPROVED
+    (False in a release; the 0.1.6 test build flips it in its own commit) AND combat - no setting, no key. The release
+    run, its notes, features and Start confirmation are unchanged; a hand-made configuration cannot switch it on."""
+
+    FSOE = "100040000"
+    LINE = "Exploration of platforms out of view (INV-80): ON - test build only, not validated live."
+
+    def approval(self, value):
+        """the INV-80 approval constant patched to `value`; None: its committed value."""
+        return nullcontext() if value is None else mock.patch.object(AC, "APP_EXPLORE_UNSEEN_APPROVED", value)
+
+    def resolve(self, request=None, approved=None):
+        with self.approval(approved):
+            return RI.resolved(self.FSOE, request)                   # (the other app approvals patched True)
+
+    def prepare(self, res, approved=None):
+        run = AR.SmartPatrolRun(lambda: None, GC.Catalog(GC.ROOT), self.FSOE, T.FastEStop())
+        with self.approval(approved):
+            run.prepare(AR.INPUT_MODE, engine=InputEngine(T.FakeKeyboard(), lambda: True, T.FastEStop()), resolved=res,
+                        rb8=RI.FakeRb8() if res.combat else None)
+        self.addCleanup(run.stop, "test end")
+        return run
+
+    @staticmethod
+    def confirm(res):
+        from msbot.ui.farm_panel import FarmPanel
+        return FarmPanel.sp_confirm_text(SimpleNamespace(_map_label=lambda mid: "a map"), "100040000", res)
+
+    def test_a_release_never_enables_it(self):
+        if getattr(AC, "TEST_BUILD", None):
+            self.skipTest("a test build: the release state is checked on the release side")
+        self.assertIs(AC.APP_EXPLORE_UNSEEN_APPROVED, False)          # the committed release value
+        self.assertFalse(PROFILE.product(combat=True)[0].explore_unseen)   # every other caller: OFF
+        for req in (AC.RunRequest(), replace(AC.RunRequest(), combat=False, hp_potions=False)):
+            res = self.resolve(req)
+            self.assertIs(res.explore_unseen, False)
+            self.assertNotIn(AC.EXPLORE_NOTE, res.notes)
+            f = res.as_features()
+            self.assertEqual((f["explore_unseen"], f["explore_unseen_approved"]), (False, False))
+            self.assertNotIn("Exploration", self.confirm(res))
+            run = self.prepare(res)
+            self.assertFalse(run.ctl.cfg.explore_unseen); self.assertFalse(run.ctl._explore_on())
+        run = AR.SmartPatrolRun(lambda: None, GC.Catalog(GC.ROOT), self.FSOE, T.FastEStop())
+        eng = InputEngine(T.FakeKeyboard(), lambda: True, T.FastEStop())
+        with self.assertRaisesRegex(ValueError, r"exploration \(INV-80\) is not approved"):   # a hand-made
+            run.prepare(AR.INPUT_MODE, engine=eng, resolved=replace(self.resolve(), explore_unseen=True),
+                        rb8=RI.FakeRb8())
+        self.assertIsNone(run.session)                                # nothing was built
+        self.assertEqual(eng.kb.events, [])
+
+    def test_the_approval_turns_it_on_with_combat_only(self):
+        res = self.resolve(approved=True)
+        self.assertIs(res.explore_unseen, True); self.assertIn(AC.EXPLORE_NOTE, res.notes)
+        self.assertEqual(res.as_features()["explore_unseen"], True)
+        self.assertIn(self.LINE, self.confirm(res).split("\n"))
+        run = self.prepare(res, approved=True)
+        self.assertTrue(run.ctl.cfg.explore_unseen); self.assertTrue(run.ctl._explore_on())
+        off = self.resolve(replace(AC.RunRequest(), combat=False, hp_potions=False), approved=True)
+        self.assertIs(off.explore_unseen, False); self.assertNotIn(AC.EXPLORE_NOTE, off.notes)   # follows combat
+        self.assertNotIn("Exploration", self.confirm(off))
+        rel = self.resolve(approved=False)                            # only that line differs from the release text
+        self.assertEqual(self.confirm(res).replace(self.LINE + "\n", "", 1), self.confirm(rel))
 
 if __name__ == "__main__":
     unittest.main()
