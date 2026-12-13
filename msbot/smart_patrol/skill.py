@@ -68,10 +68,10 @@ from dataclasses import dataclass
 
 log = logging.getLogger("msbot.smart_patrol")
 
-SKILL_ATTACK_LIVE_APPROVED = True    # 0.1.6 combat test build only (owner 2026-12-12)
-MP_POTION_LIVE_APPROVED = True       # 0.1.6 combat test build only (owner 2026-12-12)
+SKILL_ATTACK_LIVE_APPROVED = True    # 0.1.6 release (owner D-a 2026-12-13; test builds since 2026-12-12)
+MP_POTION_LIVE_APPROVED = True       # 0.1.6 release (owner D-a 2026-12-13; test builds since 2026-12-12)
 
-CAPABILITY_SKILL = "skill"          # the run authorization's name for the combat skill (M1; none can name it yet)
+CAPABILITY_SKILL = "skill"          # the run authorization's name for the combat skill (M1; app_config.APP_C2_CAPABILITIES)
 CAPABILITY_MP = "mp_potions"        # ... and for the Keyboard Mapping MP potion
 
 # The MP check (module docstring; S3_DIAGNOSTIC.md revision 2). Every value PROVISIONAL, from ONE lab character:

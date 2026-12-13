@@ -19,8 +19,7 @@ SHA-256 of every file under dist/MSFarmBot-app and of dist/MSFarmBot-launcher.ex
 lines). Both records are removed before PyInstaller runs (it replaces dist/), so only a build that passed every gate
 leaves them.
 TEST BUILD (0.1.6 combat test build, owner 2026-12-12): while msbot.smart_patrol.app_config carries a truthy TEST_BUILD
-or APP_EXPLORE_UNSEEN_APPROVED is True (marked_test_build(); a test-build-only commit sets them, never a release), only
---no-installer may build; every installer,
+(marked_test_build(); a test-build-only commit sets it, never a release), only --no-installer may build; every installer,
 distributable or --check of one is refused (exit 11), and the portable build writes TEST_BUILD_MARKER ("TEST BUILD - NOT
 FOR DISTRIBUTION") into the --out folder, dist and the app folder (so the bundle hashes cover it). Every build removes
 an earlier marker first.
@@ -102,19 +101,13 @@ TEST_BUILD_REFUSAL = ("REFUSED: this checkout is a TEST BUILD ({what}): only a p
                       "made from it, never an installer or a distributable build. Nothing was built.")
 
 
-EXPLORE_MARK = "APP_EXPLORE_UNSEEN_APPROVED is True (INV-80 exploration: a test-build-only capability)"
-
-
 def marked_test_build():
     """The checkout's TEST BUILD text (msbot.smart_patrol.app_config.TEST_BUILD), or None. Read at call time.
-    INV-80 re-check MINOR-B (defence in depth): app_config.APP_EXPLORE_UNSEEN_APPROVED True also marks the checkout as a
-    TEST BUILD (EXPLORE_MARK), so a commit that flips that one constant without TEST_BUILD still builds no installer or
-    distributable - its only gate is that constant (no release-refused authorization, unlike the C2 / C3 ones)."""
+    (INV-80 re-check MINOR-B, 725fcbd, also treated APP_EXPLORE_UNSEEN_APPROVED True as a test build while exploration
+    was test-build-only. Withdrawn for the 0.1.6 release: the owner's D-a, 2026-12-13, ships exploration ON.)"""
     from msbot.smart_patrol import app_config
     v = getattr(app_config, "TEST_BUILD", None)
-    if v:
-        return str(v)
-    return EXPLORE_MARK if getattr(app_config, "APP_EXPLORE_UNSEEN_APPROVED", False) is True else None
+    return str(v) if v else None
 
 
 def default_rb8_catalog():

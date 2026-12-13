@@ -1,7 +1,7 @@
 """0.1.6 "Combat & Job Support", package C3 = M6.4 (jump attack in place) + M6.5 (moving jump attack), OFFLINE, phase A
 (C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/V016_COMBAT_JOB_SUPPORT_PROPOSAL.md, revision 3: C3 row, R2.2, R2.3).
-LIVE USE IS NOT APPROVED: JUMP_ATTACK_LIVE_APPROVED is False, and on top of it a run authorization must NAME
-CAPABILITY ("jump_attack") - nothing can grant that name today (fail closed).
+Live use needs JUMP_ATTACK_LIVE_APPROVED True AND a run authorization that NAMES CAPABILITY ("jump_attack"); fail closed
+otherwise. 0.1.6 release (owner D-a, 2026-12-13): both (app_config.c2_authorize); the combat test builds before.
 Phase B (the C2 pattern of the combat skill / MP potions): ONE switch in combat.json's optional "jump_attack" field
 (combat_config.jump_on, 0.1.6 settings: ON BY DEFAULT - missing = ON, [] = off, an older list of kinds = ON); ON = every
 kind (configured); lists are parsed by parse_kinds; setup() is the ONE rule that turns
@@ -127,8 +127,8 @@ from . import policy as P
 
 log = logging.getLogger("msbot.smart_patrol")
 
-JUMP_ATTACK_LIVE_APPROVED = True    # 0.1.6 combat test build only (owner 2026-12-12)
-CAPABILITY = "jump_attack"          # the run authorization's name (only the 0.1.6 combat test build's app names it)
+JUMP_ATTACK_LIVE_APPROVED = True    # 0.1.6 release (owner D-a 2026-12-13; test builds since 2026-12-12)
+CAPABILITY = "jump_attack"          # the run authorization's name (app_config.APP_C2_CAPABILITIES)
 ACTION = "jump_attack"              # the Intent action of a decided jump attack (the executor's own route)
 KINDS = ("in_place", "advance", "retreat")
 

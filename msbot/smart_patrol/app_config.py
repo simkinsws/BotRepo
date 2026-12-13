@@ -9,19 +9,18 @@ show them):
   (b) its app approval constant below is False ("off (not approved for the app ...)").
 A capability that was requested AND approved but cannot run (a configuration conflict, a missing key) REFUSES the
 Start with its reason (Resolved.refusal); it never silently drops out.
-MP potions are off (AGENTS D73: "MP potions stay off"): an OUTSTANDING V1 requirement, named in every note list, while
-skill.MP_POTION_LIVE_APPROVED is False (0.1.6 C2, M6.3; NOT approved). The combat skill (C2, M6.2) is used only while
-skill.SKILL_ATTACK_LIVE_APPROVED is True (NOT approved). Both through assembly.combat_extras, after effective_config:
-with both False every result here is the C1 one. Each ALSO needs the app's run authorization naming it
-(c2_authorize; safety review M1), which the app does not have yet: with the constants True an app run still gets the
-C1 keys. A skill or MP potion that cannot be used is a note, never a refusal.
+MP potions (0.1.6 C2, M6.3) are used only while skill.MP_POTION_LIVE_APPROVED is True, and the combat skill (C2, M6.2)
+only while skill.SKILL_ATTACK_LIVE_APPROVED is True. Both through assembly.combat_extras, after effective_config: with
+both False every result here is the C1 one. Each ALSO needs the app's run authorization naming it (c2_authorize;
+safety review M1). A skill or MP potion that cannot be used is a note, never a refusal.
 0.1.6 C3: jump attacks (jump_attack.py) likewise: the character's saved kinds (jump_attack.configured, their one
-reader) are used only while jump_attack.JUMP_ATTACK_LIVE_APPROVED is True (NOT approved) AND c2_authorize names
-"jump_attack" (never today), with combat and every key they press (Alt, fixed; the arrows; the attack key) in the
-session keys and the guard's list (jump_attack.setup); otherwise off with a note - and while the constant is False
-nothing is read and no note is added.
+reader) are used only while jump_attack.JUMP_ATTACK_LIVE_APPROVED is True AND c2_authorize names "jump_attack", with
+combat and every key they press (Alt, fixed; the arrows; the attack key) in the session keys and the guard's list
+(jump_attack.setup); otherwise off with a note - and while the constant is False nothing is read and no note is added.
 INV-80: exploration trips (SmartPatrolConfig.explore_unseen) follow from combat while APP_EXPLORE_UNSEEN_APPROVED is
-True (the 0.1.6 TEST build only; a release keeps it False: off, no note, no Start-confirmation line). No key or setting.
+True. No key or setting.
+0.1.6 release (owner D-a, 2026-12-13): the three constants, the authorization and exploration are on (they were the
+combat test builds' only, S3-S9); TEST_BUILD is None.
 
 Nothing here sends a key or reads the screen: resolve() only reads the map's saved settings (msbot.map_settings, through
 the shared assembly.effective_config, the lab session tool's own rule)."""
@@ -35,17 +34,21 @@ APP_POTIONS_APPROVED = True              # HP potions only; MP potions stay off 
 APP_NATIVE_APPROVED = True
 APP_STAND_JUMP_GRAB_APPROVED = True
 APP_LOCATED_WALK_APPROVED = True
-# 0.1.6 combat test build only (owner 2026-12-12): this checkout is a TEST BUILD. Its text is the FIRST note of every
-# Resolved and its own field in as_features (summary.json); release_build refuses every installer and distributable
-# build while it is set (only a portable --no-installer build, marked TEST BUILD - NOT FOR DISTRIBUTION).
-TEST_BUILD = "0.1.6 combat test build - not for distribution"
-TEST_BUILD_CAPABILITIES = ("skill", "mp_potions", "jump_attack")   # the ONLY names c2_authorize grants
+# A TEST BUILD text (0.1.6 combat test builds 1-6, owner 2026-12-12): when set, it is the FIRST note of every Resolved
+# and its own field in as_features (summary.json), and release_build refuses every installer and distributable build
+# (only a portable --no-installer build, marked TEST BUILD - NOT FOR DISTRIBUTION). None: a release checkout.
+# 0.1.6 release candidate (owner D-a, 2026-12-13): None.
+TEST_BUILD = None
+# The C2 / C3 capabilities the app's run authorization grants (c2_authorize): EXACTLY these names. 0.1.6 release (owner
+# D-a, 2026-12-13, after the test builds' S3-S9 evidence): granted in the app; they were test-build-only before.
+APP_C2_CAPABILITIES = ("skill", "mp_potions", "jump_attack")
+TEST_BUILD_CAPABILITIES = APP_C2_CAPABILITIES      # (the test builds' name for the same list)
 # INV-80 (look where you cannot see; SmartPatrolConfig.explore_unseen, sightings.py): exploration trips toward the
-# platform out of view longest. Owner decision D-1 (a), 2026-12-13: the 0.1.6 TEST build only (a test-build commit sets
-# this True); a release keeps it False. Not a user setting and no key: it follows from combat (monster goals). False:
-# off, nothing read, no note and no Start-confirmation line - the release run is unchanged.
-APP_EXPLORE_UNSEEN_APPROVED = True       # 0.1.6 TEST BUILD ONLY (build 6 candidate, owner D-1 2026-12-13); release: False
-EXPLORE_NOTE = "exploration of platforms out of view (INV-80): on - test build only, not validated live"
+# platform out of view longest. Not a user setting and no key: it follows from combat (monster goals). False: off,
+# nothing read, no note and no Start-confirmation line. Test build 6 only until the owner's D-a (2026-12-13, after S9:
+# lower floors in every 5-minute window, no collapse): on in the 0.1.6 release.
+APP_EXPLORE_UNSEEN_APPROVED = True       # 0.1.6 release (owner D-a, 2026-12-13)
+EXPLORE_NOTE = "exploration of platforms out of view (INV-80): on"
 
 MAX_SECONDS = 18000.0                    # 0.1.6 D-1 (owner, 2026-12-12): the longest app session, 300 minutes (was P4's
                                          # 40-minute lab sizing). There is NO unlimited mode.
@@ -147,12 +150,14 @@ def _jump():
 def c2_authorize(cap):
     """0.1.6 C2, safety review M1: the app's run authorization of a C2 capability BY NAME (skill.CAPABILITY_SKILL /
     CAPABILITY_MP, jump_attack.CAPABILITY) -> (ok, why).
-    0.1.6 combat test build only (owner 2026-12-12): it grants EXACTLY "skill", "mp_potions" and "jump_attack"
-    (TEST_BUILD_CAPABILITIES) and refuses every other name. The grant is not an enable: the user's own Farming page
-    switches (the combat skill switched on, the MP potion switch, the saved jump attack kinds) and every existing
-    check still decide, fail closed. The lab session tool keeps its own authorization (no lab grant names these)."""
-    if TEST_BUILD and isinstance(cap, str) and cap in TEST_BUILD_CAPABILITIES:
-        return True, f"0.1.6 combat test build: {cap} as set on the Farming page"
+    It grants EXACTLY "skill", "mp_potions" and "jump_attack" (APP_C2_CAPABILITIES) and refuses every other name: in
+    the combat test builds only until the owner's D-a (2026-12-13); in the 0.1.6 release since. The grant is not an
+    enable: the user's own Farming page switches (the combat skill switched on, the MP potion switch, the saved jump
+    attack kinds) and every existing check still decide, fail closed - and game input itself stays behind every
+    existing gate (the app's input authorization, focus, the guard, the stops). The lab session tool keeps its own
+    authorization (no lab grant names these)."""
+    if isinstance(cap, str) and cap in APP_C2_CAPABILITIES:
+        return True, f"0.1.6: {cap} as set on the Farming page"
     return False, f"no run authorization names {cap!r} in the app (not available yet)"
 
 
@@ -266,8 +271,8 @@ def resolve(store, map_id, request, attack_key, guard_keys):
                                  ExecConfig(allow_attack=True, **xkw))
         if jn:
             notes.append(jn)
-    explore = bool(combat and approved("APP_EXPLORE_UNSEEN_APPROVED"))   # INV-80: the test build only (release: off,
-    if explore:                                                           # no note)
+    explore = bool(combat and approved("APP_EXPLORE_UNSEEN_APPROVED"))   # INV-80 (0.1.6 release, owner D-a)
+    if explore:
         notes.append(EXPLORE_NOTE)
     notes += [n for n in fc_notes if not n.startswith("--")]   # e.g. the map's MP key that is not used
     refusals = _refusals(fc_notes)          # (no HP potion key saved: "no potion key is set" - the MP key is dropped)
@@ -288,7 +293,7 @@ def resolve(store, map_id, request, attack_key, guard_keys):
     if clamped != seconds:
         notes.append(f"session length {seconds:g} s set to {clamped:g} s (allowed {MIN_SECONDS:g}-{MAX_SECONDS:g} s)")
     cap = APP_CLIMB_CAP
-    if TEST_BUILD:                          # 0.1.6 combat test build only: the FIRST note of every run
+    if TEST_BUILD:                          # a combat test build only: the FIRST note of every run (release: None)
         notes.insert(0, TEST_BUILD)
     return Resolved(farm_cfg=cfg, combat=combat, hp_potions=potions, native=on["native"],
                     stand_jump_grab=on["stand_jump_grab"], located_walk=on["located_walk"], seconds=clamped,
