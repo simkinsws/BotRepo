@@ -447,6 +447,7 @@ class TestPanelPushes(_Panel):
     def panel(self, pending):
         w = self.make(); f = w.farm
         f.settings_model.set("alert_topic", "chan")
+        w.settings["notify_started"] = False        # v0.1.7: no "started" push - these tests count the stops' pushes
         self.note_eng = away_release("A")[4] if pending else None
         f.sp_run_factory = lambda *a, **kw: (self.calls.append("run.new"), PendingRun(self, *a, **kw))[1]
         return w, f
@@ -511,18 +512,21 @@ class TestPanelPushes(_Panel):
 
     def test_without_a_pending_key_the_pushes_are_as_before(self):
         w, f = self.panel(False)
-        for name, trigger, pushed in (("the user's Stop", lambda: f.stop_farm("stopped by user (STOP FARM)"), False),
+        stopped = ("MapleStory: Smart Patrol stopped", "character lost")
+        for name, trigger, pushed in (("the user's Stop", lambda: f.stop_farm("stopped by user (STOP FARM)"), None),
                                       ("the time limit", lambda: self.runs[-1].own_stop("session time limit 300 s"),
-                                       False),
-                                      ("character lost", lambda: self.runs[-1].own_stop("character lost"), True),
-                                      ("the emergency stop", lambda: f.estop.trigger("F12"), False)):
+                                       "finished"),            # v0.1.7: its completion push (not a stop push)
+                                      ("character lost", lambda: self.runs[-1].own_stop("character lost"), stopped),
+                                      ("the emergency stop", lambda: f.estop.trigger("F12"), None)):
             with self.subTest(name):
                 run = self.started(); f.push.reset_mock()
                 trigger()
                 self.assertTrue(pump(lambda: f._sp is None, 5), self.calls); pump(lambda: False, 0.3)
-                self.assertEqual(f.push.call_count, int(pushed), f.push.call_args_list)
-                if pushed:
-                    self.assertEqual(f.push.call_args[0][1:], ("MapleStory: Smart Patrol stopped", "character lost"))
+                self.assertEqual(f.push.call_count, int(pushed is not None), f.push.call_args_list)
+                if pushed == "finished":
+                    self.assertEqual(f.push.call_args[0][1], "MapleStory: Smart Patrol finished")
+                elif pushed:
+                    self.assertEqual(f.push.call_args[0][1:], stopped)
                 f.estop.reset()
 
     def test_the_close_waits_for_the_stop_push_in_flight(self):

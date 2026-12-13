@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QGridLayout, 
 from .. import character_keys as CK
 from .. import client as game_client
 from .. import notify
+from .. import run_notices as RN
 from ..perception.verification import THRESHOLD as LD_THRESHOLD, find_lie_detector
 
 from ..capture import WindowSource
@@ -214,6 +215,7 @@ SP_INPUT = "smart_patrol"                       # the Smart Patrol run WITH game
 from . import prompts as P
 from .settings_binding import bind
 from .shell.status_view import SP_CLASSIC as SP_CLASSIC_TEXT     # pure module (no widgets): one copy of the text
+from .shell.status_view import NOT_IN_FRONT     # v0.1.7: the focus-pause reasons (the periodic status: "paused")
 
 class FarmPanel(QGroupBox):
     def __init__(self, main):
@@ -260,6 +262,9 @@ class FarmPanel(QGroupBox):
         self._pushes_lock = threading.Lock()            # guards _stop_pushes only (UI, run and loop threads add to it)
         self._note_pushed = None                        # stuck-key review MINOR-3: the loop whose pending-key note
         #                                                 was pushed (once per stop; under _push_lock)
+        self.delivery = RN.Delivery()                   # v0.1.7: the last phone notification's kind, time and result
+        self.session_stats = None                       # v0.1.7: () -> the Dashboard's session figures or None (the
+        #                                                 React shell sets it; run_notices.dashboard_figures)
 
         g = QGridLayout(self); g.setColumnStretch(1, 1)
         self.mode = QComboBox()
@@ -360,9 +365,12 @@ class FarmPanel(QGroupBox):
         t = self.settings_model.alert_topic.strip()
         if not t:
             self.warn("Set a channel name first (press New)."); return
+        token = self.delivery.begin(RN.TEST)
         ok, detail = self.push(t, "MS Farm Bot test", "Test alert - phone alerts work.", priority="default", wait=True)
+        self.delivery.done(token, ok, detail)
         (P.info if ok else P.warning)(
-            "Phone alerts", "Test sent - did your phone show it?" if ok else f"Sending failed: {detail}", self)
+            "Phone alerts", "Test sent: ntfy.sh accepted it. Check that your phone shows it." if ok
+            else f"Sending failed: {detail}", self)
 
     def check_lie_detector(self):
         """While the farm loop runs: is the Lie Detector window on screen? The panel's own check runs on its own thread
@@ -424,9 +432,10 @@ class FarmPanel(QGroupBox):
         if t:
             self._track_push(self.push(t, "MapleStory: Lie Detector!",
                                        self._with_note("Lie Detector on screen - bot stopped. Pass it by hand now.",
-                                                       mine)))
+                                                       mine), on_done=self._on_done(RN.LIE_DETECTOR)))
         else:
             log.warning("no phone alert channel set - only the PC alarm sounded")
+            self.delivery.failed(RN.LIE_DETECTOR, RN.NO_CHANNEL)
         # The screenshot is evidence only, never in the release configuration (msbot.release); development / lab: while
         # diagnostic recording is on, as before. The stop, the alarm and the push above happen in every configuration.
         if self.recording_consent() and release.may_write_screen_images():
@@ -630,7 +639,10 @@ class FarmPanel(QGroupBox):
         self.alarm()
         t = self.settings_model.alert_topic.strip()
         if t:
-            self._track_push(self.push(t, "MapleStory: wrong map", self._with_note(push, mine)))
+            self._track_push(self.push(t, "MapleStory: wrong map", self._with_note(push, mine),
+                                       on_done=self._on_done(RN.WRONG_MAP)))
+        else:
+            self.delivery.failed(RN.WRONG_MAP, RN.NO_CHANNEL)
 
     def start_check_map(self):
         """Before START FARM: None = OK (or no guard), else the reason to refuse."""
@@ -1538,6 +1550,7 @@ class FarmPanel(QGroupBox):
                 safety_age=self._safety_age, profile=self.main.profile,   # measurement only: summary.json's calibration
                 detailed=detailed)                      # 0.1.6 D-2 / D-3: detailed or standard evidence
             diagnostics.set_detailed_log(detailed)      # msbot.log: standard filters only its periodic lines
+            sp["t0"] = self.clock()                     # v0.1.7: no later than the session's own clock (its time limit)
             run.start(AR.INPUT_MODE, engine=engine, resolved=res, rb8=rb8)
         except _NotStarted as e:
             return self._sp_abort(e.why, run)
@@ -1549,6 +1562,7 @@ class FarmPanel(QGroupBox):
         if sp["lost"]:                                  # lost before the run existed: it ends at once
             run.stop(sp["lost"])
         self.main.profile_box.setEnabled(False); self.main.calib_btn.setEnabled(False)
+        self._started_push(sp, run, res)                # v0.1.7: after the whole start chain, never before
 
     def monster_search_held(self):
         """True while a Smart Patrol input run keeps the engine's own monster search off (MainWindow._sync_rb8)."""
@@ -1559,13 +1573,14 @@ class FarmPanel(QGroupBox):
     #                                                                       push) and the user's F12 are not pushed -
     #                                                 unless the stop names a key that may still be down (MINOR-3)
     PUSH_OWN = ("LIE DETECTOR",)                      # its own alert (on_lie_detector) carries that note itself
+    TIME_LIMIT = "session time limit"                 # v0.1.7: the run's normal end -> its completion push instead
     SP_TITLE, BOT_TITLE = "MapleStory: Smart Patrol stopped", "MapleStory: bot stopped"
 
     def _sp_notify(self, why):
         """The Smart Patrol input run stopped BY ITSELF (the run thread): the panel's notice and ONE phone push for an
         abnormal stop - not the user's Stop (never own), the time limit, the Lie Detector (on_lie_detector pushes) or
         the emergency stop, unless the stop names a key that may still be down (stuck-key MINOR-3: _sp_push). Short
-        text, no path."""
+        text, no path. v0.1.7: the time limit (the normal end) sends the completion push instead (_sp_push)."""
         self._note = why
         text = str(why or "")
         from ..smart_patrol.app_run import NATIVE_FAULT_STOP
@@ -1594,14 +1609,20 @@ class FarmPanel(QGroupBox):
         Stuck-key review MINOR-3 / the audit: a stop text that names a key whose release may not have reached the game
         is pushed WHATEVER the stop (the time limit and the emergency stop included; the Lie Detector's own alert
         carries it instead) with the key and the remedy FIRST, never cut (input.push_text) - once per stop (the loop:
-        _note_pushed) and still at most once per run. title: default SP_TITLE (a farm-loop stop: BOT_TITLE)."""
+        _note_pushed) and still at most once per run. title: default SP_TITLE (a farm-loop stop: BOT_TITLE).
+        v0.1.7: the run's normal end (TIME_LIMIT, nothing pending named) of a running input run takes that ONE push as
+        its completion push (_finished_push), so a completion and a stop push never both fire for one end. The
+        unexpected-stop push follows the user's "stops" preference; a pending-key note is always pushed."""
         text = str(text or "")
         import re
         short = re.sub(r"[A-Za-z]:[\\/]\S*|\\\\\S*|(?<!\w)/[^\s/]+/\S*", "<path>", text)
         first = push_text(short)                        # None: nothing pending was named - exactly as before
-        if (text.startswith(self.PUSH_NOT) if first is None else text.startswith(self.PUSH_OWN)):
+        done = first is None and text.startswith(self.TIME_LIMIT)       # v0.1.7: the normal end
+        if not done and (text.startswith(self.PUSH_NOT) if first is None else text.startswith(self.PUSH_OWN)):
             return
         sp = self._sp if sp is None else sp
+        if done and sp is None:
+            return                                      # a completion belongs to a running input run
         with self._push_lock:                           # the run thread and the UI thread: one push per run
             if sp is not None and sp.get("pushed"):
                 return
@@ -1609,15 +1630,125 @@ class FarmPanel(QGroupBox):
                 return                                  # this stop's note was pushed already (one push per stop)
             if sp is not None:
                 sp["pushed"] = True
+        if done:
+            return self._finished_push(sp)
+        kind = RN.STOPPED if first is None else RN.KEY
+        if not RN.wanted(self._notify_settings(), kind):
+            return
         t = self.settings_model.alert_topic.strip()
         if not t:
+            self.delivery.failed(kind, RN.NO_CHANNEL)
             return
         if first is None and len(short) > 140:
             short = short[:137] + "..."
         try:
-            self._track_push(self.push(t, title or self.SP_TITLE, short if first is None else first))
+            self._track_push(self.push(t, title or self.SP_TITLE, short if first is None else first,
+                                       on_done=self._on_done(kind)))
         except Exception:
             log.exception("Smart Patrol stop push failed")
+
+    # ---- v0.1.7: run notifications (started, finished, periodic status), preferences, delivery status
+    def _notify_settings(self):
+        s = getattr(self.main, "settings", None)
+        return s if isinstance(s, dict) else {}
+
+    def notify_prefs(self):
+        """The phone notification preferences (run_notices.prefs: defaults for anything not saved)."""
+        return RN.prefs(self._notify_settings())
+
+    def save_notify_prefs(self, args):
+        """The Alerts page's preferences {name: value} (run_notices.setting_changes), saved with the app settings next to
+        the channel. ValueError (nothing changed) for a value not understood; OSError when the file cannot be written."""
+        new = RN.setting_changes(args)
+        self.main.settings.update(new)
+        self.main.store.save_app(self.main._app_settings())
+        log.info("phone notification preferences saved: %s", ", ".join(f"{k}={v}" for k, v in new.items()))
+        return self.notify_prefs()
+
+    def _on_done(self, kind):
+        """A phone push of `kind` is about to be sent through self.push (the transport, replaceable in tests): it becomes
+        the delivery status's last notification. -> the push's on_done(ok, detail), which keeps its result there (on
+        the push's own thread)."""
+        token = self.delivery.begin(kind)
+        return lambda ok, detail: self.delivery.done(token, ok, detail)
+
+    def _notice(self, kind, text):
+        """A run notification (started / finished / status): only when the user wants it; without a channel nothing is
+        sent (the delivery status says so). Tracked for the bounded close wait as every push. Never raises."""
+        try:
+            if not RN.wanted(self._notify_settings(), kind):
+                return
+            t = self.settings_model.alert_topic.strip()
+            if not t:
+                self.delivery.failed(kind, RN.NO_CHANNEL)
+                return
+            self._track_push(self.push(t, RN.TITLES[kind], text, priority=RN.PRIORITY[kind], tags=RN.TAGS[kind],
+                                       on_done=self._on_done(kind)))
+        except Exception:
+            log.exception("phone notification (%s) failed", kind)
+
+    def _stats(self):
+        """The Dashboard's session figures (session_stats), or None."""
+        f = self.session_stats
+        try:
+            return f() if callable(f) else None
+        except Exception:
+            log.exception("session statistics not read for a notification")
+            return None
+
+    def _started_push(self, sp, run, res):
+        """ONE 'started' push per Smart Patrol input run (UI thread), at the end of the start chain: the guard, the
+        verification, the input check, F12, R-B8 and run.start all succeeded. Not when the run is already over (e.g.
+        its verification was lost meanwhile). The run's start time for the finished / status texts was kept just before
+        run.start (sp["t0"]), so a run ended by its time limit never reads shorter than that limit."""
+        try:
+            sp.setdefault("t0", self.clock())
+            if sp.get("lost") or not run.snapshot().running:
+                return
+            with self._push_lock:
+                if sp.get("pushed") or sp.get("start_pushed"):
+                    return
+                sp["start_pushed"] = True
+            self._notice(RN.STARTED, RN.started_text(getattr(res, "seconds", None)))
+        except Exception:
+            log.exception("Smart Patrol start notification failed")
+
+    def _finished_push(self, sp):
+        """The run ended by its session time limit (the run thread, after its keys were released - where the stop push
+        is sent): its ONE completion push, with the time it ran and the EXP as the Dashboard shows it. Never raises."""
+        try:
+            t0 = sp.get("t0")
+            elapsed = None if t0 is None else max(0.0, self.clock() - t0)
+            self._notice(RN.FINISHED, RN.finished_text(elapsed, self._stats()))
+        except Exception:
+            log.exception("Smart Patrol completion notification failed")
+
+    def _status_push(self, sp):
+        """The optional periodic status of the running Smart Patrol input run (refresh, UI thread; off by default):
+        every 15 / 30 / 60 minutes from its start. Never during the start chain (sp["run"] is set at its end) or the
+        stop sequence (the run is not running, a stop push claimed it, or the panel already let it go). Never raises."""
+        try:
+            run, t0 = sp.get("run"), sp.get("t0")
+            if run is None or t0 is None or self._sp is not sp or self.loop is not run:
+                return
+            p = RN.prefs(self._notify_settings())
+            now = self.clock()
+            if not p["status"] or not RN.status_due(now, t0, sp.get("status_at"), p["status_min"]):
+                return
+            s = run.snapshot()
+            if not s.running:
+                return
+            with self._push_lock:
+                if sp.get("pushed"):
+                    return
+                sp["status_at"] = now
+            w = self.main.worker
+            r = w.latest() if w is not None else None
+            away = getattr(getattr(r, "obs", None), "foreground", None) is False
+            paused = away or any(k in str(s.reason or "").lower() for k in NOT_IN_FRONT)
+            self._notice(RN.STATUS, RN.status_text(now - t0, paused, self._stats()))
+        except Exception:
+            log.exception("Smart Patrol status notification failed")
 
     def _track_push(self, th):
         """A stop's or an alert's phone push thread (notify.push), kept for wait_push at the window's close; the ones
@@ -1898,6 +2029,8 @@ class FarmPanel(QGroupBox):
         elif sp is not None and not s.running:              # the run ended by itself: the rest of the stop order
             self.stop_farm(s.stopped_reason or "stopped")
             s = self.loop.snapshot()
+        elif sp is not None and s.running:                  # v0.1.7: the optional periodic status (after the checks)
+            self._status_push(sp)
         if self.recorder.active:
             if s.running and self.recording_consent():           # consent withdrawn mid-run: the recording ends
                 w = self.main.worker; r = w.latest() if w is not None else None

@@ -603,6 +603,9 @@ def _classes():
             app.start_blocked = self.farm_blocked             # no farm start while a calibration screen is open
             classic.farm.start_blocked = self.farm_blocked    # M3: the panel asks it too (the deferred S1 start, and
             #                                                   after each confirmation)
+            from ... import run_notices                       # v0.1.7: the run notifications' EXP, as the Dashboard
+            classic.farm.session_stats = lambda c=classic: run_notices.dashboard_figures(
+                getattr(self, "extension_by_prefix", {}).get("dash"), c)
             self.map = MapContext(classic, app, self)
             self.service = status_service.for_window(self.map)
             self.bridge.attach(self.map, self.service, export_dir=Path(classic.store.root) / "exports")

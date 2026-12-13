@@ -9,7 +9,8 @@ emergency-stop latch engine-side).
   - the log: copy, export (file name chosen here), the full history on demand;
   - catalog map previews; copying diagnostics;
   - the phone alert channel: copy it (Python copies it; the page never receives the name), set it, generate a new
-    private one, send a test push (in the background, at most once per 10 s);
+    private one, send a test push (in the background, at most once per 10 s); v0.1.7: `alerts.prefs`, the phone
+    notification preferences (msbot.run_notices; nothing is sent by it);
   - the bot controls of the Qt window: start / stop (any mode the controller offers), connect / disconnect, the
     emergency stop and its reset, settings (mode, watching, overlay, geometry, R-B8, attack key / range, platform
     tolerance; F-13 completion: the Smart Patrol minutes and five capabilities, and `farm.potion` - the HP potion key
@@ -130,7 +131,7 @@ class CommandBridge:
                          "diag.copy": self.diag_copy, "alerts.copy_channel": self.alerts_copy_channel,
                          "logs.history": self.logs_history,
                          "alerts.new_channel": self.alerts_new_channel, "alerts.test": self.alerts_test,
-                         "alerts.set_channel": self.alerts_set_channel,
+                         "alerts.set_channel": self.alerts_set_channel, "alerts.prefs": self.alerts_prefs,
                          "ui.open_dialog": self.open_dialog,
                          "prompt.answer": self.prompt_answer, "map.choose": self.map_choose,
                          "map.monsters": self.map_monsters, "map.detect": self.map_detect,
@@ -344,10 +345,26 @@ class CommandBridge:
             raise Rejected("channel not saved")
         return "channel saved - subscribe to it in the ntfy app" if t else "channel removed - phone alerts off"
 
+    def alerts_prefs(self, a):
+        """v0.1.7: the phone notification preferences (msbot.run_notices: started, finished, stops, status - true / false
+        - and status_min 15 / 30 / 60), any non-empty subset, checked strictly; saved with the app settings next to the
+        channel (FarmPanel.save_notify_prefs). Nothing is sent. Allowed during a run: it changes no safety mechanism."""
+        if not isinstance(a, dict):
+            raise Rejected("expected the preferences")
+        try:
+            self.w.classic.farm.save_notify_prefs(a)
+        except ValueError as e:
+            raise Rejected(str(e)) from None
+        except OSError as e:
+            raise Rejected(f"not saved: {type(e).__name__}") from None
+        return "notification settings saved"
+
     def alerts_test(self, a):
-        """As the Qt 'Send test': the same farm.push in a background thread; the result shows on the Alerts screen."""
+        """As the Qt 'Send test': the same farm.push in a background thread; the result shows on the Alerts screen (and
+        is the delivery status's last notification: v0.1.7)."""
         _no_args(a)
         import threading
+        from .. import run_notices as RN
         t = self.w.classic.settings_model.alert_topic.strip()
         if not t:
             raise Rejected("no channel set")
@@ -355,7 +372,10 @@ class CommandBridge:
         if now - self._last_test < 10.0:
             raise Rejected("a test was sent less than 10 s ago")
         self._last_test = now
-        push, w = self.w.classic.farm.push, self.w
+        farm, w = self.w.classic.farm, self.w
+        push = farm.push
+        delivery = getattr(farm, "delivery", None)
+        token = delivery.begin(RN.TEST) if delivery is not None else None
         w._alert_test = {"state": "sending", "detail": "", "at": time.strftime("%H:%M:%S")}
 
         def run():
@@ -365,6 +385,8 @@ class CommandBridge:
                 ok, detail = False, type(e).__name__
             w._alert_test = {"state": "ok" if ok else "failed", "detail": "" if ok else str(detail)[:120],
                              "at": time.strftime("%H:%M:%S")}
+            if delivery is not None:
+                delivery.done(token, ok, detail)
             log.info("alert test push: %s %s", "sent" if ok else "FAILED", "" if ok else detail)
         threading.Thread(target=run, daemon=True, name="test-push").start()
         return "sending test notification..."

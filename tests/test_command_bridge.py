@@ -67,7 +67,8 @@ class Bridge(unittest.TestCase):
                                                 "settings.set", "capture.connect", "capture.disconnect",
                                                 "edges.set", "edges.clear", "farm.save", "setup.save", "capture.config",
                                                 "farm.potion",     # F-13: configuration only, refused while running
-                                                "settings.diagnostics"})   # 0.1.6 D-2: likewise
+                                                "settings.diagnostics",    # 0.1.6 D-2: likewise
+                                                "alerts.prefs"})           # v0.1.7: notification preferences
         for name in GAMEPLAY:
             r = self.cmd(name); self.assertFalse(r["ok"], name); self.assertIn("not allowed", r["detail"])
 
@@ -175,6 +176,7 @@ class Bridge(unittest.TestCase):
         self.assertEqual(f.push.call_count, 1)
         from msbot.ui.page_data import PageData
         a = PageData(self.w, self.svc.map_preview).alerts(); self.assertEqual(a["last_test"]["state"], "ok")
+        self.assertEqual((a["last"]["kind"], a["last"]["state"], a["last"]["detail"]), ("test", "sent", ""))  # v0.1.7
         self.assertNotIn(name, json.dumps(self.replies) + json.dumps(a))              # the name never reaches the page
         # G2: own channel typed in React - validated, saved as the Qt field; '' turns alerts off; never echoed
         for bad in ("short", "has space in it!!", 12, None):
@@ -194,6 +196,29 @@ class Bridge(unittest.TestCase):
         self.assertEqual(f.push.call_count, 1)                                       # no notification sent by setting
         dg = PageData(self.w, self.svc.map_preview).diagnostics()
         self.assertEqual((dg["file"], dg["scale"]), (c.file_path, c.scale_chk.isChecked()))
+
+    def test_v017_notification_preferences(self):
+        """alerts.prefs: any subset of started / finished / stops / status (bool) and status_min (15 / 30 / 60), checked
+        strictly - a refusal saves nothing; saved with the app settings next to the channel, the channel and unknown
+        keys kept; it sends nothing."""
+        from unittest import mock
+        from msbot.ui.page_data import PageData
+        c, f = self.c, self.c.farm
+        f.push = mock.Mock(return_value=(True, "HTTP 200"))
+        self.assertEqual(self.cmd("alerts.new_channel")["ok"], True); name = c.store.load_app()["ntfy_topic"]
+        before = c.store.load_app()
+        for bad in (None, {}, {"started": 1}, {"status_min": 20}, {"status_min": True}, {"status_min": "15"},
+                    {"other": True}, {"started": True, "x": 1}, [1]):
+            r = self.cmd("alerts.prefs", bad); self.assertFalse(r["ok"], bad)
+        self.assertEqual(c.store.load_app(), before)                                 # refused = nothing saved
+        r = self.cmd("alerts.prefs", {"status": True, "status_min": 30}); self.assertTrue(r["ok"], r)
+        r = self.cmd("alerts.prefs", {"started": False}); self.assertTrue(r["ok"], r)
+        app = c.store.load_app()
+        self.assertEqual((app["notify_status"], app["notify_status_min"], app["notify_started"], app["ntfy_topic"]),
+                         (True, 30, False, name))
+        self.assertEqual(PageData(self.w, self.svc.map_preview).alerts()["prefs"],
+                         {"started": False, "finished": True, "stops": True, "status": True, "status_min": 30})
+        f.push.assert_not_called()
 
     def test_dialogs_open_through_the_controller_methods(self):
         """V1: the start-up checks (an "info" prompt) via the controller's own method, after the reply. Calibration and

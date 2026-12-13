@@ -19,7 +19,8 @@ bot, and nothing is computed that the bot does not already have.
   omits the inactive per-map key fields.
 - 0.1.6 C1: farming.combat_skill, the "Combat skill" control's data (combat_config.page), read once per change of
   combat.json or the keys file; null without a character profile. Display only: nothing presses the skill in C1.
-- alerts: the phone channel as on / off and valid / invalid (never the name).
+- alerts: the phone channel as on / off and valid / invalid (never the name); v0.1.7: the notification preferences and
+  the last notification's delivery status.
 
 The StatusService publishes this at most once per second and only on change (pages channel)."""
 import base64
@@ -392,11 +393,19 @@ class PageData:
         return self._iv
 
     def alerts(self):
-        """As the Qt Alerts page, without the channel name (private): on / off and whether the name is valid."""
+        """As the Qt Alerts page, without the channel name (private): on / off and whether the name is valid. v0.1.7:
+        the notification preferences (run_notices.prefs), the periodic status choices and the delivery status of the
+        last notification (run_notices.Delivery: kind, label, at, state "sending" / "sent" / "failed", detail)."""
         from .. import notify
+        from .. import run_notices as RN
+        f = self.w.classic.farm
         t = self.w.classic.settings_model.alert_topic.strip()
+        prefs = f.notify_prefs() if callable(getattr(f, "notify_prefs", None)) else None
+        delivery = getattr(f, "delivery", None)
         return {"channel": "set" if t else "not set", "valid": bool(t) and notify.valid_topic(t),
-                "last_test": getattr(self.w, "_alert_test", None)}
+                "last_test": getattr(self.w, "_alert_test", None), "prefs": prefs,
+                "status_minutes": list(RN.STATUS_MINUTES),
+                "last": delivery.last() if delivery is not None else None}
 
     def build(self):
         out = {}
