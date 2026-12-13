@@ -206,6 +206,7 @@ class TestState(_Base):
         self.assertEqual((s["rev"], s["first_from"]), (1, "map settings 100040000"))
         self.assertNotIn("first_from_text", s)
 
+    @mock.patch("msbot.smart_patrol.app_config.TEST_BUILD", None)   # the release authorization in either build
     def test_role_statuses(self):
         s = self.state()["roles"]
         self.assertEqual((s["attack"]["status"], s["hp_potion"]["status"], s["mp_potion"]["status"]),
@@ -222,6 +223,7 @@ class TestState(_Base):
         for r in s.values():
             self.assertNotIn("never uses skills", r["when"])
 
+    @mock.patch("msbot.smart_patrol.app_config.TEST_BUILD", None)   # the release authorization in either build
     def test_the_mp_role_follows_the_farming_capability_state(self):
         """0.1.6 key scope P1 (display only): the MP potion role follows app_config.mp_live() (the live constant AND
         the run authorization), never a fixed text: not enabled in this build without it; with it, the saved MP switch
@@ -252,6 +254,7 @@ class TestState(_Base):
                 self.c.farm.game_input = (False, "game input is refused in this version")
                 self.assertEqual(mp()["status"], "no_input")
 
+    @mock.patch("msbot.smart_patrol.app_config.TEST_BUILD", None)   # the release authorization in either build
     def test_no_game_input_in_this_version_is_never_claimed_as_pressed(self):
         """Review INV-55 m-2: where this version sends no game input (sp_game_input refuses WITHOUT the window, the
         Dashboard's "On - not available in this version"), a switched-on, approved role is not "pressed"."""

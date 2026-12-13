@@ -457,6 +457,8 @@ class TestMpSwitch(_Store):
                 _, (cfg4, _, _, _) = self.effective(potions=False)
         self.assertEqual(cfg4.mp_potion_key, "")
 
+    @mock.patch.object(SKILL, "MP_POTION_LIVE_APPROVED", False)      # "as shipped" = the release constants, in
+    @mock.patch.object(SKILL, "SKILL_ATTACK_LIVE_APPROVED", False)   # either build (a test build sets them True)
     def test_not_live_a_saved_character_level_is_never_read_and_changes_nothing(self):
         """Round 4 MINOR-3 (0.1.6 key scope P2): with MP potions NOT live, a character MP level saved in combat.json is
         never read (skill.mp_level is not called), and the results and notes are identical to a file without one -

@@ -610,6 +610,7 @@ class TestPage(_Root):
         self.assertEqual((p["skill"], p["enabled"], p["status"]["state"], p["range"]["text"]),
                          (LUCKY7, False, CC.OK, "about 290 px (estimate)"))
 
+    @mock.patch("msbot.smart_patrol.app_config.TEST_BUILD", None)   # the release authorization in either build
     def test_the_skill_use_text_with_and_without_a_saved_skill(self):
         """0.1.6 Farming UI (re-check R2-M1): the page gets what an app run does with the combat skill now
         ("skill_use_text", skill_use_text) also with no saved skill, whose status is "off" with no text - so a skill
