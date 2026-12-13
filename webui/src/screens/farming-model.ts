@@ -15,7 +15,8 @@ const isObj = (x: unknown): x is Obj => typeof x === "object" && x !== null && !
 const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 const str = (x: unknown, d = "") => (typeof x === "string" ? x : d);
 export const SP_NAMES = ["sp_combat", "sp_hp_potions", "sp_native", "sp_stand_jump_grab", "sp_located_walk"];
-export const MP_TEXT = "MP potions: not authorized (outstanding V1 requirement)";
+/* the fallback when the app sends no MP potion text: off, in app_config.mp_text()'s customer wording (0.1.6 Farming UI) */
+export const MP_TEXT = "MP potions: not enabled in this build";
 
 export function normalizeSmartPatrol(raw: unknown): SpSettings | null {
   if (!isObj(raw) || !isNum(raw.minutes) || !Array.isArray(raw.capabilities)) return null;

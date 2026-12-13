@@ -8,7 +8,7 @@ import { CUSTOM_MINUTES, MP_TEXT, capabilityLine, capabilityText, durationChoice
 /* the provider's shape (tests/test_f13_app_wiring.py builds the same) */
 const RAW = {
   minutes: 5, min_minutes: 1, max_minutes: 300, presets: [15, 30, 60, 120, 180, 240, 300], running: false, map_refusal: null,
-  mp_potions: "not authorized (outstanding V1 requirement)", potion_keys: ["insert", "delete"],
+  mp_potions: "not enabled in this build", potion_keys: ["insert", "delete"],
   capabilities: [
     { name: "sp_combat", label: "combat", on: true, approved: true },
     { name: "sp_hp_potions", label: "HP potions", on: true, approved: true },
@@ -31,12 +31,13 @@ test("the payload is read as the app sends it", () => {
   assert.equal(s.mapRefusal, null);
 });
 
-test("MP potions are never settable here: the app's own line; anything else reads as not authorized", () => {
-  // 0.1.6 settings: the line is the app's text (app_config.mp_text: "not authorized ..." unless an app run may use them);
-  // their switch is the Combat section's. Missing, empty or non-text payloads read as not authorized, never as in use.
+test("MP potions are never settable here: the app's own line; anything else reads as not enabled", () => {
+  // 0.1.6 settings: the line is the app's text (app_config.mp_text: "not enabled in this build" unless an app run may use
+  // them); their switch is the combat settings' (shown in Potions). Missing, empty or non-text payloads read as not
+  // enabled, never as in use.
   assert.equal(normalizeSmartPatrol(RAW)!.mp, MP_TEXT);
-  assert.equal(normalizeSmartPatrol({ ...RAW, mp_potions: "Keyboard Mapping's MP potion key, while switched on under Combat and HP potions are on" })!.mp,
-    "MP potions: Keyboard Mapping's MP potion key, while switched on under Combat and HP potions are on");
+  assert.equal(normalizeSmartPatrol({ ...RAW, mp_potions: "Keyboard Mapping's MP potion key, while switched on under Potions and HP potions are on" })!.mp,
+    "MP potions: Keyboard Mapping's MP potion key, while switched on under Potions and HP potions are on");
   for (const bad of [undefined, null, "", "  ", true, 1, ["on"]]) {
     assert.equal(normalizeSmartPatrol({ ...RAW, mp_potions: bad })!.mp, MP_TEXT, String(bad));
   }

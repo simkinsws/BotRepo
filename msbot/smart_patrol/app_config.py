@@ -159,8 +159,8 @@ def jump_live():
 
 def mp_text():
     """The Farming page's MP potion text (page_data), from mp_live() (the live constant AND the run authorization)."""
-    return ("not authorized (outstanding V1 requirement)" if not mp_live()
-            else "Keyboard Mapping's MP potion key, while switched on under Combat and HP potions are on")
+    return ("not enabled in this build" if not mp_live()
+            else "Keyboard Mapping's MP potion key, while switched on under Potions and HP potions are on")
 
 
 def approved(const):

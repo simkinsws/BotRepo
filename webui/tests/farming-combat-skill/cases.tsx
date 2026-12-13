@@ -8,7 +8,7 @@ import { FarmingScreen } from "@/screens/farming";
 import { SettingsScreen } from "@/screens/settings";
 
 const SP = {
-  minutes: 5, min_minutes: 1, max_minutes: 40, running: false, map_refusal: null, mp_potions: "not authorized", potion_keys: ["insert", "delete"],
+  minutes: 5, min_minutes: 1, max_minutes: 40, running: false, map_refusal: null, mp_potions: "not enabled in this build", potion_keys: ["insert", "delete"],
   capabilities: [{ name: "sp_combat", label: "combat", on: true, approved: true }],
   potion: { key: "delete", pct: 50.0, attack_key: "ctrl", source: "character keys", map: "100040000", label: "FSoE (100040000)", mp_pct: 20.0 },
 };

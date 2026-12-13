@@ -212,7 +212,7 @@ class TestInertLive(_Store):
         self.assertTrue(mp.text.endswith(CC.MP_NOT_USED), mp.text)
         self.assertEqual(RD.combat_skill_unchecked(), RD.COMBAT_SKILL_UNCHECKED)
         self.assertEqual(RD.combat_skill(self.root)["status"], RD.UNAVAILABLE)
-        self.assertEqual(AC.mp_text(), "not authorized (outstanding V1 requirement)")
+        self.assertEqual(AC.mp_text(), "not enabled in this build")
 
 
 # ------------------------------------------------------------------------------------------------ live (patched True)
@@ -486,7 +486,7 @@ class TestNamedAuthorization(_Store):
         with live():
             r = self.resolve()
             self.assertFalse(AC.mp_live())
-            self.assertEqual(AC.mp_text(), "not authorized (outstanding V1 requirement)")
+            self.assertEqual(AC.mp_text(), "not enabled in this build")
         self.assertIsNone(r.skill); self.assertIsNone(r.refusal)
         self.assertEqual(r.session_keys, c1.session_keys)
         self.assertEqual(r.session_keys, ("alt", "delete", "down", "left", "right", "up", "z"))
@@ -516,13 +516,13 @@ class TestNamedAuthorization(_Store):
         self.assertTrue(alone["mp"].endswith(CC.MP_NOT_USED), alone)
         self.assertEqual((alone["readiness"], alone["unchecked"], alone["mp_bar"], alone["farming_mp"]),
                          (RD.UNAVAILABLE, RD.COMBAT_SKILL_UNCHECKED, RD.MP_BAR_UNUSED,
-                          "not authorized (outstanding V1 requirement)"))
+                          "not enabled in this build"))
         with live(), mock.patch.object(AC, "c2_authorize", lambda cap: (cap == SKILL.CAPABILITY_SKILL, None)):
             t = self.texts()                                         # the skill named, MP potions not
         self.assertTrue(t["skill"].endswith(CC.USED_TEXT), t); self.assertTrue(t["mp"].endswith(CC.MP_NOT_USED), t)
         self.assertEqual((t["readiness"], t["unchecked"], t["mp_bar"], t["farming_mp"]),
                          (RD.READY, RD.COMBAT_SKILL_UNCHECKED_LIVE, RD.MP_BAR_IN_USE,
-                          "not authorized (outstanding V1 requirement)"))
+                          "not enabled in this build"))
         with live(), mock.patch.object(AC, "c2_authorize", lambda cap: (cap == SKILL.CAPABILITY_MP, None)):
             t = self.texts()                                         # MP potions named, the skill not
         self.assertTrue(t["skill"].endswith(CC.NOT_USED_YET), t); self.assertTrue(t["mp"].endswith(CC.MP_USED), t)
