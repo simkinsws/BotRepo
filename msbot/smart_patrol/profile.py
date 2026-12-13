@@ -6,12 +6,15 @@ from .controller import SmartPatrolConfig
 from .executor import ExecConfig, SessionLimits
 
 
-def product(*, combat, validate=False, jump_grab=False, stand_jump_grab=False, located_walk=False, seconds=None):
+def product(*, combat, validate=False, jump_grab=False, stand_jump_grab=False, located_walk=False, seconds=None,
+            explore_unseen=False):
     """(SmartPatrolConfig, ExecConfig, SessionLimits) of one session. combat: the session's EFFECTIVE combat (after the
     session tool's own fail-closed checks); validate / jump_grab / stand_jump_grab / located_walk: its switches; seconds:
     the session length (None: SessionLimits' default). J2 (stand_jump_grab) needs the jump-grab legs, so it switches
-    them on (as the session tool always did)."""
+    them on (as the session tool always did). explore_unseen (INV-80): only the app's resolved configuration passes it
+    (app_config.APP_EXPLORE_UNSEEN_APPROVED, the 0.1.6 test build only); every other caller keeps it OFF."""
     cfg = SmartPatrolConfig(enabled=True, movement_only=not combat, jump_grab=jump_grab or stand_jump_grab,
-                            stand_jump_grab=stand_jump_grab, validate_transitions=validate, located_walk=located_walk)
+                            stand_jump_grab=stand_jump_grab, validate_transitions=validate, located_walk=located_walk,
+                            explore_unseen=explore_unseen)
     lim = SessionLimits() if seconds is None else SessionLimits(max_seconds=seconds)
     return cfg, ExecConfig(allow_attack=combat), lim

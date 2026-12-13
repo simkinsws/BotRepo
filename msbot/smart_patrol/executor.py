@@ -555,6 +555,8 @@ class SmartPatrolSession:
         f = getattr(self.ctl, "funnel", None)                             # F0: this tick's FARM funnel (measurement)
         rec["funnel"] = f[1] if it is not None and f is not None and f[0] == now else None
         rec["goal"] = (getattr(self.ctl, "goal", None) or (None,))[0]    # F1: the monster goal of a route in progress
+        gn = getattr(self.ctl, "goal_note", None)                         # INV-80 D-INV80-1 (measurement only): a goal
+        rec.update({"goal_note": gn[1]} if it is not None and gn is not None and gn[0] == now else {})   # decision
         if getattr(self, "skill", None) is not None:                      # 0.1.6 C2: only with a resolved skill
             rec["skill"] = self.skill.note()
         if getattr(self.ctl, "jattack", None) is not None:                # 0.1.6 C3: only with jump attacks set up

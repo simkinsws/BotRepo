@@ -16,6 +16,11 @@ is not a goal again for TRIP_WINDOW_S after MAX_TRIPS trips there without an att
 M5 (M5_PLAN.md): after STALL_S without session progress (an attack decision, or standing on a platform not stood on for
 NEW_W s) an idle bot with no plannable monster goal takes a PROGRESS goal - a platform not stood on for NEW_W s - over
 the same transitions, guard, feasibility check and trips rule.
+INV-80 (C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/INV80_DESIGN.md; SmartPatrolConfig.explore_unseen, OFF by default):
+monster goals see only what was in the picture, and the camera hardly shows floors far below the character. The memory
+also keeps when each platform was last IN VIEW (in_view: the picture's own size, the character's screen and map
+position at its capture time, the map scale - no map id, no client size); an exploration goal looks at the platform
+unseen longest.
 Every number here is an initial, generic value - never tuned to make a map pass."""
 from collections import deque
 
@@ -32,6 +37,41 @@ TRIP_WINDOW_S = 120.0
 SCREEN_HALF_W = 400.0         # client px: half the 800 px lab client window (what "on screen" means for clearing)
 STALL_S = 60.0                # M5, PROVISIONAL: above every healthy recorded stretch without progress (max 44.5 s)
 NEW_W = 120.0                 # M5, PROVISIONAL: a platform not stood on for this long counts as new (= TRIP_WINDOW_S)
+# INV-80, PROVISIONAL (screen px / s; set before the offline evaluation, INV80_DESIGN.md 2.1 / 2.2):
+SEEN_MIN_PX = 100.0           # a platform is in view when min(its span, this) of it is: ~3 monster widths (recorded
+                              # R-B8 boxes: 32 px wide median, 43 p95)
+MONSTER_H_PX = 50.0           # ... at a floor height where a monster standing there is inside the picture (recorded
+                              # boxes: at most 49 px tall) ...
+HUD_PX = 70.0                 # ... and above the bottom HUD (= perception.name_tag.HUD_ROWS, the engine's own HUD rows)
+UNSEEN_S = 120.0              # a platform out of view this long is an exploration candidate (2 x SIGHTING_TTL_S)
+EXPLORE_GAP_S = 120.0         # at most one exploration trip per this long: the bot farms what it sees most of the time.
+                              # Measured START TO START (review MINOR-3, a known property kept for the owner): a trip
+                              # lasting longer than this (up to EXPLORE_TRIP_MAX_S, fights included) can be followed by
+                              # the next one at the next idle decision after it ends
+VIEW_PAIR_S = 0.1             # review MINOR-2, PROVISIONAL: a picture marks platforms in view only when the bot's
+                              # position is known within this of its capture (about one decision tick; the monster
+                              # placement keeps its 0.25 s) - and never while a jump attack is pending
+EXPLORE_TRIP_MAX_S = 2 * EXPLORE_GAP_S   # cycle 2 (R1): a trip (fights on the way pause it) ends this long after it began
+EXPLORE_FAILS = 2             # cycle 2 (R2): this many trips to a platform that ended without seeing it ...
+EXPLORE_OFF_S = 2 * UNSEEN_S  # ... suppress it for exploration this long (the trips rule cannot: 1 trip per gap)
+
+
+def in_view(world, hx, hy, px, py, w, h, sc):
+    """INV-80: the platforms IN VIEW in one picture of w x h screen px, taken with the character's feet at screen (px,
+    py) and at map (hx, hy); sc screen px per map px. A platform is in view when a part of one of its spans at least
+    min(span, SEEN_MIN_PX / sc) long lies inside the picture's x range, with its floor (at that part's middle) between
+    MONSTER_H_PX below the top and the HUD. Camera clamping at map edges needs nothing: the character's own screen
+    position places the picture."""
+    x0, x1 = hx - px / sc, hx + (w - px) / sc
+    y0, y1 = hy + (MONSTER_H_PX - py) / sc, hy + (h - HUD_PX - py) / sc
+    out = []
+    for q, spans in world.spans.items():
+        for a, b in spans:
+            lo, hi = max(a, x0), min(b, x1)
+            if hi - lo >= min(b - a, SEEN_MIN_PX / sc) and y0 <= world.surface_y(q, (lo + hi) / 2) <= y1:
+                out.append(q)
+                break
+    return out
 
 
 def place(world, gx, gy, tol):
@@ -41,10 +81,38 @@ def place(world, gx, gy, tol):
 
 
 class Memory:
-    """recent sightings per platform: [(picture time, frame id, map x)], and goal trips per platform."""
+    """recent sightings per platform: [(picture time, frame id, map x)], and goal trips per platform. INV-80: when each
+    platform was last in view (one time per platform) and the first picture's time (view_t0); exploration trips that
+    ended without seeing their platform (fails) and the suppression they caused (off_until)."""
 
     def __init__(self, ttl=SIGHTING_TTL_S):
         self.ttl, self.seen, self.trips = ttl, {}, {}
+        self.last_seen, self.view_t0, self.fails, self.off_until = {}, None, {}, {}
+
+    def explored(self, p, now, seen):
+        """INV-80 R2: an exploration trip to p ended - seen: it was in view since the trip began, or the trip arrived on
+        it by a verified transition (the controller's _book_trip; an unverified arrival never counts). After
+        EXPLORE_FAILS trips that ended without seeing it, p is no exploration goal for EXPLORE_OFF_S."""
+        n = 0 if seen else self.fails.get(p, 0) + 1
+        if n >= EXPLORE_FAILS:
+            self.off_until[p], n = now + EXPLORE_OFF_S, 0
+        self.fails[p] = n
+
+    def explore_off(self, p, now):
+        return self.off_until.get(p, -1e9) > now
+
+    def saw(self, ps, t):
+        """INV-80: the platforms ps were in view in a picture taken at t."""
+        self.view_t0 = t if self.view_t0 is None else self.view_t0
+        for p in ps:
+            self.last_seen[p] = max(t, self.last_seen.get(p, t))
+
+    def unseen(self, ps, now):
+        """INV-80: {platform: seconds out of view} for ps - never seen: since the first picture; {} before any picture
+        (nothing is known about the view, so nothing counts as unseen)."""
+        if self.view_t0 is None:
+            return {}
+        return {p: now - self.last_seen.get(p, self.view_t0) for p in ps}
 
     def add(self, p, t, fid, gx):
         ss = self.seen.setdefault(p, [])
@@ -159,7 +227,7 @@ def plan(start, live, fwd, back, feasible=None, max_n=MAX_TRANSITIONS):
         if x not in backs:
             backs[x] = start in reach(back, x)
         return backs[x]
-    best = None
+    best, top = None, []
     for g, n in live.items():
         if g == start or g not in prev:
             continue
@@ -169,9 +237,12 @@ def plan(start, live, fwd, back, feasible=None, max_n=MAX_TRANSITIONS):
         if not all(returns(x) for x in path):                           # the way-back guard, every platform on the path
             continue
         key = (-n, len(path), g)
+        top.append(key)
         if best is None or key < best[0]:
             first = path[-1]
             best = (key, dict(goal=g, monsters=n, transitions=len(path), first=(first,) + prev[first][1:]))
+    if best is not None:                                                # INV-80 D-INV80-1 (measurement only): the
+        best[1]["top"] = [(g, -n, t) for n, t, g in sorted(top)[:3]]    # best 3 plannable (goal, n, transitions)
     return None if best is None else best[1]
 
 
