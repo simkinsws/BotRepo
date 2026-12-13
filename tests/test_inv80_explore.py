@@ -255,8 +255,9 @@ class TestExploreSuppression(unittest.TestCase):
         self.end_trip(c, 200.0, seen_t=197.0)                        # in view since that trip began: a success
         self.assertEqual(c.sightings.fails[12], 0)
         self.end_trip(c, 300.0, platform=12)                         # standing on it, but no picture since the trip
-        self.assertEqual(c.sightings.fails[12], 1)                   # began showed it: a miss (review NIT-2: an
-        self.end_trip(c, 400.0, platform=12, seen_t=397.0)           # arrival is no evidence by itself); in view: a
+        self.assertEqual(c.sightings.fails[12], 1)                   # began showed it: a miss (review NIT-2: a
+        self.end_trip(c, 400.0, platform=12, seen_t=397.0)           # position without a verified arrival is no
+        #                                                              evidence; TestTripBooking); in view: a
         self.assertEqual(c.sightings.fails[12], 0)                   # success
         self.end_trip(c, 500.0, seen_t=490.0)                        # seen before the trip began: a miss
         self.end_trip(c, 600.0)
@@ -497,6 +498,44 @@ class TestTripBooking(unittest.TestCase):
         self.assertIsNone(c.goal)
         self.tick(c, 205.1, it=Intent("SEARCH", "right", "searching", 14))   # booked at the next tick
         self.assertEqual((c._trip, c.sightings.fails), (None, {12: 1}))
+
+    def arrive(self, c, verified, to=12, now=205.0):
+        """the trip's leg is accepted on platform `to` (the arrival tick: the controller's climb / jump 'done')."""
+        self.tick(c, now, it=Intent("WAIT", None, f"climb done: platform 14 -> {to}", to,
+                                    accepted_level_change=(14, to), verified=verified))
+
+    def test_a_verified_arrival_on_the_target_is_a_success(self):
+        """option (a): a VERIFIED arrival on the target counts as seen - booked when the goal ends (the next FARM
+        tick there, _goal_arrival), not toward suppression: one earlier miss is cleared, not completed to two."""
+        c = self.trip(); c.sightings.fails[12] = 1                   # one earlier miss; no picture of 12 since 200
+        self.arrive(c, True)
+        self.assertEqual((c.goal, c._trip, c._trip_hit), ((12, 200.0, "explore"),) * 2 + ((12, 200.0),))
+        self.assertEqual(c.sightings.fails[12], 1)                   # nothing booked yet: the goal is still in force
+        c.platform = 12
+
+        def body(*a, **k):                                            # the next FARM tick on 12: the goal ends there
+            c._goal_arrival(12)
+            return Intent("SEARCH", "right", "searching", 12)
+        with mock.patch.object(c, "_tick", side_effect=body):
+            c.tick(None, None, None, 205.1)
+        self.assertEqual((c.goal, c._trip, c._trip_hit, c.sightings.fails[12]), (None, None, None, 0))
+        self.assertFalse(c.sightings.explore_off(12, 205.1))
+
+    def test_an_unverified_arrival_is_a_failed_trip(self):
+        """NIT-2 kept: an UNVERIFIED arrival is neither reached nor seen - the goal ends at once (F1) and the trip is a
+        miss; with one earlier miss the target is suppressed for exploration."""
+        c = self.trip(); c.sightings.fails[12] = 1
+        self.arrive(c, False)
+        self.assertEqual((c.goal, c._trip, c._trip_hit), (None, None, None))
+        self.assertTrue(c.sightings.explore_off(12, 205.0))
+        self.assertEqual(c.sightings.off_until[12], 205.0 + SG.EXPLORE_OFF_S)
+
+    def test_a_verified_arrival_elsewhere_or_from_another_trip_is_no_success(self):
+        c = self.trip(); c._trip_hit = (12, 100.0)                   # an earlier trip's arrival: not this trip's
+        self.arrive(c, True, to=13)                                  # a verified arrival on another platform
+        self.assertEqual((c.goal, c._trip_hit), ((12, 200.0, "explore"), (12, 100.0)))
+        self.tick(c, 200.0 + SG.EXPLORE_TRIP_MAX_S, step=True)        # the trip then ends at its maximum: a miss
+        self.assertEqual((c.goal, c._trip_hit, c.sightings.fails[12]), (None, None, 1))
 
     def test_a_trip_that_starts_and_ends_in_one_tick(self):
         c = ready(ctl(), 14); looked(c)

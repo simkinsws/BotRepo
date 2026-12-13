@@ -405,6 +405,7 @@ class Controller:
         self._progress_t, self._stood = None, {}           # M5: last session progress; platform -> last tick stood on
         self._explore_t, self.goal_note = -1e9, None       # INV-80: last exploration trip's start; (t, goal decision)
         self._trip, self._trip_go_t = None, -1e9           # INV-80: the exploration goal in force; its last leg's start
+        self._trip_hit = None                              # INV-80 R2: (target, start) of a trip that ARRIVED, verified
         self.jump_chain = False                            # arrived by a verified jump: a rope-less stepping stone is
                                                            # left at once (no scan - tiny pieces are where turns fall)
         self.n1_trip = False                               # N1 excursion in progress (the patrol may take N1's drops)
@@ -685,6 +686,10 @@ class Controller:
         if (self.n1_home and self.goal is not None and it.accepted_level_change and it.verified is not False
                 and it.accepted_level_change[0] in self.n1_home and it.accepted_level_change[1] not in self.n1_home):
             self.n1_trip = True                               # N1: a goal route left n1_home (verified): an excursion
+        if (self._trip is not None and it.accepted_level_change and it.verified is True
+                and it.accepted_level_change[1] == self._trip[0]):
+            self._trip_hit = self._trip[:2]                   # INV-80 R2: a VERIFIED arrival on the trip's target - the
+            #   trip succeeded; booked as seen when its goal ends (_book_trip). An unverified one never counts
         if (it.recovered in ("abandoned", "displaced", "step back", "probe") or it.state == "LATCHED"
                 or (it.accepted_level_change and it.verified is False)):
             self.goal = None                                  # F1: a failed, unexpected or unverified transition ends a
@@ -1024,12 +1029,14 @@ class Controller:
 
     def _book_trip(self, now):
         """INV-80 R2: the exploration trip in force (self._trip) ended - the goal is no longer it, whatever ended it.
-        Booked as seen only when its platform was IN VIEW in a picture taken after the trip began (review NIT-2:
-        last_seen alone; an arrival, verified or not, is no evidence by itself). Never with the switch OFF (no trip)."""
+        Booked as seen when its platform was IN VIEW in a picture taken after the trip began, or when the trip ARRIVED
+        on it by a VERIFIED transition (self._trip_hit, set in tick()). The goal ends on the tick after the arrival
+        (_goal_arrival) and sightings come from FARM ticks only, so without that an arrival was booked as a miss. An
+        unverified arrival is neither (review NIT-2): a miss unless in view. Never with the switch OFF (no trip)."""
         if self._trip is not None and self.goal != self._trip:
             q, t0 = self._trip[:2]
-            self.sightings.explored(q, now, self.sightings.last_seen.get(q, -1e9) > t0)
-            self._trip = None
+            self.sightings.explored(q, now, self.sightings.last_seen.get(q, -1e9) > t0 or self._trip_hit == (q, t0))
+            self._trip = self._trip_hit = None
 
     def _sight(self, raw, obs, loc, now):
         """F1 sightings of this FARM tick: remember where the bot stood, and place the monsters of a NEW usable picture

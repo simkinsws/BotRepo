@@ -90,7 +90,8 @@ class Memory:
         self.last_seen, self.view_t0, self.fails, self.off_until = {}, None, {}, {}
 
     def explored(self, p, now, seen):
-        """INV-80 R2: an exploration trip to p ended - seen: it was in view (or reached) since the trip began. After
+        """INV-80 R2: an exploration trip to p ended - seen: it was in view since the trip began, or the trip arrived on
+        it by a verified transition (the controller's _book_trip; an unverified arrival never counts). After
         EXPLORE_FAILS trips that ended without seeing it, p is no exploration goal for EXPLORE_OFF_S."""
         n = 0 if seen else self.fails.get(p, 0) + 1
         if n >= EXPLORE_FAILS:
