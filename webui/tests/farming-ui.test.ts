@@ -17,7 +17,8 @@ const headings = (h: string, tag: "h2" | "h3") =>
   [...dec(h).matchAll(new RegExp(`<${tag} class="farming-panel-heading[^"]*"[^>]*>(?:<svg[\\s\\S]*?</svg>)?([^<]*)<`, "g"))].map((m) => m[1]);
 const between = (h: string, a: string, b?: string) => { const i = h.indexOf(a); assert.ok(i >= 0, a); const j = b ? h.indexOf(b, i) : -1; return h.slice(i, j >= 0 ? j : undefined); };
 const count = (h: string, re: RegExp) => (h.match(re) ?? []).length;
-const src = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
+/* LF whatever the checkout's line ends (core.autocrlf=true writes CRLF; the "\n}\n" block ends below assume LF) */
+const src = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const FOOTER = "<footer class=\"farming-footer\"";
 const ADVANCED = "<section class=\"farming-advanced\"";
 const RIGHT = "farming-right-column";
