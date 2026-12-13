@@ -110,6 +110,9 @@ export interface CombatSkill {
   /* 0.1.6 settings: the one jump attack switch (on by default) and the MP potion switch; null when the app did not send
      them (then their switches are not shown and a save leaves the saved ones unchanged - never switched off unseen) */
   jumpAttacks: boolean | null; jumpText: string; mpPotions: boolean | null; mpText: string;
+  /* 0.1.6 Farming UI: what an app run does with the combat skill now (combat_config.page "skill_use_text"), sent with
+     or without a saved skill; "" when the app did not send it */
+  skillUseText: string;
 }
 export const NO_SKILL = "none";                       // the select's value for "no combat skill" (Radix: never "")
 export const LEVEL_UNSET = "unset";
@@ -147,6 +150,7 @@ export function normalizeCombatSkill(raw: unknown): CombatSkill | null {
     jumpAttacks, jumpText: jumpAttacks !== null ? str(raw.jump_text) : "",
     mpPotions: typeof raw.mp_potions === "boolean" ? raw.mp_potions : null,
     mpText: mpLook || str(raw.mp_use_text),
+    skillUseText: str(raw.skill_use_text),
   };
 }
 

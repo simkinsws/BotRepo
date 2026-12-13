@@ -588,6 +588,25 @@ class TestPage(_Root):
         self.assertEqual((p["skill"], p["enabled"], p["status"]["state"], p["range"]["text"]),
                          (LUCKY7, False, CC.OK, "about 290 px (estimate)"))
 
+    def test_the_skill_use_text_with_and_without_a_saved_skill(self):
+        """0.1.6 Farming UI (re-check R2-M1): the page gets what an app run does with the combat skill now
+        ("skill_use_text", skill_use_text) also with no saved skill, whose status is "off" with no text - so a skill
+        picked but not yet saved is never shown as usable while an app run may not press it. Read only."""
+        from msbot.smart_patrol import app_config as AC
+        self.keys({"KeyA": LUCKY7})
+        p = CC.page(self.root, PROF, CAT, LAY.codes)                                   # nothing saved (release state)
+        self.assertEqual((p["skill"], p["status"]["state"], p["status"]["text"], p["skill_use_text"]),
+                         (None, CC.OFF, "", CC.NOT_USED_YET))
+        CC.save(self.root, on())
+        p = CC.page(self.root, PROF, CAT, LAY.codes)
+        self.assertTrue(p["status"]["text"].endswith(p["skill_use_text"]), p["status"])  # the saved skill's line agrees
+        with mock.patch.object(AC, "skill_live", return_value=True):
+            self.assertEqual(CC.page(self.root, PROF, CAT, LAY.codes)["skill_use_text"], CC.USED_TEXT)
+            self.path.unlink()                                                          # nothing saved again
+            p = CC.page(self.root, PROF, CAT, LAY.codes)
+            self.assertEqual((p["status"]["state"], p["skill_use_text"]), (CC.OFF, CC.USED_TEXT))
+        json.dumps(p)
+
     def test_choices_only_mapped_skills_plus_the_saved_one(self):
         self.keys({"KeyA": HASTE})
         self.assertEqual(CC.page(self.root, PROF, CAT, LAY.codes)["choices"], [])

@@ -642,7 +642,9 @@ def page(data_root, prof, cat, order=()):
     (INV-79: "Range: automatic") and the MP potion lookup. Read only. 0.1.6 settings: also the one jump attack switch
     ("jump_attacks", jump_on: true by default, false when switched off or the file cannot be used) and its line
     ("jump_text", jump_page_text), the MP potion switch ("mp_potions") and the live texts ("jump_use_text",
-    "mp_use_text": what an app run does with them now, never the constants alone)."""
+    "mp_use_text": what an app run does with them now, never the constants alone). 0.1.6 Farming UI: also
+    "skill_use_text" (skill_use_text), the same for the combat skill, sent with or without a saved skill (the status of
+    no saved skill is "off" with no text)."""
     from . import combat_profile as P
     cfg, note = read(data_root)
     keys = read_keys(data_root)
@@ -662,7 +664,7 @@ def page(data_root, prof, cat, order=()):
            "basic": None if basic is None else {"value": basic.value, "source": basic.source, "label": basic.label},
            "mp_potion": mp_potion_lookup(cat, keys, order, switch=cfg.mp_potions is True).to_json(),
            "jump_attacks": jump_on(cfg, note), "jump_text": jump_page_text(jump_on(cfg, note)),
-           "jump_use_text": jump_use_text(), "mp_potions": cfg.mp_potions is True,
+           "skill_use_text": skill_use_text(), "jump_use_text": jump_use_text(), "mp_potions": cfg.mp_potions is True,
            "mp_use_text": mp_use_text(cfg.mp_potions is True)}
     return out
 

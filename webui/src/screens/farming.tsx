@@ -56,8 +56,10 @@ const stateWord = (on: boolean) => (on ? "Enabled" : "Disabled");
    ends its texts with NOT_USED_YET (the saved skill's status), JUMP_NOT_USED (the jump attack line) and MP_NOT_USED (the
    MP potion line) exactly while skill_live() / jump_live() / mp_live() are false; when one turns true the app sends
    other words and the switch is available again, with no change here. farming-ui.test.ts checks the app still says them.
-   The combat skill's state arrives only with a saved skill (the choices carry none): with none saved the switch is
-   disabled while "None" is chosen, and a skill picked but not yet saved shows its edited state until the Save. */
+   The combat skill's state also arrives with no saved skill (re-check R2-M1): combat_config.page's "skill_use_text"
+   (skill_use_text: NOT_USED_YET exactly while skill_live() is false), so a skill picked but not yet saved is never shown
+   as usable; the saved skill's status text (it ends with the same sentence) still counts for an app that does not send
+   the field. */
 export const NOT_USED = {
   skill: "This version does not use the combat skill yet.",
   jump: "This version does not use jump attacks yet.",
@@ -71,17 +73,19 @@ const NOT_ENABLED_TIP = "This capability is still being tested and is not enable
 interface Inert { skill: boolean; jump: boolean; mp: boolean }
 function inertOf(cs: CombatSkill): Inert {
   return {
-    skill: cs.text.includes(NOT_USED.skill),
-    jump: cs.jumpAttacks !== null && cs.jumpText.startsWith(NOT_USED.jump),
+    skill: cs.skillUseText.startsWith(NOT_USED.skill) || cs.text.includes(NOT_USED.skill),
+    jump:cs.jumpAttacks !== null && cs.jumpText.startsWith(NOT_USED.jump),
     mp: cs.mpPotions !== null && cs.mpText.endsWith(NOT_USED.mp),
   };
 }
 /* a combat setting's (i): what it does, then either the save note or "not enabled", then the app's own line */
 const SAVE_NOTE = "The change is kept after Save combat settings.";
 const capTip = (what: string, inert: boolean, app?: string | null) => [what, inert ? NOT_ENABLED_TIP : SAVE_NOTE, app].filter(Boolean).join(" ");
-/* the app's line without its "not used" sentence, where the switch already says "Not enabled in this build" (the whole
-   line stays in the (i)) */
+/* the app's line without its "not used" sentence, where the switch already says "Not enabled in this build" - on the
+   page and in the (i) alike (re-check R2-M2: the (i) never repeats the fact in the version's words); the rest of the
+   line (the key, a problem) stays */
 const drop = (line: string, sentence: string) => line.replace(sentence, "").replace(/\s{2,}/g, " ").trim();
+const appLine = (inert: boolean, line: string, sentence: string) => (inert ? drop(line, sentence) : line);
 /* "a", "a and b", "a, b and c" */
 const listed = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
@@ -202,13 +206,14 @@ function CombatSkillForm({ cs, running, msg, setMsg, mpPotion, mpRaw, layout }: 
     setMsg({ ...r, detail: saveReplyText(r.ok, r.detail) });
   };
   /* the line under the skill: the app's line whenever it says something the user must see (a problem, nothing chosen,
-     switched off); a saved skill the build uses gets one line, and one not enabled in this build its line without the
-     "not used" sentence (the switch says it) - the app's whole line is then in the (i) */
+     switched off); a saved skill the build uses gets one line (the app's whole line is then in the (i)), and one not
+     enabled in this build its line without the "not used" sentence (the switch says it) */
   const used = !line.warn && !!cs.skill && cs.enabled && line.text === cs.text && cs.text.endsWith(SKILL_USED);
-  const shown = used ? "Used in combat while MP allows; otherwise your Attack key." : inert.skill ? drop(line.text, NOT_USED.skill) : line.text;
+  const skillApp = appLine(inert.skill, line.text, NOT_USED.skill);
+  const shown = used ? "Used in combat while MP allows; otherwise your Attack key." : skillApp;
   const skillRows = (<>
     <div className="farming-setting-row farming-setting-row--wide">
-      <FieldLabel text="Combat skill" info={withApp(TIP.skill, shown !== line.text ? line.text : null)} />
+      <FieldLabel text="Combat skill" info={withApp(TIP.skill, shown !== skillApp ? skillApp : null)} />
       <div className="farming-setting-control">
         <Choice label="Combat skill" value={skill} options={skillOptions(cs)} disabled={running} className="farming-select"
           onChange={(v) => { setSkill(v); if (v === NO_SKILL) setOn(false); }} /></div>
@@ -236,14 +241,14 @@ function CombatSkillForm({ cs, running, msg, setMsg, mpPotion, mpRaw, layout }: 
   /* the switch's name is its aria-label; the visible words beside it are its state (DOM: label, switch, state, line) */
   const jumpRow = cs.jumpAttacks === null ? null : (
     <div className="farming-setting-row farming-setting-row--switch">
-      <FieldLabel text="Jump attacks" info={capTip(TIP.jump, inert.jump, cs.jumpText)} />
+      <FieldLabel text="Jump attacks" info={capTip(TIP.jump, inert.jump, appLine(inert.jump, cs.jumpText, NOT_USED.jump))} />
       <Toggle label="Use jump attacks" on={jump} disabled={running} inert={inert.jump} onChange={setJump} />
       <div className="farming-setting-description">Attack while jumping where the platform leaves room.</div>
     </div>);
   const key = mpKeyParts(mpRaw, cs.mpText);
-  const mpLine = inert.mp ? drop(cs.mpText, NOT_USED.mp) : cs.mpText;
+  const mpLine = appLine(inert.mp, cs.mpText, NOT_USED.mp);
   const mpRow = cs.mpPotions === null ? null : {
-    tip: capTip(TIP.mp, inert.mp, cs.mpText),
+    tip: capTip(TIP.mp, inert.mp, mpLine),
     toggle: <Toggle label="Use MP potions" on={mp} disabled={running} inert={inert.mp} onChange={setMp} />,
     details: <>
       {key

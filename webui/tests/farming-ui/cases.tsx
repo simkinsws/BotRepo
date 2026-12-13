@@ -32,6 +32,7 @@ const SKILL = {
   skill: "skill_4001344", enabled: true, passive_level: 8, note: null, profile_note: null,
   status: { state: "ok", text: "Lucky Seven on key A is saved. This version does not use the combat skill yet. When the bot attacks, it uses your Attack key." },
   choices: [LUCKY], range: R(8, 290), basic: { value: 70, source: "built-in" },
+  skill_use_text: "This version does not use the combat skill yet. When the bot attacks, it uses your Attack key.",
   jump_attacks: true, jump_text: "This version does not use jump attacks yet. When the bot attacks, it attacks standing.",
   jump_use_text: "This version does not use jump attacks yet. When the bot attacks, it attacks standing.",
   mp_potions: true, mp_use_text: "MP potions are not used in this version.",
@@ -42,10 +43,13 @@ const JUMP_USED = "When Smart Patrol attacks with combat on, it may jump while a
 const LIVE = {
   ...SKILL,
   status: { state: "ok", text: "Lucky Seven on key A is saved. When Smart Patrol attacks with combat on, it uses this skill while MP allows; otherwise your Attack key." },
+  skill_use_text: "When Smart Patrol attacks with combat on, it uses this skill while MP allows; otherwise your Attack key.",
   jump_text: JUMP_USED, jump_use_text: JUMP_USED, mp_use_text: "Smart Patrol drinks it below your MP potion level while HP potions are on.",
   mp_potion: { ...MP_KEY, text: "Blue Potion on key End. Smart Patrol drinks it below your MP potion level while HP potions are on." },
 };
 const SP_LIVE = { ...SP, mp_potions: "Keyboard Mapping's MP potion key, while switched on under Potions and HP potions are on" };
+/* no skill saved (combat_config.page: status "off" with no text; re-check R2-M1: "skill_use_text" still says the state) */
+const NO_SKILL = { skill: null, enabled: false, passive_level: null, status: { state: "off", text: "" }, range: null };
 const farming = (over: Record<string, unknown> = {}) => ({
   area: { left: null, right: null, x: null, left_y: null, right_y: null }, inside: null, where: "", saved: true, saved_msg: null,
   combat: { attack_key: "ctrl", keys_note: null, attack_range_px: 120, platform_tol_px: 8 }, keys: ["ctrl", "x"],
@@ -62,6 +66,8 @@ export function cases(): Record<string, string> {
     "customer, with the app's page change": html(<FarmingScreen d={farming()} release openKeyboard={go} />),
     "customer, enabled in this build": html(<FarmingScreen d={farming({ smart_patrol: SP_LIVE, combat_skill: LIVE })} release />),
     "customer, enabled in this build, running": html(<FarmingScreen d={farming({ smart_patrol: { ...SP_LIVE, running: true }, combat_skill: LIVE })} release />),
+    "customer, no skill saved": html(<FarmingScreen d={farming({ combat_skill: { ...SKILL, ...NO_SKILL } })} release />),
+    "customer, no skill saved, enabled in this build": html(<FarmingScreen d={farming({ smart_patrol: SP_LIVE, combat_skill: { ...LIVE, ...NO_SKILL } })} release />),
     "customer, MP potion on several keys": html(<FarmingScreen d={farming({ combat_skill: { ...SKILL, mp_potion: { state: "several", name: "Blue Potion",
       keys: ["End", "1"], text: "MP potions are on several keys (End, 1). The bot does not guess which one is meant: leave it on one key in Keyboard Mapping. MP potions are not used in this version." } } })} release />),
     "customer, emergency stop active": html(<FarmingScreen d={farming({ estop: { latched: true, reason: "F12 pressed" } })} release />),

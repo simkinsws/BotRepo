@@ -127,10 +127,11 @@ test("render: customer build - Range: automatic, no range box, the Combat skill 
   assert.match(h, /<button[^>]*aria-checked="false"[^>]*disabled=""[^>]*aria-label="Use the combat skill"[^>]*>(?:(?!<\/button>)[^])*<\/button>(?:<input[^>]*\/>)?<span class="farming-state farming-state--unavailable">Not enabled in this build<\/span>/);
   assert.match(t, /Keen Eyes level /);
   assert.match(t, /Skill range about 290 px \(estimate\)/);
-  // round 2 (M4 / M6): the app's line without its "not used" sentence (the switch says "Not enabled in this build"); the
-  // app's whole line in the (i)
+  // round 2 (M4 / M6): the app's line without its "not used" sentence (the switch says "Not enabled in this build");
+  // re-check R2-M2: the (i) does not repeat it either (the line shown is the whole rest of the app's line)
   assert.match(t, /Lucky Seven on key A is saved\. When the bot attacks, it uses your Attack key\./);
-  assert.ok(dec(h).includes(`data-ds-tip="The attack skill the bot may use in combat. Only skills that are on a key in Keyboard Mapping are listed. ${OK}"`));
+  assert.ok(dec(h).includes(`data-ds-tip="The attack skill the bot may use in combat. Only skills that are on a key in Keyboard Mapping are listed."`));
+  assert.doesNotMatch(dec(h), /data-ds-tip="[^"]*This version does not use the combat skill yet/);
   assert.match(t, /Save combat settings/);
   assert.doesNotMatch(t, /measured/);
   // INV-79 applies to customer builds only: development keeps today's control
@@ -200,6 +201,11 @@ test("0.1.6 settings: the two switches are read; missing or unreadable ones are 
   assert.deepEqual(JUMP_KIND_IDS, ["in_place", "advance", "retreat"]);
   const old = normalizeCombatSkill(RAW)!;                                       // an app that does not send them
   assert.equal(old.jumpAttacks, null); assert.equal(old.mpPotions, null); assert.equal(old.jumpText, "");
+  // re-check R2-M1: the combat skill's live text, read as sent (with or without a saved skill); "" when not sent
+  assert.equal(old.skillUseText, "");
+  const use = "This version does not use the combat skill yet. When the bot attacks, it uses your Attack key.";
+  assert.equal(normalizeCombatSkill({ ...RAW, skill: null, enabled: false, status: { state: "off", text: "" }, skill_use_text: use })!.skillUseText, use);
+  assert.equal(normalizeCombatSkill({ ...RAW, skill_use_text: 3 })!.skillUseText, "");
   for (const bad of [{ jump_attacks: "true" }, { jump_attacks: 1 }, { jump_attacks: null }, { jump_attacks: ["in_place"] }]) {
     assert.equal(normalizeCombatSkill({ ...SETTINGS, ...bad })!.jumpAttacks, null, JSON.stringify(bad));
   }
@@ -235,11 +241,13 @@ test("render: 0.1.6 settings - one jump switch, the MP switch, the app's lines a
   assert.match(h, /aria-label="Use jump attacks"[^>]*disabled=""|disabled=""[^>]*aria-label="Use jump attacks"/);
   assert.doesNotMatch(h, /Jump attack: |In place|Toward the monster|Away from the monster/);   // no kind is shown
   assert.match(h, /aria-label="Use MP potions"/);
-  // round 2 (M4): one visible line; the app's line is in the (i) (the design system's tooltip)
+  // round 2 (M4): one visible line; the app's line is in the (i) (the design system's tooltip) - re-check R2-M2: without
+  // its "not used" sentence, beside "not enabled in this build"
   assert.match(t, /Jump attacks Not enabled in this build Attack while jumping where the platform leaves room\./);
-  assert.match(dec(h), /data-ds-tip="[^"]*This version does not use jump attacks yet\. When the bot attacks, it attacks standing\."/);
+  assert.match(dec(h), /data-ds-tip="[^"]*is not enabled in this build\. When the bot attacks, it attacks standing\."/);
   assert.match(t, /MP potions Not enabled in this build/); assert.match(t, /\(its map settings\)\. Blue Potion on key End\./);
-  assert.match(dec(h), /data-ds-tip="[^"]*Blue Potion on key End\. MP potions are not used in this version\."/);
+  assert.match(dec(h), /data-ds-tip="[^"]*is not enabled in this build\. Blue Potion on key End\."/);
+  assert.doesNotMatch(dec(h), /data-ds-tip="[^"]*(does not use jump attacks yet|MP potions are not used in this version)/);
   assert.match(t, /MP potion level below 20 % MP For FSoE \(100040000\) \(its map settings\)\./);
   assert.equal((t.match(/Save combat settings/g) ?? []).length, 1); assert.doesNotMatch(t, /Save combat skill/);
   assert.equal((h.match(/role="switch"/g) ?? []).length, 1 + 1 + 1 + 1);   // Smart Patrol's, the skill's, jumps, MP

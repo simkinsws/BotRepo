@@ -34,6 +34,7 @@ export const skill = (over: Record<string, unknown> = {}) => ({
   skill: "skill_4001344", enabled: true, passive_level: 8, note: null, profile_note: null,
   status: { state: "ok", item: "skill_4001344", name: "Lucky Seven", key: "a", codes: ["KeyA"], keys: ["A"], role: null, text: OK },
   choices: [LUCKY], range: R(8, 290), basic: { value: 70, source: "built-in" },
+  skill_use_text: "This version does not use the combat skill yet. When the bot attacks, it uses your Attack key.",
   mp_potion: { state: "not_mapped", text: "No MP potion is on a key." }, ...over,
 });
 const farming = (cs: unknown, sp: Record<string, unknown> | null = SP) => ({

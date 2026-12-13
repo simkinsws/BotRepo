@@ -146,18 +146,34 @@ test("not enabled in this build (M6, owner correction): ONLY from the capability
   const tsx = src("../src/screens/farming.tsx");
   const inert = between(tsx, "function inertOf(", "\n}\n");
   assert.doesNotMatch(inert, /release|TEST_BUILD|test build|live/i);
+  assert.match(inert, /cs\.skillUseText\.startsWith\(NOT_USED\.skill\)/);           // re-check R2-M1
   assert.match(inert, /cs\.text\.includes\(NOT_USED\.skill\)/);
   assert.match(inert, /cs\.jumpText\.startsWith\(NOT_USED\.jump\)/);
   assert.match(inert, /cs\.mpText\.endsWith\(NOT_USED\.mp\)/);
   // the DRAFT texts: the current build only - never the release scope's wording; the app's "not used in this version"
-  // sentences stay in the (i) only, beside a switch that says "Not enabled in this build"
+  // sentences appear neither on the page nor in the (i) (re-check R2-M2), beside a switch that says "Not enabled in this
+  // build"; the rest of the app's line (the key, a problem) stays in the (i)
   for (const [k, h] of Object.entries(c)) {
     assert.doesNotMatch(text(h), /Not available in this version|not authorized|outstanding V1/, k);
     assert.doesNotMatch(text(h), /does not use the combat skill yet|does not use jump attacks yet|MP potions are not used in this version/, k);
+    for (const t of tips(h)) assert.doesNotMatch(t, /does not use the combat skill yet|does not use jump attacks yet|MP potions are not used in this version/, `${k}: ${t}`);
   }
-  assert.ok(tips(c["customer"]).some((t) => t.endsWith("Lucky Seven on key A is saved. This version does not use the combat skill yet. When the bot attacks, it uses your Attack key.")));
-  assert.equal(tips(c["customer"]).filter((t) => t.includes("This capability is still being tested and is not enabled in this build.")).length, 3);
+  const tc = tips(c["customer"]);
+  assert.ok(tc.includes("The attack skill the bot may use in combat. Only skills that are on a key in Keyboard Mapping are listed."));
+  assert.ok(tc.some((t) => t.endsWith("not enabled in this build. When the bot attacks, it attacks standing.")));
+  assert.ok(tc.some((t) => t.endsWith("not enabled in this build. Blue Potion on key End.")));
+  assert.equal(tc.filter((t) => t.includes("This capability is still being tested and is not enabled in this build.")).length, 3);
   assert.equal(tips(c["customer, enabled in this build"]).filter((t) => t.includes("not enabled in this build")).length, 0);
+  // re-check R2-M1: no skill saved - the state still comes from the app ("skill_use_text"), never "Enabled" for a skill
+  // the build does not use; with the test build's text the switch is the ordinary one (disabled while "None" is chosen)
+  const none = label(c["customer, no skill saved"], "Use the combat skill")!;
+  assert.equal(none[1], NOT_ENABLED);
+  assert.match(none[0], /aria-checked="false"/); assert.match(none[0], /disabled=""/);
+  assert.match(text(c["customer, no skill saved"]), /Combat skill None Lucky Seven - key A No combat skill chosen\. When the bot attacks, it uses your Attack key\./);
+  const usable = label(c["customer, no skill saved, enabled in this build"], "Use the combat skill")!;
+  assert.equal(usable[1], "Disabled");
+  assert.match(usable[0], /aria-checked="false"/); assert.match(usable[0], /disabled=""/);
+  assert.doesNotMatch(text(c["customer, no skill saved, enabled in this build"]), new RegExp(NOT_ENABLED));
 });
 
 test("an (i) with the design system's tooltip beside every field label: keyboard focus, a name, a short customer text", async () => {
@@ -212,7 +228,7 @@ test("Potions: the HP row with its switch, the saved key on a keycap and its lev
   assert.match(mp, /class="lucide[^"]* farming-mp-icon"/);
   assert.match(mp, /<span class="farming-keycap">End<\/span><span class="farming-value">below 20 % MP<\/span>/);
   assert.match(text(mp), /MP potions Not enabled in this build MP potion key End below 20 % MP For FSoE \(100040000\) \(its map settings\)\./);
-  assert.ok(tips(mp).some((t) => t.endsWith("Blue Potion on key End. MP potions are not used in this version.")));
+  assert.ok(tips(mp).some((t) => t.endsWith("not enabled in this build. Blue Potion on key End.")));
   // never the same fact twice (M4): the Smart Patrol MP line only where the combat settings show no MP row
   assert.doesNotMatch(text(mp), /MP potions: /);
   assert.equal(count(text(c["customer, no combat skill settings"]), /MP potions: not enabled in this build/g), 1);
