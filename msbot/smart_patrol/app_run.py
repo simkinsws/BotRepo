@@ -1035,7 +1035,14 @@ class SmartPatrolRun:
         Each failure is logged once; the reason then claims no release and names the failed steps (_unclaimed). When
         NEITHER release step returned normally, the engine's release_all runs once more, inside the stop (key-ups for the
         keys it still holds; nothing held, nothing sent). The FIRST failure still reaches the caller, after every step and
-        the outer finally. Without a failure: the same calls in the same order as before."""
+        the outer finally. Without a failure: the same calls in the same order as before.
+        The key-release guard (safety review of the fix): after a failed stop, the panel's next refresh may disarm the
+        guard (stop_farm runs again and run.stop then returns normally). With the real InputEngine the engine holds no
+        key after any Exception path here: release_all cannot raise (each key-up's error is caught and the key leaves
+        the held set), and stop_watchdog can raise only in release_owner, after its release_all. Keeping the guard
+        armed, or letting it release before it is disarmed, would add a key-up source after the stop (the rejected C-A1
+        class), so neither is done. Known limitation (review M-1): a stop the panel starts itself (_panel_stop) whose
+        run.stop raises loses its notice and push; the next refresh finishes the stop order without them."""
         from ..farm.input import pending_report, stop_accepting, stop_text
         stop_accepting(self.engine)
         owner, failed = False, []
@@ -1068,13 +1075,19 @@ class SmartPatrolRun:
                 why = why if text is _FAILED else text  # nothing pending
                 report = step("the pending-key report", pending_report, self.engine)
                 self._unconfirmed = None if report is _FAILED else report   # None: not tracked
+                said = why                              # the reason before any failure note (review N-1)
                 if failed:
-                    why = _unclaimed(why, failed)       # never a release claim the stop did not evidence
+                    why = _unclaimed(said, failed)      # never a release claim the stop did not evidence
                 with self._status_lock:
-                    if self.status.running:
+                    mine = self.status.running
+                    if mine:
                         self.status.running = False; self.status.stopped_reason = why
                 if self._pause is not None:             # 0.1.6 D-3: a pause open at the stop (n-7: under this lock)
-                    step("the pause note", lambda: self._pause_note(None, self.clock()))
+                    if step("the pause note", lambda: self._pause_note(None, self.clock())) is _FAILED:
+                        why = _unclaimed(said, failed)  # N-1: its failure joins the note, as every other step's
+                        if mine:
+                            with self._status_lock:
+                                self.status.stopped_reason = why
             log.info("smart patrol run stopped: %s", why)
             self._note(f"stopped: {why}", _EventsLog.STOP)      # then the stop itself (always written: its reserve)
             if own and self.notify is not None:         # the run stopped BY ITSELF: the panel's notice (farm parity)
