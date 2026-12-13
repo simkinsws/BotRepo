@@ -331,13 +331,24 @@ class KeysCommands:
     def from_text(c, label):
         """0.1.6 key scope P1 (display only): where the keys before the first save come from, as the page names it -
         "the settings of <map name> (<id>)" for today()'s "map settings <id>" (the map's name as the Farming page shows
-        it, FarmPanel._map_label; the id alone where it has none); None for any other label (the page then shows the
-        label). keys.json's first_from keeps today()'s label unchanged."""
+        it, FarmPanel._map_label; the id alone where it has none); round 4 N-k: "the default keys" for "defaults"; None
+        for any other label (the page then shows the label). keys.json's first_from keeps today()'s label unchanged."""
+        if label == "defaults":
+            return "the default keys"
         if not isinstance(label, str) or not label.startswith(MAP_FROM):
             return None
-        m = label[len(MAP_FROM):]
+        return f"the settings of {KeysCommands.map_label(c, label[len(MAP_FROM):])}"
+
+    @staticmethod
+    def map_label(c, m):
+        """A map folder's name as the Farming page shows it (FarmPanel._map_label: "<name> (<id>)"); the id alone where
+        the panel has no label (display only: from_text, round 4 R3-m5's list of maps whose keys differ)."""
         name = getattr(c.farm, "_map_label", None)
-        return f"the settings of {name(m) if callable(name) else m}"
+        try:
+            return name(m) if callable(name) else m
+        except Exception:                                   # display only: never breaks the page's state
+            log.exception("keys: no label for map %s", m)
+            return m
 
     @staticmethod
     def per_map(c):
@@ -352,7 +363,9 @@ class KeysCommands:
             if not isinstance(v, dict):
                 continue
             pct = v.get("hp_potion_pct", CK.DEFAULTS["hp_potion_pct"])
-            out.append({"map": fp.parent.name, "kind": "map" if fp.parent.parent.name == "map_settings" else "setup",
+            kind = "map" if fp.parent.parent.name == "map_settings" else "setup"
+            out.append({"map": fp.parent.name, "kind": kind,               # round 4 R3-m5: the page shows "label"
+                        "label": KeysCommands.map_label(c, fp.parent.name) if kind == "map" else fp.parent.name,
                         "attack_key": v.get("key_attack", CK.DEFAULTS["attack_key"]),
                         "hp_potion_key": v.get("hp_potion_key", ""),
                         "hp_potion_pct": float(pct) if isinstance(pct, (int, float)) and not isinstance(pct, bool)
@@ -379,15 +392,17 @@ class KeysCommands:
         return ok is False
 
     @classmethod
-    def statuses(cls, c):
+    def statuses(cls, c, hp_key=None):
         """When each role is used, from the session settings, the app approvals (spec 3) and whether this version can
         send game input at all (review INV-55 m-2: never claim an execution capability the build lacks).
         0.1.6 key scope P1 (display only; replaces the fixed "not_authorized"): the MP potion follows the Farming page's
         capability state - app_config.mp_live() (the live constant AND the run authorization naming MP potions): without
         it "not_enabled" (app_config.mp_text's "not enabled in this build"); with it, "off" while the saved MP potion
         switch is off (skill.mp_switched_on, fail closed), else the HP potion's own state (a run drinks MP potions only
-        with HP potions on, assembly.combat_extras): "on", "hp_off" (HP potions switched off), "not_approved" or
-        "no_input". Nothing else is read or asked."""
+        with HP potions on, assembly.combat_extras): "hp_off" (HP potions switched off), "not_approved" or "no_input";
+        round 4 MINOR-2: "on" only under the run's remaining conditions too - hp_key (the HP potion key in force) set,
+        else "no_hp_key" (app_config.resolve refuses HP potions without one), and exactly ONE MP potion key in Keyboard
+        Mapping (skill.resolve_mp_potion, the run's own lookup), else "no_mp_key"."""
         from ..smart_patrol import app_config as AC
         s = c.settings_model
         combat = getattr(s, "sp_combat", False) and AC.approved("APP_COMBAT_APPROVED")
@@ -409,20 +424,24 @@ class KeysCommands:
             hp = {"status": "no_input", "when": cls.NO_INPUT}
         else:
             hp = {"status": "on", "when": "pressed once when HP is below the level (no key: not used)"}
-        return {"attack": attack, "hp_potion": hp, "mp_potion": cls._mp_status(c, hp)}
+        return {"attack": attack, "hp_potion": hp, "mp_potion": cls._mp_status(c, hp, hp_key)}
 
     @staticmethod
-    def _mp_status(c, hp):
-        """statuses' MP potion role (0.1.6 key scope P1, display only)."""
+    def _mp_status(c, hp, hp_key):
+        """statuses' MP potion role (0.1.6 key scope P1, display only; round 4 MINOR-2: "on" only as a run uses it)."""
         from ..smart_patrol import app_config as AC
         from ..smart_patrol import skill as SKILL
         if not AC.mp_live():
             return {"status": "not_enabled", "when": AC.mp_text()}       # "not enabled in this build"
         if not SKILL.mp_switched_on(c.store.root):
             return {"status": "off", "when": "not used now: MP potions are Off (Farming)"}
-        if hp["status"] == "on":
-            return {"status": "on", "when": "pressed once when MP is below the MP potion level (Farming)"}
-        return {"status": "hp_off" if hp["status"] == "off" else hp["status"], "when": hp["when"]}
+        if hp["status"] != "on":
+            return {"status": "hp_off" if hp["status"] == "off" else hp["status"], "when": hp["when"]}
+        if not hp_key:
+            return {"status": "no_hp_key", "when": "not used now: no HP potion key"}
+        if not SKILL.resolve_mp_potion(c.store.root)[0]:                 # none, or on more than one key
+            return {"status": "no_mp_key", "when": "not used now: put your MP potion on one key"}
+        return {"status": "on", "when": "pressed once when MP is below the MP potion level (Farming)"}
 
     def state(self):
         from .. import character_profile as CP
@@ -445,7 +464,7 @@ class KeysCommands:
         maps = self.per_map(c)
         self.seq += 1
         s.update(seq=self.seq, profile=CP.enabled(c.store), error=CK.UNREADABLE_TEXT if s["rev"] == -1 else None,
-                 roles=self.statuses(c),
+                 roles=self.statuses(c, s.get("hp_potion_key")),   # the HP key in force (rev -1: none, no MP use)
                  allowed={"attack": [k for k in CK.ATTACK_KEYS if k not in executor_keys(x)],
                           "hp_potion": list(POTION_KEY_NAMES)},
                  fixed={"left": x.key_left, "right": x.key_right, "up": x.key_up, "down": x.key_down,

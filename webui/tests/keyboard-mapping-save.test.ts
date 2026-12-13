@@ -107,6 +107,13 @@ test("keys.state: rev 0 (per-map keys and the maps that differ), rev -1 (no role
   const late = RB.decodeState(statePush({ first_from_text: "the settings of X (1)" }));    // rev 7: never a banner text
   assert.ok(late.ok && late.value.stored.first_from_text === undefined);
   assert.deepEqual(r0.value.differing, [{ map: "104040001", keys: "attack X, no HP potion" }, { map: "farm_b", keys: "attack L Ctrl, HP potion End below 60 %" }]);
+  // round 4 R3-m5: a map's label from keys.state names it (the banner's way); none, or not a text: its folder name
+  const labelled = RB.decodeState(statePush({ rev: 0, items: {}, first_from: "map settings 100040000",
+    maps: [{ map: "104040001", kind: "map", label: "Ant Tunnel I (104040001)", attack_key: "x", hp_potion_key: "", hp_potion_pct: 50.0 },
+      { map: "farm_b", kind: "setup", label: 7, attack_key: "ctrl", hp_potion_key: "end", hp_potion_pct: 60.0 }],
+    differs: ["104040001", "farm_b"] }));
+  assert.ok(labelled.ok);
+  if (labelled.ok) assert.deepEqual(labelled.value.differing.map((m) => m.map), ["Ant Tunnel I (104040001)", "farm_b"]);
   // rev -1: Python sends null role keys; the draft starts from the backend defaults (7.5), nothing else is invented
   const bad = RB.decodeState(statePush({ rev: -1, attack_key: null, hp_potion_key: null, hp_potion_pct: null, items: {}, layout: null,
     catalog: null, first_from: null, differs: [], error: "Your saved keys could not be read; ..." }));
@@ -147,6 +154,10 @@ test("keys.state: D-6 (a) calibration_changed with its time; statuses incl. not 
   // 0.1.6 key scope P1: the MP potion's status as Python sends it; missing or unknown reads as not enabled (never used)
   const mpOn = RB.decodeState(statePush({ roles: { attack: { status: "on" }, hp_potion: { status: "on" }, mp_potion: { status: "on" } } }));
   assert.ok(mpOn.ok && mpOn.value.status.mp_potion === "on");
+  for (const st of ["no_hp_key", "no_mp_key"]) {                                    // round 4 MINOR-2: the run's conditions
+    const m = RB.decodeState(statePush({ roles: { attack: { status: "on" }, hp_potion: { status: "on" }, mp_potion: { status: st } } }));
+    assert.ok(m.ok && m.value.status.mp_potion === st, st);
+  }
   for (const roles of [{ attack: { status: "on" }, hp_potion: { status: "on" } },
     { attack: { status: "on" }, hp_potion: { status: "on" }, mp_potion: { status: "pressed" } },
     { attack: { status: "on" }, hp_potion: { status: "on" }, mp_potion: { status: "not_authorized" } }]) {

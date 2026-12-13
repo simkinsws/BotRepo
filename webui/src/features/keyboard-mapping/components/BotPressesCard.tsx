@@ -117,9 +117,10 @@ export function BotPressesCard() {
           <span className="km-role__label">Reserved</span>
           <span className="km-role__value"><Lock aria-hidden="true" />F12 emergency stop</span>
         </li>
-        <li className="km-role km-role--static" data-used="false">
+        {/* round 4 R3-m1: the status text as is and its real used state (the static row's CSS greys only an unused one) */}
+        <li className="km-role km-role--static" data-used={mp.used}>
           <span className="km-role__label">MP potion</span>
-          <span className="km-role__value km-muted">{mp.text.toLowerCase()}</span>
+          <span className="km-role__value">{mp.text}</span>
         </li>
       </ul>
     </Card>

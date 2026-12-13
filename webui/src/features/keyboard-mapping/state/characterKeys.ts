@@ -74,8 +74,8 @@ export interface AttackLabelRule { functions: readonly string[]; kinds: readonly
     version sends no game input - review INV-55 m-2, the Dashboard's "On - not available in this version").
     0.1.6 key scope P1: the MP potion follows the Farming page's capability state (keys_commands._mp_status:
     "not_enabled" without the live MP capability, else the saved MP switch, then the HP potion's own state) */
-export type MpRoleStatus = "on" | "off" | "hp_off" | "not_approved" | "no_input" | "not_enabled";
-export const MP_ROLE_STATUS: readonly MpRoleStatus[] = ["on", "off", "hp_off", "not_approved", "no_input", "not_enabled"];
+export type MpRoleStatus = "on" | "off" | "hp_off" | "not_approved" | "no_input" | "not_enabled" | "no_hp_key" | "no_mp_key";
+export const MP_ROLE_STATUS: readonly MpRoleStatus[] = ["on", "off", "hp_off", "not_approved", "no_input", "not_enabled", "no_hp_key", "no_mp_key"];
 export interface RoleStatus {
   attack: "on" | "off" | "not_approved" | "no_input";
   hp_potion: "on" | "off" | "not_approved" | "no_input";
@@ -338,6 +338,9 @@ export function whenUsed(role: "attack" | "hp_potion" | "mp_potion", s: RoleStat
     case "hp_off": return { used: false, text: "Not used now: HP potions are Off (Farming)" };
     case "not_approved": return { used: false, text: "Not used now: HP potions are not approved" };
     case "no_input": return { used: false, text: NO_INPUT_TEXT };
+    // round 4 MINOR-2: the run's own conditions (keys_commands._mp_status): an HP potion key, ONE MP potion key
+    case "no_hp_key": return { used: false, text: "Not used now: no HP potion key" };
+    case "no_mp_key": return { used: false, text: "Not used now: put your MP potion on one key" };
     default: return { used: false, text: MP_NOT_ENABLED_TEXT };
   }
 }

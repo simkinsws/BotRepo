@@ -238,6 +238,9 @@ test("bot-use words: the attack key is a KEY, items never claim a use, WHEN come
   assert.deepEqual(K.whenUsed("mp_potion", { ...s, mp_potion: "hp_off" }), { used: false, text: "Not used now: HP potions are Off (Farming)" });
   assert.deepEqual(K.whenUsed("mp_potion", { ...s, mp_potion: "not_approved" }), { used: false, text: "Not used now: HP potions are not approved" });
   assert.deepEqual(K.whenUsed("mp_potion", { ...s, mp_potion: "no_input" }), { used: false, text: K.NO_INPUT_TEXT });
+  // round 4 MINOR-2: "on" only as a run uses it; an HP potion key and ONE MP potion key are needed too
+  assert.deepEqual(K.whenUsed("mp_potion", { ...s, mp_potion: "no_hp_key" }), { used: false, text: "Not used now: no HP potion key" });
+  assert.deepEqual(K.whenUsed("mp_potion", { ...s, mp_potion: "no_mp_key" }), { used: false, text: "Not used now: put your MP potion on one key" });
   assert.equal(K.MP_NOT_ENABLED_TEXT, "Not enabled in this build");
 });
 

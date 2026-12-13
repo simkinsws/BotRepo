@@ -19,6 +19,7 @@ import { KeysPageProvider } from "@/features/keyboard-mapping/state/keysPageStor
 import { type KeysBackend, type KeysPageState, initialKeysState, keysReducer } from "@/features/keyboard-mapping/state/keysPage";
 import { realBackend } from "@/features/keyboard-mapping/state/realBindings";
 import { createDraftKeeper, newOwner } from "@/features/keyboard-mapping/state/draftKeeper";
+import { MP_ROLE_STATUS } from "@/features/keyboard-mapping/state/characterKeys";
 import { MOCK_PAGE, MOCK_RECEIVED, MOCK_SAVED, createMockBackend } from "@/features/keyboard-mapping/preview/mockData";
 import { PictureStandInContext } from "@/features/keyboard-mapping/dialogs/ImportDialog";
 import { MOCK_PICTURE } from "@/features/keyboard-mapping/preview/MockPicture";
@@ -108,6 +109,9 @@ export function cases(): Record<string, string> {
     "km never saved, unchanged": editor(neverSaved, real),
     "km never saved, unchanged, wizard": editor(neverSaved, real, true),
     "km never saved, keys from a map": editor(fromMap, real),
+    // round 4 R3-m1: the MP potion role in each status keys.state can send (a test build sends more than "not_enabled")
+    ...Object.fromEntries(MP_ROLE_STATUS.map((st) => [`km MP potion ${st}`,
+      editor(initialKeysState({ ...MOCK_PAGE, status: { ...MOCK_PAGE.status, mp_potion: st } }, MOCK_SAVED, MOCK_RECEIVED), real)])),
     "km preview backend": editor(start, preview),
     "km backend without import": editor(start, { ...real, importAvailable: false }),
     "km import, source": importing(),

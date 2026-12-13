@@ -177,7 +177,7 @@ class TestState(_Base):
         """0.1.6 key scope P1 (display only): before the first save the page names the map the keys come from by its
         name (first_from_text, the Farming page's label); first_from (the file's value) keeps "map settings <id>"."""
         s = self.state()
-        self.assertEqual((s["first_from"], s["first_from_text"]), ("defaults", None))     # the page shows the label
+        self.assertEqual((s["first_from"], s["first_from_text"]), ("defaults", "the default keys"))   # round 4 N-k
         self.map_file("100040000", key_attack="z", hp_potion_key="end", hp_potion_pct=45.0)
         self.c.map_id = "100040000"
         s = self.state()
@@ -187,6 +187,19 @@ class TestState(_Base):
         s = self.state()
         self.assertEqual(s["first_from_text"], "the settings of The Forest South of Ellinia (100040000)")
         self.assertNotIn("map settings", s["first_from_text"])
+        # round 4 R3-m5: the list of maps whose keys differ names them the same way (each map's "label"); a map the
+        # panel cannot name keeps its id
+        self.map_file("104040000", key_attack="x", hp_potion_key="home", hp_potion_pct=60.0)
+        with self.assertLogs("msbot", "ERROR"):
+            s = self.state()
+        self.assertEqual(s["differs"], ["104040000"])
+        self.assertEqual({m["map"]: (m["kind"], m["label"]) for m in s["maps"]},
+                         {"100040000": ("map", "The Forest South of Ellinia (100040000)"),
+                          "104040000": ("map", "104040000")})
+        self.c.farm._map_label = lambda mid: {"100040000": "The Forest South of Ellinia (100040000)",
+                                              "104040000": "Another Map (104040000)"}[mid]
+        self.assertEqual([m["label"] for m in self.state()["maps"] if m["map"] in s["differs"]],
+                         ["Another Map (104040000)"])
         self.assertEqual(self.save(attack_key="z", hp_potion_key="end", hp_potion_pct=45)[1]["outcome"], "verified")
         self.assertEqual(json.loads(CK.keys_path(self.root).read_text("utf-8"))["first_from"], "map settings 100040000")
         s = self.state()                                          # saved: the stored set, no before-first-save text
@@ -219,8 +232,18 @@ class TestState(_Base):
         with mock.patch("msbot.smart_patrol.app_config.mp_live", return_value=True):
             self.assertEqual(mp()["status"], "off")                     # no combat.json: the switch is off (fail closed)
             with mock.patch("msbot.smart_patrol.skill.mp_switched_on", return_value=True):
-                self.assertEqual(mp()["status"], "on")
-                self.assertNotIn("not enabled", mp()["when"])
+                # round 4 MINOR-2: "on" only as a run uses it - an HP potion key in force and exactly ONE MP potion key
+                # in Keyboard Mapping (skill.resolve_mp_potion, the run's lookup)
+                with mock.patch("msbot.smart_patrol.skill.resolve_mp_potion", return_value=("end", None)):
+                    self.assertEqual(mp(), {"status": "no_hp_key", "when": "not used now: no HP potion key"})  # defaults
+                    self.map_file("100040000", key_attack="z", hp_potion_key="delete", hp_potion_pct=45.0)
+                    self.c.map_id = "100040000"                         # the keys in force: HP potion key Delete
+                    self.assertEqual(mp()["status"], "on")
+                    self.assertNotIn("not enabled", mp()["when"])
+                self.assertEqual(mp(), {"status": "no_mp_key", "when": "not used now: put your MP potion on one key"})
+                with mock.patch("msbot.smart_patrol.skill.resolve_mp_potion",
+                                return_value=(None, "the MP potion is on more than one key")):
+                    self.assertEqual(mp()["status"], "no_mp_key")
                 self.model.sp_hp_potions = False
                 self.assertEqual(mp(), {"status": "hp_off", "when": "not used now: HP potions are Off (Farming)"})
                 self.model.sp_hp_potions = True

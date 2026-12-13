@@ -18,6 +18,7 @@
    - the role statuses' `when` texts are not read: the page words them itself (characterKeys.whenUsed);
    - 0.1.6 key scope P1 (display only): rev 0's first_from_text (how the banner names the map the keys come from) and
      the MP potion's status (MP_ROLE_STATUS; missing or unknown reads as "not_enabled": never claimed as used);
+     round 4 R3-m5: each `maps` entry's `label` names a differing map (its folder name without one);
    - `running` other than an explicit false counts as running, and `profile` other than an explicit true as none
      (fail closed).
 
@@ -123,9 +124,10 @@ export function decodeState(p: unknown): Decoded<KeysStateView> {
   };
   const differs = isStrList(p.differs) ? p.differs : [];
   const maps = Array.isArray(p.maps) ? p.maps.filter(isObj) : [];
+  // round 4 R3-m5: each map by the label the app sends (the banner's way: "<name> (<id>)"); its folder name without one
   const differing = differs.map((name) => {
     const m = maps.find((x) => x.map === name);
-    return { map: name, keys: m ? mapKeysText(m) : "other keys" };
+    return { map: (m && str(m.label)) || name, keys: m ? mapKeysText(m) : "other keys" };
   });
   return { ok: true, value: {
     stored,
