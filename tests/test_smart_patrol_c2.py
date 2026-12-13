@@ -428,7 +428,7 @@ class TestMpSwitch(_Store):
     def test_p2_a_damaged_level_turns_mp_potions_off(self):
         """0.1.6 key scope P2 (4): an out-of-range or non-number level in combat.json makes the file unusable: the MP
         switch reads off (fail closed, MP_SWITCHED_OFF) - never the bad level, never a guessed one."""
-        for bad in (0, 96, "30", True, None, 1e309):
+        for bad in (0, 96, 12.5, 30.0, "30", True, None, 1e309):        # round 4 N-i: whole numbers only
             with self.subTest(bad=bad):
                 self.write_combat({"format": 1, "skill": None, "enabled": False, "passive_level": None,
                                    "mp_potions": True, "mp_potion_pct": bad})
@@ -448,6 +448,46 @@ class TestMpSwitch(_Store):
             with mock.patch.object(SKILL, "mp_switched_on", side_effect=AssertionError("switch read")):
                 _, (cfg4, _, _, _) = self.effective(potions=False)
         self.assertEqual(cfg4.mp_potion_key, "")
+
+    def test_not_live_a_saved_character_level_is_never_read_and_changes_nothing(self):
+        """Round 4 MINOR-3 (0.1.6 key scope P2): with MP potions NOT live, a character MP level saved in combat.json is
+        never read (skill.mp_level is not called), and the results and notes are identical to a file without one -
+        with the MP constant False (today) and with HP potions off."""
+        doc = {"format": 1, "skill": LUCKY7, "enabled": True, "passive_level": 8, "mp_potions": True}
+        runs = {}
+        for name, data in (("no level", doc), ("level 42", dict(doc, mp_potion_pct=42))):
+            self.write_combat(data)
+            with mock.patch.object(SKILL, "mp_level", side_effect=AssertionError("level read")), \
+                    self.assertNoLogs("msbot.smart_patrol", "ERROR"):
+                runs[name] = (self.effective(),                                         # the constants as shipped
+                              *(self._not_live(potions) for potions in (True, False)))
+        self.assertEqual(runs["level 42"], runs["no level"])
+        (_, (cfg, _, notes, keys)), *_ = runs["level 42"]
+        self.assertEqual(cfg.mp_potion_key, ""); self.assertNotIn("end", keys)
+        self.assertFalse(any("42" in n for n in notes), notes)
+
+    def _not_live(self, potions):
+        with live(mp=False):
+            return self.effective(potions=potions)
+
+    def test_the_start_confirmation_prints_the_run_notes_level(self):
+        """Round 4 MINOR-4: the Start confirmation and the run note print the same MP potion level (the note's :g) -
+        a whole character level, and a map level that keeps a decimal, never rounded to another value there."""
+        from msbot.ui.farm_panel import FarmPanel
+        panel = types.SimpleNamespace(_map_label=lambda mid: mid)
+        for own, map_pct, shown in ((42, 20.0, "42"), (None, 20.5, "20.5"), (None, 35.0, "35")):
+            with self.subTest(own=own, map_pct=map_pct):
+                doc = {"format": 1, "skill": None, "enabled": False, "passive_level": None, "mp_potions": True}
+                self.write_combat(doc if own is None else dict(doc, mp_potion_pct=own))
+                cfg, spec, notes, keys, asked = self.mp(saved=replace(SAVED, mp_potion_pct=map_pct))
+                self.assertTrue(any(n.startswith(f"MP potions: Keyboard Mapping key 'end' below {shown} % MP (")
+                                    for n in notes), notes)
+                res = types.SimpleNamespace(farm_cfg=cfg, combat=True, hp_potions=True, native=True,
+                                            stand_jump_grab=True, located_walk=True, skill=None, notes=(),
+                                            seconds=300.0, session_keys=tuple(keys))
+                with live():
+                    text = FarmPanel.sp_confirm_text(panel, MAP, res)
+                self.assertIn(f"MP potions: ON - key 'end' below {shown} % MP.", text)
 
     def test_the_app_run_names_it(self):
         with live(), app_authorized():

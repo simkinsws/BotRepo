@@ -736,7 +736,7 @@ class TestMpSwitch(_Root):
 class TestMpLevel(_Root):
     """combat.json's optional "mp_potion_pct" (the character's MP potion level, 1 to 95), exactly the "mp_potions"
     pattern: missing = none saved (a run uses the map's level), written only when saved (a file without it stays
-    byte-identical), kept by a save that does not carry it, strictly a number in range."""
+    byte-identical), kept by a save that does not carry it, strictly a whole number in range."""
     DOC = {"format": 1, "skill": LUCKY7, "enabled": True, "passive_level": 8}
     ARGS = {"skill": LUCKY7, "enabled": True, "passive_level": 8}
 
@@ -767,17 +767,19 @@ class TestMpLevel(_Root):
         CC.save(self.root, CC.check_args(dict(self.ARGS, enabled=False, mp_potions=True), PROF, CAT))   # kept
         self.assertEqual(json.loads(self.path.read_bytes()), dict(self.DOC, enabled=False, mp_potions=True,
                                                                   mp_potion_pct=30))
-        r = CC.save(self.root, CC.check_args(dict(self.ARGS, mp_potion_pct=12.5), PROF, CAT))
-        self.assertEqual((r["outcome"], r["mp_potion_pct"], r["mp_potions"]), ("verified", 12.5, True))
-        self.assertEqual(CC.page(self.root, PROF, CAT, LAY.codes)["mp_potion_pct"], 12.5)
-        for edge in (1, 95, 1.0, 95.0):
+        r = CC.save(self.root, CC.check_args(dict(self.ARGS, mp_potion_pct=12), PROF, CAT))
+        self.assertEqual((r["outcome"], r["mp_potion_pct"], r["mp_potions"]), ("verified", 12, True))
+        self.assertEqual(CC.page(self.root, PROF, CAT, LAY.codes)["mp_potion_pct"], 12)
+        for edge in (1, 95):
             with self.subTest(edge=edge):
                 self.assertEqual(CC.check_args(dict(self.ARGS, mp_potion_pct=edge), PROF, CAT).mp_potion_pct, edge)
 
     def test_out_of_range_values_are_refused(self):
-        """P2 test (4): out of range or not a number - a damaged file (off, with its note; the run then uses neither
-        it nor the switch: test_smart_patrol_c2) and a refused request; another unknown field still refused."""
-        for bad in (0, 0.5, 95.5, 96, -1, 1e309, float("nan"), "30", True, None, [], {"pct": 30}):
+        """P2 test (4): out of range, not a number or not a whole number (round 4 N-i: whole numbers only, like
+        Keyboard Mapping's HP level) - a damaged file (off, with its note; the run then uses neither it nor the switch:
+        test_smart_patrol_c2) and a refused request; another unknown field still refused."""
+        for bad in (0, 0.5, 12.5, 30.0, 1.0, 95.0, 95.5, 96, -1, 1e309, float("nan"), "30", True, None, [],
+                    {"pct": 30}):
             with self.subTest(file=bad):
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 self.path.write_text(json.dumps(dict(self.DOC, mp_potion_pct=bad)), encoding="utf-8")
@@ -788,7 +790,7 @@ class TestMpLevel(_Root):
             with self.subTest(arg=bad), self.assertRaises(CK.Refusal) as e:
                 CC.check_args(dict(self.ARGS, mp_potion_pct=bad), PROF, CAT)
             self.assertEqual((e.exception.code, e.exception.reason),
-                             ("args", "the MP potion level must be a number from 1 to 95 %"))
+                             ("args", "the MP potion level must be a whole number from 1 to 95 %"))
         self.assertEqual(json.loads(json.dumps(CC.check_args(dict(self.ARGS, mp_potion_pct=20), PROF, CAT)
                                                .to_json()))["mp_potion_pct"], 20)
         with self.assertRaises(CK.Refusal):

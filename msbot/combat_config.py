@@ -59,12 +59,16 @@ Lookup (pure functions; D-7: an ambiguity is shown, never guessed):
   (assembly.combat_extras: the saved switch, fail closed), on top of everything app_config.mp_live() needs.
   mp_use_text(switch) / the MP lookup's ending never say MP potions are used while the saved switch is off
   (MP_SWITCHED_OFF); without a live MP capability the texts are the C2 ones.
-0.1.6 key scope P2 (owner 2026-12-13: the MP potion level per character, consistent with HP): an OPTIONAL number field
-  "mp_potion_pct" (1 to 95, the FarmConfig.validate rule), exactly the "mp_potions" pattern: written only when saved (a
-  file without it stays byte-identical), Config.mp_potion_pct None = none saved / keep, check_args takes it only when
-  the request carries it, save keeps the file's own when the request does not. Missing = none saved for the character:
-  a run uses the Smart Patrol map's saved mp_potion_pct exactly as before (assembly.combat_extras); saved = the
-  character's level, used on every map. 0.1.5 never reads combat.json; keys.json is unchanged.
+0.1.6 key scope P2 (owner 2026-12-13: the MP potion level per character, consistent with HP): an OPTIONAL whole-number
+  field "mp_potion_pct" (1 to 95, the FarmConfig.validate range; whole numbers only, like Keyboard Mapping's HP level),
+  exactly the "mp_potions" pattern: written only when saved (a file without it stays byte-identical),
+  Config.mp_potion_pct None = none saved / keep, check_args takes it only when the request carries it, save keeps the
+  file's own when the request does not. Missing = none saved for the character: a run uses the Smart Patrol map's saved
+  mp_potion_pct exactly as before (assembly.combat_extras); saved = the character's level, used on every map. 0.1.5
+  never reads combat.json; keys.json is unchanged. (An older 0.1.6 build - test builds 1 to 5, whose OPTIONAL_FIELDS
+  lack "mp_potion_pct" - reads a file with the field as damaged: the skill, jump attacks and MP potions read as off,
+  with a note, and a Farming save from that build replaces the file without the level. Those builds are internal; do
+  not run one on a data folder a later build has written.)
 skill_range: base range + the passive's bonus at the chosen level, WITH its source label (an estimate stays one; a
 level whose bonus the data lacks shows the base only, with a note: never interpolated)."""
 import json
@@ -140,7 +144,7 @@ class Config:
     jump_attack: tuple = None       # 0.1.6 C3 / settings: None = no field (ON by default) / keep; () = off ([] in the
     #                                 file); a non-empty tuple = ON (the saved list; a run uses every kind: jump_on)
     mp_potions: bool = None         # 0.1.6 settings: True = switched on; None = none saved (off) / keep; False = off
-    mp_potion_pct: float = None     # 0.1.6 key scope P2: the character's MP potion level; None = none saved / keep
+    mp_potion_pct: int = None       # 0.1.6 key scope P2: the character's MP potion level (whole %); None = none saved
 
     def to_json(self):
         d = {"format": FORMAT, "skill": self.skill, "enabled": self.enabled, "passive_level": self.passive_level}
@@ -178,9 +182,9 @@ def _level_ok(x):
 
 
 def mp_pct_ok(x):
-    """0.1.6 key scope P2: an MP potion level as stored or requested - a number (int or float, never bool, finite)
-    from MP_PCT_MIN to MP_PCT_MAX, the FarmConfig.validate rule."""
-    return type(x) in (int, float) and MP_PCT_MIN <= x <= MP_PCT_MAX
+    """0.1.6 key scope P2: an MP potion level as stored or requested - a whole number (int, never bool or float, like
+    Keyboard Mapping's HP level) from MP_PCT_MIN to MP_PCT_MAX, the FarmConfig.validate range."""
+    return type(x) is int and MP_PCT_MIN <= x <= MP_PCT_MAX
 
 
 def kept(note):
@@ -605,8 +609,8 @@ def check_args(a, prof, cat):
     "jump_attack", a list of kinds - [] switches them off, any kind switches them on (a run uses every kind);
     without it save keeps the saved setting; 0.1.6 settings:
     optionally also "mp_potions", true or false - without it save keeps the saved switch; 0.1.6 key scope P2:
-    optionally also "mp_potion_pct", the character's MP potion level, a number from 1 to 95 - without it save keeps
-    the saved level), the skill stored by its canonical id; raises character_keys.Refusal."""
+    optionally also "mp_potion_pct", the character's MP potion level, a whole number from 1 to 95 - without it save
+    keeps the saved level), the skill stored by its canonical id; raises character_keys.Refusal."""
     if not isinstance(a, dict) or set(a) - OPTIONAL_FIELDS != set(ARGS):
         raise CK.Refusal("args", f"expected exactly {list(ARGS)} (and optionally {JUMP_FIELD!r}, {MP_FIELD!r}, "
                                  f"{MP_PCT_FIELD!r})")
@@ -621,7 +625,7 @@ def check_args(a, prof, cat):
         mp = a[MP_FIELD]
     if MP_PCT_FIELD in a:
         if not mp_pct_ok(a[MP_PCT_FIELD]):
-            raise CK.Refusal("args", f"the MP potion level must be a number from {MP_PCT_MIN} to {MP_PCT_MAX} %")
+            raise CK.Refusal("args", f"the MP potion level must be a whole number from {MP_PCT_MIN} to {MP_PCT_MAX} %")
         pct = a[MP_PCT_FIELD]
     return replace(_check_skill(a, prof, cat), jump_attack=jump, mp_potions=mp, mp_potion_pct=pct)
 

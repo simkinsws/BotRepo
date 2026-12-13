@@ -1134,7 +1134,9 @@ class FarmPanel(QGroupBox):
         elif off_line("jump attacks off"):                                         # 0.1.6 (MAJOR-1): why not
             lines.append(off_line("jump attacks off"))
         if fc.mp_potion_key:                                                       # 0.1.6 C2: only when resolved
-            lines.append(f"MP potions: ON - key '{fc.mp_potion_key}' below {fc.mp_potion_pct:.0f} % MP.")
+            # round 4 MINOR-4: the same number as the run note (assembly.combat_extras, :g); the character's level is a
+            # whole number, a map's may keep a decimal - printed as it is, never rounded to another value
+            lines.append(f"MP potions: ON - key '{fc.mp_potion_key}' below {fc.mp_potion_pct:g} % MP.")
         elif not AC.mp_live():
             lines.append("MP potions: off (not authorized - outstanding V1 requirement).")
         else:
