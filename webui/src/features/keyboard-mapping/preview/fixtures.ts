@@ -85,7 +85,7 @@ function build(name: PreviewStateName): KeysPageState {
     case "advisory-skill-on-attack":
       return run(start(), { type: "item", target: "draft", code: "ControlLeft", id: "lucky_seven" }, { type: "select", code: "ControlLeft" });
     case "capability-off":
-      return run(start({ ...page, status: { attack: "off", hp_potion: "off", mp_potion: "not_authorized" } }), { type: "select", code: "ControlLeft" });
+      return run(start({ ...page, status: { attack: "off", hp_potion: "off", mp_potion: "not_enabled" } }), { type: "select", code: "ControlLeft" });
     case "no-map": return run(start({ ...page, mapOpen: false }), { type: "select", code: "KeyA" });
     case "saving": return run(start(), ...UNSAVED, { type: "save/start" });
     case "save-verified": return afterSave("verified");

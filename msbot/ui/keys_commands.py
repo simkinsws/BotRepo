@@ -14,7 +14,8 @@ that takes a picture; keys.scan (C-9, below) only reads the held one.
   2026-12-09; below B64_MAX). Python is the single source the page encodes with.
 - keys.state {}: pushes (channel "keys_state") the stored set as read from disk (msbot.character_keys.stored_set: rev 0 /
   -1 / n, roles, items with marks, stamps, calibration_changed), for rev 0 the keys in use today with their source
-  (first_from), whether this data folder has a character profile, the role statuses, the allowed / fixed / reserved keys,
+  (first_from; 0.1.6 key scope P1: and first_from_text, how the page names it - the map's name, display only), whether
+  this data folder has a character profile, the role statuses, the allowed / fixed / reserved keys,
   the defaults, the open map's min_hp_pct, whether a run is active and the maps whose saved keys differ (spec 6.2).
 - keys.save {target, layout, catalog, base_rev, attack_key, hp_potion_key, hp_potion_pct, items}: synchronous on the Qt
   thread, as onboarding.progress writes its record. Phases P0-P2 (character_keys.save). The reply's text is ALWAYS a
@@ -79,6 +80,7 @@ STATE_CHANNEL = "keys_state"
 IMPORT_CHANNEL = "keys_import"
 RESERVED_KEYS = ("F12",)                 # the emergency stop: never assignable; F12 is fixed (S4: farm.input.ESTOP_VK)
 COMMANDS = ("catalog", "state", "save", "capture", "scan", "import_drop")
+MAP_FROM = "map settings "               # today()'s label of a map's saved keys (keys.json "first_from", unchanged)
 
 # ------------------------------------------------------------------ C-7 import (contract KM_IMPORT_C7_CONTRACT.md)
 MAX_AGE_S = 1.0                          # keys.capture: the bot's picture may be at most this old
@@ -319,11 +321,23 @@ class KeysCommands:
                 if MS.exists(c.store, m):
                     cfg = MS.load(c.store, m)[0]
                     if cfg.key_attack in CK.ATTACK_KEYS:
-                        return cfg.key_attack, cfg.hp_potion_key, float(cfg.hp_potion_pct), f"map settings {m}"
+                        return cfg.key_attack, cfg.hp_potion_key, float(cfg.hp_potion_pct), f"{MAP_FROM}{m}"
             except Exception as e:
                 log.warning("keys: the saved settings of map %s are unreadable (%s)", m, type(e).__name__)
         d = CK.DEFAULTS
         return d["attack_key"], d["hp_potion_key"], d["hp_potion_pct"], "defaults"
+
+    @staticmethod
+    def from_text(c, label):
+        """0.1.6 key scope P1 (display only): where the keys before the first save come from, as the page names it -
+        "the settings of <map name> (<id>)" for today()'s "map settings <id>" (the map's name as the Farming page shows
+        it, FarmPanel._map_label; the id alone where it has none); None for any other label (the page then shows the
+        label). keys.json's first_from keeps today()'s label unchanged."""
+        if not isinstance(label, str) or not label.startswith(MAP_FROM):
+            return None
+        m = label[len(MAP_FROM):]
+        name = getattr(c.farm, "_map_label", None)
+        return f"the settings of {name(m) if callable(name) else m}"
 
     @staticmethod
     def per_map(c):
@@ -367,7 +381,13 @@ class KeysCommands:
     @classmethod
     def statuses(cls, c):
         """When each role is used, from the session settings, the app approvals (spec 3) and whether this version can
-        send game input at all (review INV-55 m-2: never claim an execution capability the build lacks)."""
+        send game input at all (review INV-55 m-2: never claim an execution capability the build lacks).
+        0.1.6 key scope P1 (display only; replaces the fixed "not_authorized"): the MP potion follows the Farming page's
+        capability state - app_config.mp_live() (the live constant AND the run authorization naming MP potions): without
+        it "not_enabled" (app_config.mp_text's "not enabled in this build"); with it, "off" while the saved MP potion
+        switch is off (skill.mp_switched_on, fail closed), else the HP potion's own state (a run drinks MP potions only
+        with HP potions on, assembly.combat_extras): "on", "hp_off" (HP potions switched off), "not_approved" or
+        "no_input". Nothing else is read or asked."""
         from ..smart_patrol import app_config as AC
         s = c.settings_model
         combat = getattr(s, "sp_combat", False) and AC.approved("APP_COMBAT_APPROVED")
@@ -389,8 +409,20 @@ class KeysCommands:
             hp = {"status": "no_input", "when": cls.NO_INPUT}
         else:
             hp = {"status": "on", "when": "pressed once when HP is below the level (no key: not used)"}
-        return {"attack": attack, "hp_potion": hp,
-                "mp_potion": {"status": "not_authorized", "when": "MP potions are not authorized"}}
+        return {"attack": attack, "hp_potion": hp, "mp_potion": cls._mp_status(c, hp)}
+
+    @staticmethod
+    def _mp_status(c, hp):
+        """statuses' MP potion role (0.1.6 key scope P1, display only)."""
+        from ..smart_patrol import app_config as AC
+        from ..smart_patrol import skill as SKILL
+        if not AC.mp_live():
+            return {"status": "not_enabled", "when": AC.mp_text()}       # "not enabled in this build"
+        if not SKILL.mp_switched_on(c.store.root):
+            return {"status": "off", "when": "not used now: MP potions are Off (Farming)"}
+        if hp["status"] == "on":
+            return {"status": "on", "when": "pressed once when MP is below the MP potion level (Farming)"}
+        return {"status": "hp_off" if hp["status"] == "off" else hp["status"], "when": hp["when"]}
 
     def state(self):
         from .. import character_profile as CP
@@ -406,7 +438,8 @@ class KeysCommands:
             log.warning("keys: the keys file is unreadable (%s)", detail)
         if s["rev"] == 0:
             a, h, p, label = self.today(c)
-            s.update(attack_key=a, hp_potion_key=h, hp_potion_pct=p, first_from=label)
+            s.update(attack_key=a, hp_potion_key=h, hp_potion_pct=p, first_from=label,
+                     first_from_text=self.from_text(c, label))          # 0.1.6 key scope P1: the map's name (display)
         x = ExecConfig()
         current = (s["attack_key"], s["hp_potion_key"], s["hp_potion_pct"])
         maps = self.per_map(c)

@@ -173,10 +173,31 @@ class TestState(_Base):
         self.assertEqual(s["differs"], ["100040000"])
         self.assertEqual(s["seq"], 3)
 
+    def test_the_banner_names_the_map_and_the_file_keeps_its_label(self):
+        """0.1.6 key scope P1 (display only): before the first save the page names the map the keys come from by its
+        name (first_from_text, the Farming page's label); first_from (the file's value) keeps "map settings <id>"."""
+        s = self.state()
+        self.assertEqual((s["first_from"], s["first_from_text"]), ("defaults", None))     # the page shows the label
+        self.map_file("100040000", key_attack="z", hp_potion_key="end", hp_potion_pct=45.0)
+        self.c.map_id = "100040000"
+        s = self.state()
+        self.assertEqual((s["first_from"], s["first_from_text"]), ("map settings 100040000",
+                                                                    "the settings of 100040000"))   # no name: the id
+        self.c.farm._map_label = lambda mid: {"100040000": "The Forest South of Ellinia (100040000)"}[mid]
+        s = self.state()
+        self.assertEqual(s["first_from_text"], "the settings of The Forest South of Ellinia (100040000)")
+        self.assertNotIn("map settings", s["first_from_text"])
+        self.assertEqual(self.save(attack_key="z", hp_potion_key="end", hp_potion_pct=45)[1]["outcome"], "verified")
+        self.assertEqual(json.loads(CK.keys_path(self.root).read_text("utf-8"))["first_from"], "map settings 100040000")
+        s = self.state()                                          # saved: the stored set, no before-first-save text
+        self.assertEqual((s["rev"], s["first_from"]), (1, "map settings 100040000"))
+        self.assertNotIn("first_from_text", s)
+
     def test_role_statuses(self):
         s = self.state()["roles"]
         self.assertEqual((s["attack"]["status"], s["hp_potion"]["status"], s["mp_potion"]["status"]),
-                         ("on", "on", "not_authorized"))
+                         ("on", "on", "not_enabled"))
+        self.assertEqual(s["mp_potion"]["when"], "not enabled in this build")    # the Farming page's words
         self.model.sp_combat = False; self.model.sp_hp_potions = False
         s = self.state()["roles"]
         self.assertEqual((s["attack"]["status"], s["hp_potion"]["status"]), ("off", "off"))
@@ -188,6 +209,26 @@ class TestState(_Base):
         for r in s.values():
             self.assertNotIn("never uses skills", r["when"])
 
+    def test_the_mp_role_follows_the_farming_capability_state(self):
+        """0.1.6 key scope P1 (display only): the MP potion role follows app_config.mp_live() (the live constant AND
+        the run authorization), never a fixed text: not enabled in this build without it; with it, the saved MP switch
+        (combat.json, read through skill.mp_switched_on) and then the HP potion's own state."""
+        mp = lambda: self.state()["roles"]["mp_potion"]
+        with mock.patch("msbot.smart_patrol.skill.mp_switched_on", side_effect=AssertionError("not asked")):
+            self.assertEqual(mp(), {"status": "not_enabled", "when": "not enabled in this build"})
+        with mock.patch("msbot.smart_patrol.app_config.mp_live", return_value=True):
+            self.assertEqual(mp()["status"], "off")                     # no combat.json: the switch is off (fail closed)
+            with mock.patch("msbot.smart_patrol.skill.mp_switched_on", return_value=True):
+                self.assertEqual(mp()["status"], "on")
+                self.assertNotIn("not enabled", mp()["when"])
+                self.model.sp_hp_potions = False
+                self.assertEqual(mp(), {"status": "hp_off", "when": "not used now: HP potions are Off (Farming)"})
+                self.model.sp_hp_potions = True
+                with mock.patch("msbot.smart_patrol.app_config.APP_POTIONS_APPROVED", False):
+                    self.assertEqual(mp()["status"], "not_approved")
+                self.c.farm.game_input = (False, "game input is refused in this version")
+                self.assertEqual(mp()["status"], "no_input")
+
     def test_no_game_input_in_this_version_is_never_claimed_as_pressed(self):
         """Review INV-55 m-2: where this version sends no game input (sp_game_input refuses WITHOUT the window, the
         Dashboard's "On - not available in this version"), a switched-on, approved role is not "pressed"."""
@@ -198,7 +239,7 @@ class TestState(_Base):
         for role in ("attack", "hp_potion"):
             self.assertIn("not available in this version", s[role]["when"])
             self.assertNotIn("pressed", s[role]["when"])
-        self.assertEqual(s["mp_potion"]["status"], "not_authorized")
+        self.assertEqual(s["mp_potion"]["status"], "not_enabled")
         # off by choice / not approved keep their own reason
         self.model.sp_combat = False
         with mock.patch("msbot.smart_patrol.app_config.APP_POTIONS_APPROVED", False):

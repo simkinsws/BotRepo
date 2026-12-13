@@ -1,6 +1,7 @@
 /* "The bot presses" (spec revision 3, 7.1): the only keys the bot ever presses. Attack and HP potion are KEYS (the
    user's label on a key is a reference only, never a verification of the game's binding); WHEN each is used comes from page data (Farming switches,
-   approvals). Fixed movement and jump keys, the reserved F12 and the unauthorized MP potion are shown, never edited. */
+   approvals). Fixed movement and jump keys, the reserved F12 and the MP potion (its line from its status, 0.1.6 key scope
+   P1: the Farming page's capability state) are shown, never edited. */
 import { type ChangeEvent } from "react";
 import { Lock, Pencil, PowerOff } from "lucide-react";
 import { Button } from "@/components/ui/button";

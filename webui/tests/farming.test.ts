@@ -2,8 +2,8 @@
    Run: npm test. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CUSTOM_MINUTES, MP_TEXT, capabilityLine, capabilityText, durationChoice, durationOptions, durationText, minutesValue,
-  normalizeSmartPatrol, potionPct } from "../src/screens/farming-model.ts";
+import { CUSTOM_MINUTES, HP_FROM_CHARACTER, MP_TEXT, capabilityLine, capabilityText, durationChoice, durationOptions, durationText,
+  hpSourceText, minutesValue, normalizeSmartPatrol, potionPct } from "../src/screens/farming-model.ts";
 
 /* the provider's shape (tests/test_f13_app_wiring.py builds the same) */
 const RAW = {
@@ -29,6 +29,18 @@ test("the payload is read as the app sends it", () => {
   assert.equal(normalizeSmartPatrol({ ...RAW, potion: { ...RAW.potion, mp_pct: 20 } })!.potion!.mpPct, 20);
   assert.equal(normalizeSmartPatrol({ ...RAW, potion: { ...RAW.potion, mp_pct: "20" } })!.potion!.mpPct, null);
   assert.equal(s.mapRefusal, null);
+});
+
+test("0.1.6 key scope P1: the HP potion line names no map while the character's keys file is in force", () => {
+  const p = normalizeSmartPatrol({ ...RAW, potion: { ...RAW.potion, source: "character keys" } })!.potion!;
+  assert.equal(hpSourceText(p), HP_FROM_CHARACTER);
+  assert.equal(HP_FROM_CHARACTER, "Your character's key and level, used on every map. Set in Keyboard Mapping.");
+  assert.doesNotMatch(hpSourceText(p), /FSoE|100040000|map settings|For /);
+  // no keys file yet: the map's own saved keys until they are saved in Keyboard Mapping (accurate, kept)
+  assert.equal(hpSourceText(normalizeSmartPatrol(RAW)!.potion!),
+    "From the settings of FSoE (100040000) until you save your keys in Keyboard Mapping.");
+  // an earlier version's set-up (read only): the former line
+  assert.equal(hpSourceText({ ...p, source: "linked set-up (read only)" }), "For FSoE (100040000) (linked set-up (read only)).");
 });
 
 test("MP potions are never settable here: the app's own line; anything else reads as not enabled", () => {

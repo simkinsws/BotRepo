@@ -80,7 +80,8 @@ export function PageBanners() {
     out.push(<Banner key="permap" tone="info" title="Not saved for your character yet"
       action={n > 0 ? <Button size="sm" variant="ghost" icon={maps ? ChevronUp : ChevronDown} aria-expanded={maps}
         onClick={() => setMaps(!maps)}>{maps ? "Hide the maps" : `${n} other map${n === 1 ? "" : "s"} change`}</Button> : undefined}>
-      These keys come from {saved.first_from ?? "your map"}. Save to use them on every map.
+      {/* 0.1.6 key scope P1: the map by its name (keys.state first_from_text); the stored label only without it */}
+      These keys come from {saved.first_from_text ?? saved.first_from ?? "your map"}. Save to use them on every map.
       {maps && n > 0 && <span className="km-banner__detail">After you save, these maps use these keys too: {page.differing.map((m) => `${m.map} (${m.keys})`).join(", ")}.</span>}
     </Banner>);
   }

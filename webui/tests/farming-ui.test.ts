@@ -222,7 +222,9 @@ test("Potions: the HP row with its switch, the saved key on a keycap and its lev
   assert.match(hp, /class="lucide[^"]* farming-hp-icon"/);
   assert.match(hp, /aria-label="HP potions"/);
   assert.match(hp, /<span class="farming-keycap">Delete<\/span><span class="farming-value">below 50 % HP<\/span>/);
-  assert.match(text(hp), /HP potions Enabled HP potion key Delete below 50 % HP For FSoE \(100040000\) \(character keys\)\./);
+  // 0.1.6 key scope P1: the character's key and level, used on every map - no map named
+  assert.match(text(hp), /HP potions Enabled HP potion key Delete below 50 % HP Your character's key and level, used on every map\. Set in Keyboard Mapping\./);
+  assert.doesNotMatch(text(hp), /FSoE|100040000|character keys/);
   // MP: the key from the app's own MP potion lookup (state "ok", one key), the rest of the app's line in the (i)
   const mp = between(h, "farming-potion-row farming-potion-row--mp", ADVANCED);
   assert.match(mp, /class="lucide[^"]* farming-mp-icon"/);

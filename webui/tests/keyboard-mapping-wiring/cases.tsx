@@ -66,6 +66,9 @@ const start = initialKeysState(MOCK_PAGE, MOCK_SAVED, MOCK_RECEIVED);
 /** W1 fix round item 10 (M-1): nothing saved for the character yet (rev 0); the keys in use are the defaults, unchanged */
 const neverSaved = initialKeysState(MOCK_PAGE, { ...MOCK_SAVED, rev: 0, first_from: "defaults", items: {}, attack_key: "ctrl",
   hp_potion_key: "", hp_potion_pct: 50 }, MOCK_RECEIVED);
+/** 0.1.6 key scope P1: nothing saved for the character; the keys come from a map's settings, named as keys.state does */
+const fromMap = initialKeysState(MOCK_PAGE, { ...MOCK_SAVED, rev: 0, first_from: "map settings 100040101", items: {},
+  first_from_text: "the settings of Monkey Forest I (100040101)" }, MOCK_RECEIVED);
 
 /** the screen left with one unsaved change (attack key C), then opened again on `now` (and edited: `then`) */
 function reopened(now: typeof MOCK_SAVED, then?: Parameters<typeof keysReducer>[1]): string {
@@ -104,6 +107,7 @@ export function cases(): Record<string, string> {
     "km real backend, wizard": editor(start, real, true),
     "km never saved, unchanged": editor(neverSaved, real),
     "km never saved, unchanged, wizard": editor(neverSaved, real, true),
+    "km never saved, keys from a map": editor(fromMap, real),
     "km preview backend": editor(start, preview),
     "km backend without import": editor(start, { ...real, importAvailable: false }),
     "km import, source": importing(),

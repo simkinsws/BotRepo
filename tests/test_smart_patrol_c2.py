@@ -150,9 +150,9 @@ class TestConstants(unittest.TestCase):
     def test_both_live_constants_are_false(self):
         """NOT approved (owner): flipping either needs a reviewed commit, the owner's approval, the independent safety
         review, a dedicated grant capability decision (none exists for the skill or MP potions) and the STATIC texts
-        that are true only while MP_POTION_LIVE_APPROVED is False brought in line: msbot/ui/keys_commands.py
-        ("mp_potion": not_authorized), webui farming-model.ts MP_TEXT, keyboard-mapping characterKeys.ts ("Not
-        authorized"), itemCatalog.ts ("MP: not used"), realBindings.ts (mp_potion "not_authorized")."""
+        that are true only while MP_POTION_LIVE_APPROVED is False brought in line: webui farming-model.ts MP_TEXT (the
+        fallback only) and keyboard-mapping itemCatalog.ts ("MP: not used"). (0.1.6 key scope P1: the Keyboard Mapping
+        MP potion role - keys_commands._mp_status, characterKeys.whenUsed, realBindings - follows app_config.mp_live.)"""
         self.assertIs(SKILL.SKILL_ATTACK_LIVE_APPROVED, False)
         self.assertIs(SKILL.MP_POTION_LIVE_APPROVED, False)
         self.assertFalse(SKILL.skill_live()); self.assertFalse(SKILL.mp_live())

@@ -43,8 +43,9 @@ test("render: Farming shows the attack key and the HP potion read-only, with no 
   // 0.1.6 Farming UI round 2: the Keyboard Mapping hint is the Combat panel's last line (the link, or this hint where the
   // page is rendered without the app's page change); the HP potion row no longer repeats it
   assert.match(text(ok), /Attack key L Ctrl The basic attack key saved in Keyboard Mapping\. Edit in Keyboard Mapping \(sidebar\)/);
-  assert.match(text(ok), /HP potion key Delete below 50 % HP For FSoE/);
-  assert.match(text(ok), /For FSoE \(100040000\) \(character keys\)\./);
+  // 0.1.6 key scope P1: the character's keys name no map
+  assert.match(text(ok), /HP potion key Delete below 50 % HP Your character's key and level, used on every map\. Set in Keyboard Mapping\./);
+  assert.doesNotMatch(text(ok), /For FSoE|\(character keys\)/);
   for (const h of [ok, c["farming, keys unreadable"], c["farming, no HP potion"]]) {
     assert.doesNotMatch(h, /<select/);
     assert.doesNotMatch(h, /Save for this map|Attack key saved for this map/);
@@ -143,6 +144,20 @@ test("W1 fix round item 10 (M-1): with nothing saved for the character, Save is 
   }
   const saved = save(c["km real backend"]);                                         // saved keys, unchanged: as before
   assert.match(saved, /aria-disabled="true"/); assert.match(saved, /data-ds-tip="No unsaved changes\."/);
+});
+
+test("0.1.6 key scope P1: the before-first-save banner names the map by its name; the MP potion line follows its status", async () => {
+  const { renderCases } = await import("./design-system/render.mjs");
+  const c = (await renderCases(undefined, "../keyboard-mapping-wiring/cases.tsx")) as Record<string, string>;
+  const t = text(c["km never saved, keys from a map"]);
+  assert.match(t, /These keys come from the settings of Monkey Forest I \(100040101\)\. Save to use them on every map\./);
+  assert.doesNotMatch(t, /map settings 100040101/);
+  assert.match(text(c["km never saved, unchanged"]), /These keys come from defaults\./);        // no map: the label, as before
+  // the MP potion role as the app sends it (MOCK_PAGE: not enabled in this build), the Farming switch's words
+  for (const k of ["km real backend", "km never saved, keys from a map"]) {
+    assert.match(text(c[k]), /MP potion not enabled in this build/, k);
+    assert.doesNotMatch(text(c[k]), /not authorized/i, k);
+  }
 });
 
 test("C-7: over the app's real backend 'Import from game…' is enabled, page and wizard; a backend without Import still disables it (MAJOR-1's rule)", async () => {

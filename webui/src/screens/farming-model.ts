@@ -169,6 +169,17 @@ export function combatSaveArgs(cs: CombatSkill, skill: string, on: boolean, leve
   return args;
 }
 
+/* 0.1.6 key scope P1 (display only): where the HP potion key and level shown on the page come from, by the source the
+   app sends (page_data.smart_patrol "source"). The character's keys (Keyboard Mapping's keys file, "character keys") are
+   used on every map: no map is named. Before the first save in Keyboard Mapping ("map settings") they are that map's
+   saved keys until saved there. Any other source (an earlier version's set-up) keeps the former line. */
+export const HP_FROM_CHARACTER = "Your character's key and level, used on every map. Set in Keyboard Mapping.";
+export function hpSourceText(p: SpPotion): string {
+  if (p.source === "character keys") return HP_FROM_CHARACTER;
+  if (p.source === "map settings") return `From the settings of ${p.label} until you save your keys in Keyboard Mapping.`;
+  return `For ${p.label} (${p.source}).`;
+}
+
 /* The MP potion level row: the level a run uses (the map's saved MP potion level), or why it is not shown. */
 export function mpLevelText(potion: SpPotion | null): string {
   return potion && potion.mpPct != null ? `below ${potion.mpPct} % MP` : "not shown (the map's settings are not available)";

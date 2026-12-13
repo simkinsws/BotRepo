@@ -39,7 +39,7 @@ import { Choice } from "@/screens/calibration/shared";
 import { keyText } from "@/features/keyboard-mapping/state/characterKeys";
 import {
   CUSTOM_MINUTES, LEVEL_UNSET, NO_SKILL, RANGE_AUTOMATIC, basicRangeNote, capabilityLine, combatSaveArgs, durationChoice,
-  durationOptions, levelOptions, minutesValue,
+  durationOptions, hpSourceText, levelOptions, minutesValue,
   mpLevelText, normalizeCombatSkill, normalizeSmartPatrol, rangeFor, saveReplyText, skillLine, skillOptions, type CombatSkill,
   type SpCapability, type SpPotion, type SpSettings,
 } from "./farming-model";
@@ -278,7 +278,8 @@ function CombatSkillSection({ cs, running, mpPotion, mpRaw, layout }: { cs: Comb
 /* F-13 completion: the Smart Patrol session settings (settings.set sp_*). Every change is refused while a run is active;
    the Start confirmation names what is on. MP potions are never settable as a capability (0.1.6: their switch belongs to
    the combat settings, shown in Potions). The HP potion key and level are the character's (Keyboard Mapping, spec 7.6):
-   shown read-only for the map Smart Patrol runs on. Farming UI: the session length in the Session panel, the switches
+   shown read-only, used on every map (0.1.6 key scope P1: no map named; before the first save in Keyboard Mapping, the
+   saved keys of the map Smart Patrol runs on, hpSourceText). Farming UI: the session length in the Session panel, the switches
    where the reference puts them (Combat in the Combat header, HP potions in Potions, the others in Advanced settings); the
    edited length and the last answer live in FarmingBody (useSpDraft), reset when the app's values change, as before. */
 const local = (detail: string): Reply => ({ id: null, cmd: null, ok: false, detail });   // refused on the page
@@ -437,7 +438,7 @@ function FarmingBody({ d, release, sp, cs, ready, openKeyboard }: { d: any; rele
                   {sp.potion && potion && <span className="farming-potion-key"><span className="farming-help-text">HP potion key</span>
                     {hpKey ? <><span className="farming-keycap">{hpKey.key}</span><span className="farming-value">{hpKey.level}</span></>
                       : <span className="farming-value">{potion.text}</span>}</span>}
-                  {sp.potion && <div className="farming-help-text">For {sp.potion.label} ({sp.potion.source}).</div>}
+                  {sp.potion && <div className="farming-help-text">{hpSourceText(sp.potion)}</div>}
                   {hp && capDetail(hp, ready)}
                 </div>
               </div>}
