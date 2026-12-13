@@ -12,7 +12,10 @@ timer on the UI thread every FEED_MS:
 - while it runs, the vision worker's newest frame (controller.worker.latest(), the same result the farm loop reads) is
   given to update(frame, obs.t) once per frame id. A frame taken while the game is NOT in front is given as None (the
   farm loop's B2 rule: unavailable information), so HP / MP read unknown instead of another window's pixels. The frame
-  is not kept: only its frame id (an int) is remembered;
+  is not kept: only its frame id (an int) is remembered. With each frame goes the run's count of sent attack bursts
+  (one snapshot of the session's farm loop: FarmStatus.attacks; None when it cannot be read), and start / stop get the
+  count of the snapshot the session check already took (a Reset during a run: one snapshot), so that the provider
+  bounds the EXP only where a burst may have earned EXP unmeasured (owner, 2026-12-13);
 - the HP / MP regions follow the controller's profile (DashboardStats.vitals), so a recalibration applies at once;
 - channel "dash": the full state (payload()), at most once per PUSH_S and only while a map is open (phase "main"). A
   snapshot that cannot be taken or sent is skipped (logged once), never raised.
@@ -238,6 +241,25 @@ def _loop(c):
     return getattr(f, "loop", None) if f is not None else None
 
 
+def _count(snap):
+    """The run's attack bursts sent so far in one loop snapshot (FarmStatus.attacks: every burst its attack gate sent -
+    the basic attack, a skill, the jump attacks); None (unknown: counted conservatively by the provider) when it cannot
+    be read."""
+    try:
+        return snap.attacks
+    except Exception:
+        return None
+
+
+def _attacks(loop):
+    """_count of one new snapshot of `loop`; None when it cannot be taken."""
+    try:
+        snap = loop.snapshot()
+    except Exception:
+        return None
+    return _count(snap)
+
+
 class Dashboard:
     """The open map's session statistics (one per shell; the handlers are its bound methods)."""
 
@@ -340,16 +362,17 @@ class Dashboard:
             return
         loop = _loop(c)
         try:
-            running = loop is not None and bool(loop.snapshot().running)
+            snap = loop.snapshot() if loop is not None else None
+            running = snap is not None and bool(snap.running)
         except Exception:                         # unknown farm state: no change
             return
         if running and (not self.farming or loop is not self._loop):
             if self.farming:                      # a new run replaced the one the session followed: its last figures
                 self._log_stats(now, "ended, a new run started")
-            self.stats.start(now)
+            self.stats.start(now, _count(snap))   # the new run's count: the session counts its bursts from it
             self.farming, self._loop, self._fed, self._log_at = True, loop, None, now + LOG_S
-        elif not running and self.farming:
-            self.stats.stop(now)
+        elif not running and self.farming:        # the run's final count, when this snapshot is of that run
+            self.stats.stop(now, _count(snap) if loop is self._loop else None)
             self.farming, self._log_at = False, None
             self._log_stats(now, "stopped")
 
@@ -363,7 +386,7 @@ class Dashboard:
         if o is None or o.frame_id == self._fed:
             return
         self._fed = o.frame_id
-        self.stats.update(None if o.foreground is False else r.image, o.t)
+        self.stats.update(None if o.foreground is False else r.image, o.t, _attacks(self._loop))
 
     def _push(self, now):
         """True when the state was sent. Only while a map is open; skipped (never raised) when it cannot be taken."""
@@ -398,7 +421,7 @@ class Dashboard:
         _keys(a)
         now = self._open()
         if self.farming:
-            self.stats.start(now)
+            self.stats.start(now, _attacks(self._loop))   # bursts before the Reset are not this session's
             self._fed = None
             detail = "new session started"
         else:
