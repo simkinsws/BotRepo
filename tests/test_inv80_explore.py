@@ -600,6 +600,18 @@ class TestAppWiring(unittest.TestCase):
         self.assertIsNone(run.session)                                # nothing was built
         self.assertEqual(eng.kb.events, [])
 
+    def test_the_test_build_turns_it_on_with_combat_only(self):
+        """Build 6 candidate (owner D-1, 2026-12-13): on a TEST BUILD the committed approval is True, and a release
+        never carries it (test_a_release_never_enables_it; release_build marks such a checkout a TEST BUILD)."""
+        if not getattr(AC, "TEST_BUILD", None):
+            self.skipTest("the release side: checked by test_a_release_never_enables_it")
+        self.assertIs(AC.APP_EXPLORE_UNSEEN_APPROVED, True)
+        res = self.resolve()                                          # the committed value, nothing patched
+        self.assertIs(res.explore_unseen, True); self.assertIn(AC.EXPLORE_NOTE, res.notes)
+        self.assertIn(self.LINE, self.confirm(res).split("\n"))
+        off = self.resolve(replace(AC.RunRequest(), combat=False, hp_potions=False))
+        self.assertIs(off.explore_unseen, False)                     # it still follows combat
+
     def test_the_approval_turns_it_on_with_combat_only(self):
         res = self.resolve(approved=True)
         self.assertIs(res.explore_unseen, True); self.assertIn(AC.EXPLORE_NOTE, res.notes)

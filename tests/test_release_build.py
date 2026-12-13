@@ -40,6 +40,8 @@ class _Tmp(unittest.TestCase):
         from msbot.smart_patrol import app_config     # the release state: no TEST_BUILD (0.1.6 settings A5; a test-build
         p = mock.patch.object(app_config, "TEST_BUILD", None, create=True)   # commit sets it - TestTestBuild patches
         p.start(); self.addCleanup(p.stop)                                   # its own value)
+        p = mock.patch.object(app_config, "APP_EXPLORE_UNSEEN_APPROVED", False)   # INV-80: the release value too (a
+        p.start(); self.addCleanup(p.stop)                                        # test-build commit sets it True)
         self.t = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.t, True)
         self.rb8 = fake_rb8_catalog(self.t / "rb8src")
         self.web = fake_web_build(self.t / "websrc")

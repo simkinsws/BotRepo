@@ -72,11 +72,13 @@ TEST_BUILD = getattr(AC, "TEST_BUILD", None)
 @contextmanager
 def release_state():
     """The release values of the 0.1.6 combat switches whichever build runs the test: no TEST_BUILD, the three live
-    constants False, the app's run authorization refusing every name (app_config.c2_authorize in the release)."""
+    constants False, INV-80's exploration approval False, the app's run authorization refusing every name
+    (app_config.c2_authorize in the release)."""
     from msbot.smart_patrol import jump_attack as JA
     from msbot.smart_patrol import skill as SKILL
     with ExitStack() as st:
         st.enter_context(mock.patch.object(AC, "TEST_BUILD", None, create=True))
+        st.enter_context(mock.patch.object(AC, "APP_EXPLORE_UNSEEN_APPROVED", False))   # INV-80: release value
         for mod, name in ((SKILL, "SKILL_ATTACK_LIVE_APPROVED"), (SKILL, "MP_POTION_LIVE_APPROVED"),
                           (JA, "JUMP_ATTACK_LIVE_APPROVED")):
             st.enter_context(mock.patch.object(mod, name, False))

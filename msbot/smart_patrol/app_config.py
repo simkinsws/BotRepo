@@ -44,7 +44,7 @@ TEST_BUILD_CAPABILITIES = ("skill", "mp_potions", "jump_attack")   # the ONLY na
 # platform out of view longest. Owner decision D-1 (a), 2026-12-13: the 0.1.6 TEST build only (a test-build commit sets
 # this True); a release keeps it False. Not a user setting and no key: it follows from combat (monster goals). False:
 # off, nothing read, no note and no Start-confirmation line - the release run is unchanged.
-APP_EXPLORE_UNSEEN_APPROVED = False
+APP_EXPLORE_UNSEEN_APPROVED = True       # 0.1.6 TEST BUILD ONLY (build 6 candidate, owner D-1 2026-12-13); release: False
 EXPLORE_NOTE = "exploration of platforms out of view (INV-80): on - test build only, not validated live"
 
 MAX_SECONDS = 18000.0                    # 0.1.6 D-1 (owner, 2026-12-12): the longest app session, 300 minutes (was P4's
