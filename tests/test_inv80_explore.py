@@ -5,7 +5,9 @@ SmartPatrolConfig.explore_unseen, OFF by default, only where monster goals are o
   - the memory: last time in view per platform; nothing is 'unseen' before the first picture;
   - the switch: OFF by default and wherever monster goals are off; OFF never fills the view memory;
   - the exploration goal: before monster goals, at most once per EXPLORE_GAP_S, toward the platform out of view longest
-    (>= UNSEEN_S), with the goal guards; it ends once the platform was in view after the trip began, or on a fight;
+    (>= UNSEEN_S), with the goal guards; it ends once the platform was in view after the trip began, or after
+    EXPLORE_TRIP_MAX_S; cycle 2 R1: a fight on the way pauses it until the platform is idle again (a progress route
+    still ends on a fight); R2: two trips that ended without seeing a platform suppress it for EXPLORE_OFF_S;
   - the progress goal's target: the platform out of view longest (OFF: the nearest);
   - D-INV80-1: the goal decision note, in the session row of its tick only.
 Geometry: Henesys Hunting Ground II (the recorded INV-80 case) - only as test data; the code has no map id."""
@@ -160,7 +162,7 @@ class TestExploreGoal(unittest.TestCase):
         with travel(c):
             self.assertIn("monster goal: platform 16", c._goal_step(14, LOC, None, 200.0, None).reason)
 
-    def test_the_trip_ends_once_the_platform_was_in_view_or_on_a_fight(self):
+    def test_the_trip_ends_once_the_platform_was_in_view_or_after_its_maximum(self):
         c = ready(ctl(), 14); looked(c)
         with travel(c):
             c._goal_step(14, LOC, None, 200.0, None)
@@ -173,9 +175,29 @@ class TestExploreGoal(unittest.TestCase):
             c = ready(ctl(), 14); looked(c)
         with travel(c):
             c._goal_step(14, LOC, None, 200.0, None)
-            c.last_attack_t = 200.5                                    # fought on the way: farm here
-            self.assertIsNone(c._goal_step(14, LOC, None, 201.0, None))
+            self.assertIsNotNone(c._goal_step(14, LOC, None, 200.0 + SG.EXPLORE_TRIP_MAX_S - 1, None))
+            self.assertIsNone(c._goal_step(14, LOC, None, 200.0 + SG.EXPLORE_TRIP_MAX_S, None))   # R1: too long
             self.assertIsNone(c.goal)
+
+    def test_a_fight_on_the_way_pauses_the_trip_until_the_platform_is_idle_again(self):
+        c = ready(ctl(), 14); looked(c)
+        with travel(c):
+            c._goal_step(14, LOC, None, 200.0, None)                  # the trip's first leg starts
+            c.last_attack_t = 210.0                                    # R1: fought here after it
+            c._idle_since = (14, 211.0)                                # idle again since 211
+            self.assertIsNone(c._goal_step(14, LOC, None, 213.0, None))   # 2 s idle: farm here normally ...
+            self.assertEqual(c.goal, (12, 200.0, "explore"))          # ... the trip is kept
+            it = c._goal_step(14, LOC, None, 214.0, None)             # idle LEAVE_AFTER_S: it resumes
+            self.assertIn("explore goal: platform 12", it.reason)
+            self.assertEqual(c._trip_go_t, 214.0)
+            self.assertIsNotNone(c._goal_step(14, LOC, None, 214.5, None))   # (that fight no longer pauses it)
+
+    def test_a_fight_still_ends_a_progress_route(self):
+        c = ready(ctl(), 14); c.goal = (12, 200.0, "progress")
+        c.last_attack_t = 210.0; c._idle_since = (14, 211.0)
+        with travel(c):
+            self.assertIsNone(c._goal_step(14, LOC, None, 220.0, None))
+        self.assertIsNone(c.goal)
 
     def test_the_way_back_guard_still_decides(self):
         c = ready(ctl(jump_grab=False, stand_jump_grab=False), 14); looked(c)   # no rope up from 12: no way back
@@ -189,6 +211,54 @@ class TestExploreGoal(unittest.TestCase):
         with mock.patch.object(c, "_tick", return_value=Intent("WAIT", None, "x", 14, recovered="abandoned")):
             c.tick(None, None, None, 2.0)
         self.assertIsNone(c.goal)
+
+
+class TestExploreSuppression(unittest.TestCase):
+    """R2: two exploration trips to a platform that ended without seeing it suppress it for exploration."""
+
+    def test_memory(self):
+        m = SG.Memory()
+        m.explored(12, 10.0, False)
+        self.assertFalse(m.explore_off(12, 11.0))
+        m.explored(12, 20.0, True)                                   # seen: the count starts again
+        m.explored(12, 30.0, False)
+        self.assertFalse(m.explore_off(12, 31.0))
+        m.explored(12, 40.0, False)                                  # the second trip in a row that did not see it
+        self.assertTrue(m.explore_off(12, 40.0 + SG.EXPLORE_OFF_S - 1))
+        self.assertFalse(m.explore_off(12, 40.0 + SG.EXPLORE_OFF_S))
+        self.assertFalse(m.explore_off(13, 41.0))
+
+    def end_trip(self, c, now, platform=14, seen_t=None):
+        c.goal = c._trip = (12, now - 5.0, "explore"); c.platform = platform
+        if seen_t is not None:
+            c.sightings.saw([12], seen_t)
+        with mock.patch.object(c, "_tick", return_value=Intent("WAIT", None, "x", platform, recovered="abandoned")):
+            c.tick(None, None, None, now)
+        self.assertIsNone(c.goal); self.assertIsNone(c._trip)
+
+    def test_every_way_a_trip_ends_is_counted_and_two_misses_suppress_it(self):
+        c = ctl(); c.sightings.saw([], 0.0)
+        self.end_trip(c, 100.0)
+        self.assertEqual(c.sightings.fails[12], 1)
+        self.end_trip(c, 200.0, seen_t=197.0)                        # in view since that trip began: a success
+        self.assertEqual(c.sightings.fails[12], 0)
+        self.end_trip(c, 300.0, platform=12)                         # reached it: a success
+        self.assertEqual(c.sightings.fails[12], 0)
+        self.end_trip(c, 400.0, seen_t=390.0)                        # seen before the trip began: a miss
+        self.end_trip(c, 500.0)
+        self.assertTrue(c.sightings.explore_off(12, 501.0))
+        ready(c, 14, progress_t=505.0); c._explore_t = -1e9         # suppressed: not an exploration goal now (the
+        looked(c, t_old=10.0, t_new=500.0)                           # only platform out of view long enough; no
+        with travel(c):                                              # progress stall: R2 is for exploration only)
+            self.assertIsNone(c._goal_step(14, LOC, None, 510.0, None))
+            self.assertIn("explore goal: platform 12",
+                          c._goal_step(14, LOC, None, 500.0 + SG.EXPLORE_OFF_S, None).reason)   # ... until it expires
+
+    def test_switch_off_records_nothing(self):
+        c = ctl(explore_unseen=False); c.goal = (12, 1.0)
+        with mock.patch.object(c, "_tick", return_value=Intent("WAIT", None, "x", 14, recovered="abandoned")):
+            c.tick(None, None, None, 2.0)
+        self.assertEqual((c.sightings.fails, c._trip), ({}, None))
 
 
 class TestProgressTarget(unittest.TestCase):

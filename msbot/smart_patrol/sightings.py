@@ -45,6 +45,9 @@ MONSTER_H_PX = 50.0           # ... at a floor height where a monster standing t
 HUD_PX = 70.0                 # ... and above the bottom HUD (= perception.name_tag.HUD_ROWS, the engine's own HUD rows)
 UNSEEN_S = 120.0              # a platform out of view this long is an exploration candidate (2 x SIGHTING_TTL_S)
 EXPLORE_GAP_S = 120.0         # at most one exploration trip per this long: the bot farms what it sees most of the time
+EXPLORE_TRIP_MAX_S = 2 * EXPLORE_GAP_S   # cycle 2 (R1): a trip (fights on the way pause it) ends this long after it began
+EXPLORE_FAILS = 2             # cycle 2 (R2): this many trips to a platform that ended without seeing it ...
+EXPLORE_OFF_S = 2 * UNSEEN_S  # ... suppress it for exploration this long (the trips rule cannot: 1 trip per gap)
 
 
 def in_view(world, hx, hy, px, py, w, h, sc):
@@ -73,11 +76,23 @@ def place(world, gx, gy, tol):
 
 class Memory:
     """recent sightings per platform: [(picture time, frame id, map x)], and goal trips per platform. INV-80: when each
-    platform was last in view (one time per platform) and the first picture's time (view_t0)."""
+    platform was last in view (one time per platform) and the first picture's time (view_t0); exploration trips that
+    ended without seeing their platform (fails) and the suppression they caused (off_until)."""
 
     def __init__(self, ttl=SIGHTING_TTL_S):
         self.ttl, self.seen, self.trips = ttl, {}, {}
-        self.last_seen, self.view_t0 = {}, None
+        self.last_seen, self.view_t0, self.fails, self.off_until = {}, None, {}, {}
+
+    def explored(self, p, now, seen):
+        """INV-80 R2: an exploration trip to p ended - seen: it was in view (or reached) since the trip began. After
+        EXPLORE_FAILS trips that ended without seeing it, p is no exploration goal for EXPLORE_OFF_S."""
+        n = 0 if seen else self.fails.get(p, 0) + 1
+        if n >= EXPLORE_FAILS:
+            self.off_until[p], n = now + EXPLORE_OFF_S, 0
+        self.fails[p] = n
+
+    def explore_off(self, p, now):
+        return self.off_until.get(p, -1e9) > now
 
     def saw(self, ps, t):
         """INV-80: the platforms ps were in view in a picture taken at t."""
