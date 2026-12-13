@@ -151,9 +151,18 @@ class TestLayer(unittest.TestCase):
 
 class TestIsolation(unittest.TestCase):
     def test_no_decision_or_safety_module_uses_the_geometry_layer(self):
+        """An import or use of msbot.geometry (the word in prose, e.g. engine.py's INV-78 "rope geometry" docstring
+        since 0.1.5, is not a use; the earlier word match failed on it)."""
+        import re
+        use = re.compile(r"\bimport\s+[\w.]*\bgeometry\b|\bfrom\s+[\w.]*\bgeometry\s+import\b|"
+                         r"\bfrom\s+[\w.]+\s+import\s+[^\n]*\bgeometry\b|\bgeometry\s*\.\w")
         src = Path(G.__file__).resolve().parent
         for f in list((src / "farm").glob("*.py")) + [src / "engine.py", src / "maplib.py", src / "capture.py"]:
-            self.assertNotIn("geometry", f.read_text(encoding="utf-8").lower().replace("geometry_", "x"), f.name)
+            text = f.read_text(encoding="utf-8").lower().replace("geometry_", "x")
+            self.assertIsNone(use.search(text), f.name)
+        self.assertIsNotNone(use.search("from msbot import geometry"))       # the rule still catches a real use
+        self.assertIsNotNone(use.search("x = geometry.register(a)"))
+        self.assertIsNotNone(use.search("import msbot.geometry as g"))
 
     def test_classic_window_has_no_geometry_layer(self):
         """A Classic client gets no map geometry and no title identity. F-13 completion (2026-12-07): the layer and the

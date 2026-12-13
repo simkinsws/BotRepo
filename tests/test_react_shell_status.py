@@ -281,7 +281,8 @@ class TestDisplayHonesty(unittest.TestCase):
         t = [100.0]
         run = SimpleNamespace(mode=AR.INPUT_MODE, _native_t=0.0, clock=lambda: t[0], _status_lock=threading.Lock(),
                               status=AR.SmartPatrolStatus(), session=SimpleNamespace(attack_gate=None, potion_gate=None),
-                              _off_level=None, _native_text=lambda: "")
+                              _off_level=None, _native_text=lambda: "",
+                              _events=None)                      # 0.1.6 D-3: no standard run log in this stand-in
         show = lambda funnel: AR.SmartPatrolRun._show(run, dict(state="FARM", reason="x", funnel=funnel))   # noqa: E731
         show(dict(rec=2, own=0, ends=0, level=2)); self.assertEqual(run.status.off_level_s, 0.0)
         t[0] = 112.0; show(None); self.assertEqual(run.status.off_level_s, 0.0)            # a tick without a FARM decision
@@ -299,7 +300,8 @@ class TestDisplayHonesty(unittest.TestCase):
         for mode in (AR.INPUT_MODE, "smart_patrol_dry"):
             run = SimpleNamespace(mode=mode, _native_t=0.0, clock=lambda: 100.0, _status_lock=threading.Lock(),
                                   status=AR.SmartPatrolStatus(), session=SimpleNamespace(attack_gate=None, potion_gate=None),
-                                  _off_level=None, _native_text=lambda: "")
+                                  _off_level=None, _native_text=lambda: "",
+                                  _events=None)                  # 0.1.6 D-3: no standard run log in this stand-in
             self.assertIs(run.status.started, False)
             pause = dict(state=None, sent="game window not in front: paused, keys released")
             AR.SmartPatrolRun._show(run, pause); self.assertIs(run.status.started, False, mode)
