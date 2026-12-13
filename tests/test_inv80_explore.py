@@ -242,17 +242,19 @@ class TestExploreSuppression(unittest.TestCase):
         self.assertEqual(c.sightings.fails[12], 1)
         self.end_trip(c, 200.0, seen_t=197.0)                        # in view since that trip began: a success
         self.assertEqual(c.sightings.fails[12], 0)
-        self.end_trip(c, 300.0, platform=12)                         # reached it: a success
-        self.assertEqual(c.sightings.fails[12], 0)
-        self.end_trip(c, 400.0, seen_t=390.0)                        # seen before the trip began: a miss
-        self.end_trip(c, 500.0)
-        self.assertTrue(c.sightings.explore_off(12, 501.0))
-        ready(c, 14, progress_t=505.0); c._explore_t = -1e9         # suppressed: not an exploration goal now (the
-        looked(c, t_old=10.0, t_new=500.0)                           # only platform out of view long enough; no
+        self.end_trip(c, 300.0, platform=12)                         # standing on it, but no picture since the trip
+        self.assertEqual(c.sightings.fails[12], 1)                   # began showed it: a miss (review NIT-2: an
+        self.end_trip(c, 400.0, platform=12, seen_t=397.0)           # arrival is no evidence by itself); in view: a
+        self.assertEqual(c.sightings.fails[12], 0)                   # success
+        self.end_trip(c, 500.0, seen_t=490.0)                        # seen before the trip began: a miss
+        self.end_trip(c, 600.0)
+        self.assertTrue(c.sightings.explore_off(12, 601.0))
+        ready(c, 14, progress_t=605.0); c._explore_t = -1e9         # suppressed: not an exploration goal now (the
+        looked(c, t_old=10.0, t_new=600.0)                           # only platform out of view long enough; no
         with travel(c):                                              # progress stall: R2 is for exploration only)
-            self.assertIsNone(c._goal_step(14, LOC, None, 510.0, None))
+            self.assertIsNone(c._goal_step(14, LOC, None, 610.0, None))
             self.assertIn("explore goal: platform 12",
-                          c._goal_step(14, LOC, None, 500.0 + SG.EXPLORE_OFF_S, None).reason)   # ... until it expires
+                          c._goal_step(14, LOC, None, 600.0 + SG.EXPLORE_OFF_S, None).reason)   # ... until it expires
 
     def test_switch_off_records_nothing(self):
         c = ctl(explore_unseen=False); c.goal = (12, 1.0)

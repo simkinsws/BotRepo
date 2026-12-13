@@ -44,7 +44,13 @@ MONSTER_H_PX = 50.0           # ... at a floor height where a monster standing t
                               # boxes: at most 49 px tall) ...
 HUD_PX = 70.0                 # ... and above the bottom HUD (= perception.name_tag.HUD_ROWS, the engine's own HUD rows)
 UNSEEN_S = 120.0              # a platform out of view this long is an exploration candidate (2 x SIGHTING_TTL_S)
-EXPLORE_GAP_S = 120.0         # at most one exploration trip per this long: the bot farms what it sees most of the time
+EXPLORE_GAP_S = 120.0         # at most one exploration trip per this long: the bot farms what it sees most of the time.
+                              # Measured START TO START (review MINOR-3, a known property kept for the owner): a trip
+                              # lasting longer than this (up to EXPLORE_TRIP_MAX_S, fights included) can be followed by
+                              # the next one at the next idle decision after it ends
+VIEW_PAIR_S = 0.1             # review MINOR-2, PROVISIONAL: a picture marks platforms in view only when the bot's
+                              # position is known within this of its capture (about one decision tick; the monster
+                              # placement keeps its 0.25 s) - and never while a jump attack is pending
 EXPLORE_TRIP_MAX_S = 2 * EXPLORE_GAP_S   # cycle 2 (R1): a trip (fights on the way pause it) ends this long after it began
 EXPLORE_FAILS = 2             # cycle 2 (R2): this many trips to a platform that ended without seeing it ...
 EXPLORE_OFF_S = 2 * UNSEEN_S  # ... suppress it for exploration this long (the trips rule cannot: 1 trip per gap)
