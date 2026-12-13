@@ -353,20 +353,38 @@
   height: 20px;
   color: var(--farm-purple-light);
 }
-.farming-help-text > .farming-hint-icon {
+.farming-hint-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.farming-hint-line > .farming-hint-icon {
   width: 16px;
   height: 16px;
-  margin-right: 6px;
-  vertical-align: -3px;
 }
 
-/* a switch row whose switch keeps its visible words (jump attacks): label and the app's line left, the switch with its
-   words and the state word right (DOM: label, switch, line, state) */
+/* a row whose app line is long (the combat skill): label and control on one line, the line across the panel under them
+   (DOM: label, control, line) */
+.farming-setting-row--wide {
+  grid-template-areas: "label control" "desc desc";
+  row-gap: 8px;
+}
+.farming-setting-row--wide > .farming-field-label {
+  grid-area: label;
+}
+.farming-setting-row--wide > .farming-setting-control {
+  grid-area: control;
+}
+.farming-setting-row--wide > :not(.farming-field-label, .farming-setting-control) {
+  grid-column: 1 / -1;
+}
+/* a switch row whose switch keeps its visible words (jump attacks): label, the switch with its words and the state word
+   on one line, the app's line across the panel under them (DOM: label, switch, line, state) */
 .farming-setting-row--switch {
   grid-template-columns: minmax(0, 1fr) auto auto;
-  grid-template-areas: "label toggle state" "desc toggle state";
+  grid-template-areas: "label toggle state" "desc desc desc";
   column-gap: 12px;
-  row-gap: 4px;
+  row-gap: 8px;
 }
 .farming-setting-row--switch > .farming-field-label {
   grid-area: label;
@@ -437,7 +455,9 @@
   max-width: 100%;
   min-width: 170px;
   min-height: 46px;
-  padding: 10px 16px;
+  /* the owner's 10px 16px, with the right side keeping the design system's room for its chevron (34 px: the chevron is
+     drawn at the right edge, so 16 px would draw it over a long label such as "Lucky Seven - key A") - reported */
+  padding: 10px 34px 10px 16px;
   font-size: var(--farm-fs-select);
   font-weight: 600;
   border-radius: var(--farm-select-radius);
@@ -797,7 +817,10 @@
   }
   .farming-setting-row--switch {
     grid-template-columns: auto minmax(0, 1fr);
-    grid-template-areas: "label label" "desc desc" "toggle state";
+    grid-template-areas: "label label" "toggle state" "desc desc";
+  }
+  .farming-setting-row--wide {
+    grid-template-areas: "label" "control" "desc";
   }
   .farming-setting-control,
   .farming-setting-control--stack,

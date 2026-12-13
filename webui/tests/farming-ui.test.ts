@@ -81,7 +81,8 @@ test("the Combat panel: its switch in the header, the skill rows, jump attacks a
   const h = (await render())["customer"];
   const combat = between(h, "farming-combat-panel", ADVANCED);
   assert.match(combat, /<div class="farming-panel-header">[^]*?aria-label="Combat"[^]*?<\/div><div class="farming-panel-body">/);
-  assert.match(text(combat), /Combat skill Lucky Seven on key A is saved\. .*Keen Eyes level .*Skill range about 290 px \(estimate\) Jump attacks Use jump attacks /);
+  // the skill (with the app's line across the panel), its on / off switch on its own row, then the level, range and jumps
+  assert.match(text(combat), /Combat skill None Lucky Seven - key A Lucky Seven on key A is saved\. .*Use the combat skill Enabled Keen Eyes level .*Skill range about 290 px \(estimate\) Jump attacks Use jump attacks /);
   assert.match(combat, /<span class="farming-keycap">L Ctrl<\/span>/);
   assert.match(text(combat), /Attack key L Ctrl Edit in Keyboard Mapping \(sidebar\)/);
   // the attack key is the character's saved key, never a fixed one

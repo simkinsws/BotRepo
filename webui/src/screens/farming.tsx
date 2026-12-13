@@ -106,16 +106,22 @@ function CombatSkillForm({ cs, running, msg, setMsg, mpPotion, layout }: { cs: C
     const r = await send("combat.save", combatSaveArgs(cs, skill, on, level, jump, mp));
     setMsg({ ...r, detail: saveReplyText(r.ok, r.detail) });
   };
+  /* the skill (the reference's "Primary Skill") and its on / off switch on two rows; the app's line under the skill,
+     across the panel (DOM: label, control, line) */
   const skillRows = (<>
-    <div className="farming-setting-row">
-      <div className="farming-setting-text"><span className="farming-field-label">Combat skill</span>
-        <div className={line.warn ? "text-[12.5px] text-warning" : "farming-setting-description"}>{line.text}</div>
-        {cs.profileNote && <div className="text-[12.5px] text-warning">{cs.profileNote}</div>}</div>
+    <div className="farming-setting-row farming-setting-row--wide">
+      <span className="farming-field-label">Combat skill</span>
       <div className="farming-setting-control">
         <Choice label="Combat skill" value={skill} options={skillOptions(cs)} disabled={running} className="farming-select"
-          onChange={(v) => { setSkill(v); if (v === NO_SKILL) setOn(false); }} />
-        <span className="farming-toggle"><Switch className="farming-switch" checked={!none && on} disabled={running || none} aria-label="Use the combat skill"
-          onCheckedChange={(v) => setOn(v === true)} /><span className="farming-state">{stateWord(!none && on)}</span></span></div>
+          onChange={(v) => { setSkill(v); if (v === NO_SKILL) setOn(false); }} /></div>
+      <div className={line.warn ? "text-[12.5px] text-warning" : "farming-setting-description"}>{line.text}</div>
+      {cs.profileNote && <div className="text-[12.5px] text-warning">{cs.profileNote}</div>}
+    </div>
+    <div className="farming-setting-row">
+      <span className="farming-field-label">Use the combat skill</span>
+      <div className="farming-setting-control"><span className="farming-toggle"><Switch className="farming-switch" checked={!none && on}
+        disabled={running || none} aria-label="Use the combat skill" onCheckedChange={(v) => setOn(v === true)} />
+        <span className="farming-state">{stateWord(!none && on)}</span></span></div>
     </div>
     {choice?.passive && <div className="farming-setting-row">
       <div className="farming-setting-text"><span className="farming-field-label">{choice.passive.name} level</span>
@@ -304,7 +310,7 @@ function FarmingBody({ d, release, sp, cs, ready }: { d: any; release?: boolean;
                   {hpKey ? <><span className="farming-keycap">{hpKey.key}</span><span className="farming-value">{hpKey.level}</span></>
                     : <span className="farming-value">{potion.text}</span>}</span>}
                 <div className="farming-potion-row__details">
-                  {sp.potion && potion && <div className="farming-help-text"><Keyboard className="farming-hint-icon" aria-hidden="true" />{EDIT_HINT}</div>}
+                  {sp.potion && potion && <div className="farming-help-text farming-hint-line"><Keyboard className="farming-hint-icon" aria-hidden="true" />{EDIT_HINT}</div>}
                   {sp.potion && <div className="farming-help-text">For {sp.potion.label} ({sp.potion.source}).</div>}
                   {hp && capDetail(hp, ready)}
                 </div>
