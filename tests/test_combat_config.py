@@ -610,6 +610,25 @@ class TestPage(_Root):
         self.assertEqual((p["skill"], p["enabled"], p["status"]["state"], p["range"]["text"]),
                          (LUCKY7, False, CC.OK, "about 290 px (estimate)"))
 
+    def test_the_skill_use_text_with_and_without_a_saved_skill(self):
+        """0.1.6 Farming UI (re-check R2-M1): the page gets what an app run does with the combat skill now
+        ("skill_use_text", skill_use_text) also with no saved skill, whose status is "off" with no text - so a skill
+        picked but not yet saved is never shown as usable while an app run may not press it. Read only."""
+        from msbot.smart_patrol import app_config as AC
+        self.keys({"KeyA": LUCKY7})
+        p = CC.page(self.root, PROF, CAT, LAY.codes)                                   # nothing saved (release state)
+        self.assertEqual((p["skill"], p["status"]["state"], p["status"]["text"], p["skill_use_text"]),
+                         (None, CC.OFF, "", CC.NOT_USED_YET))
+        CC.save(self.root, on())
+        p = CC.page(self.root, PROF, CAT, LAY.codes)
+        self.assertTrue(p["status"]["text"].endswith(p["skill_use_text"]), p["status"])  # the saved skill's line agrees
+        with mock.patch.object(AC, "skill_live", return_value=True):
+            self.assertEqual(CC.page(self.root, PROF, CAT, LAY.codes)["skill_use_text"], CC.USED_TEXT)
+            self.path.unlink()                                                          # nothing saved again
+            p = CC.page(self.root, PROF, CAT, LAY.codes)
+            self.assertEqual((p["status"]["state"], p["skill_use_text"]), (CC.OFF, CC.USED_TEXT))
+        json.dumps(p)
+
     def test_choices_only_mapped_skills_plus_the_saved_one(self):
         self.keys({"KeyA": HASTE})
         self.assertEqual(CC.page(self.root, PROF, CAT, LAY.codes)["choices"], [])
@@ -734,6 +753,71 @@ class TestMpSwitch(_Root):
             self.assertTrue(p["mp_potion"]["text"].endswith(CC.MP_SWITCHED_OFF), p["mp_potion"])
             self.assertNotIn(CC.MP_USED, json.dumps(p)); self.assertNotIn(CC.JUMP_USED, p["jump_text"])
             self.assertNotIn(CC.MP_USED, RD.combat_skill(self.root)["evidence"])    # readiness: the same switch
+
+
+# ------------------------------------------------------------------------------ 0.1.6 key scope P2: the MP potion level
+class TestMpLevel(_Root):
+    """combat.json's optional "mp_potion_pct" (the character's MP potion level, 1 to 95), exactly the "mp_potions"
+    pattern: missing = none saved (a run uses the map's level), written only when saved (a file without it stays
+    byte-identical), kept by a save that does not carry it, strictly a whole number in range."""
+    DOC = {"format": 1, "skill": LUCKY7, "enabled": True, "passive_level": 8}
+    ARGS = {"skill": LUCKY7, "enabled": True, "passive_level": 8}
+
+    def test_a_file_without_it_is_byte_identical_after_load_and_save(self):
+        """P2 test (1): a combat.json without the field reads as none saved and is byte-identical after a save that
+        does not carry it - also one written by the earlier code (the jump list and the MP switch in it, in the order
+        the earlier code writes them)."""
+        for doc in (self.DOC, dict(self.DOC, jump_attack=["in_place"], mp_potions=True)):
+            with self.subTest(doc=doc):
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                self.path.write_bytes((json.dumps(doc, indent=1) + "\n").encode("utf-8"))
+                before = self.path.read_bytes()
+                cfg, note = CC.read(self.root)
+                self.assertIsNone(note); self.assertIsNone(cfg.mp_potion_pct)
+                r = CC.save(self.root, CC.check_args(dict(self.ARGS), PROF, CAT))
+                self.assertEqual(r["outcome"], "verified"); self.assertNotIn(CC.MP_PCT_FIELD, r)
+                self.assertEqual(self.path.read_bytes(), before)
+                self.assertEqual(CC.save(self.root, cfg)["outcome"], "verified")       # the loaded Config saved back
+                self.assertEqual(self.path.read_bytes(), before)
+        self.assertNotIn(CC.MP_PCT_FIELD, on().to_json())
+        self.assertIsNone(CC.page(self.root, PROF, CAT, LAY.codes)["mp_potion_pct"])
+
+    def test_saved_written_kept_by_a_save_without_it_and_changed(self):
+        r = CC.save(self.root, CC.check_args(dict(self.ARGS, mp_potion_pct=30), PROF, CAT))
+        self.assertEqual(r, {"outcome": "verified", **self.DOC, "mp_potion_pct": 30})
+        self.assertEqual(json.loads(self.path.read_bytes()), dict(self.DOC, mp_potion_pct=30))
+        self.assertEqual(CC.read(self.root)[0].mp_potion_pct, 30)
+        CC.save(self.root, CC.check_args(dict(self.ARGS, enabled=False, mp_potions=True), PROF, CAT))   # kept
+        self.assertEqual(json.loads(self.path.read_bytes()), dict(self.DOC, enabled=False, mp_potions=True,
+                                                                  mp_potion_pct=30))
+        r = CC.save(self.root, CC.check_args(dict(self.ARGS, mp_potion_pct=12), PROF, CAT))
+        self.assertEqual((r["outcome"], r["mp_potion_pct"], r["mp_potions"]), ("verified", 12, True))
+        self.assertEqual(CC.page(self.root, PROF, CAT, LAY.codes)["mp_potion_pct"], 12)
+        for edge in (1, 95):
+            with self.subTest(edge=edge):
+                self.assertEqual(CC.check_args(dict(self.ARGS, mp_potion_pct=edge), PROF, CAT).mp_potion_pct, edge)
+
+    def test_out_of_range_values_are_refused(self):
+        """P2 test (4): out of range, not a number or not a whole number (round 4 N-i: whole numbers only, like
+        Keyboard Mapping's HP level) - a damaged file (off, with its note; the run then uses neither it nor the switch:
+        test_smart_patrol_c2) and a refused request; another unknown field still refused."""
+        for bad in (0, 0.5, 12.5, 30.0, 1.0, 95.0, 95.5, 96, -1, 1e309, float("nan"), "30", True, None, [],
+                    {"pct": 30}):
+            with self.subTest(file=bad):
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                self.path.write_text(json.dumps(dict(self.DOC, mp_potion_pct=bad)), encoding="utf-8")
+                with self.assertLogs("msbot.combat", "WARNING"):
+                    cfg, note = CC.read(self.root)
+                self.assertEqual(cfg, CC.NONE)
+                self.assertEqual(note, CC.UNREADABLE_NOTE.format(why="the MP potion level is damaged"))
+            with self.subTest(arg=bad), self.assertRaises(CK.Refusal) as e:
+                CC.check_args(dict(self.ARGS, mp_potion_pct=bad), PROF, CAT)
+            self.assertEqual((e.exception.code, e.exception.reason),
+                             ("args", "the MP potion level must be a whole number from 1 to 95 %"))
+        self.assertEqual(json.loads(json.dumps(CC.check_args(dict(self.ARGS, mp_potion_pct=20), PROF, CAT)
+                                               .to_json()))["mp_potion_pct"], 20)
+        with self.assertRaises(CK.Refusal):
+            CC.check_args(dict(self.ARGS, mp_pct=30), PROF, CAT)
 
 
 # ------------------------------------------------------------------------------------------ A3: nothing adds a key

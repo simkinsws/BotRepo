@@ -1,11 +1,11 @@
 /* The screens besides the Dashboard. Data: the app's pages channel (<= 1 update/s, on change), never mock values. */
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { Activity, Bell, Ghost, Keyboard, LayoutDashboard, Map, ScrollText, Settings, Swords } from "lucide-react";
 import { Missing, type Icon } from "@/components/common";
 import type { Pages } from "@/bridge/types";
 import { AlertsScreen } from "./alerts";
 import { DiagnosticsScreen } from "./diagnostics";
-import { FarmingScreen } from "./farming";
+import { FarmingFrame, FarmingScreen } from "./farming";
 import { KeyboardScreen } from "./keyboard";
 import { LogsScreen } from "./logs";
 import { MapsScreen } from "./maps";
@@ -42,22 +42,25 @@ export const SCREENS: Record<ScreenKey, { title: string; subtitle: string }> = {
 };
 export const isScreen = (k: string): k is ScreenKey => k in SCREENS;
 
-export function Screen({ k, pages, preview, nearby, bridge, lab, changeMap, release }: {
+/* `go`: the app's own page change (App.tsx), for a screen's link to another page (Farming's "Open Keyboard Mapping") */
+export function Screen({ k, pages, preview, nearby, bridge, lab, changeMap, release, go }: {
   k: ScreenKey; pages: Pages | null; preview: ReactNode; nearby: string | null; bridge: [string, ReactNode][]; lab: boolean;
-  changeMap: boolean; release: boolean;
+  changeMap: boolean; release: boolean; go?: (k: PageKey) => void;
 }) {
   // Keyboard Mapping reads its own data (keys.catalog / keys.state), not the pages channel
   if (k === "keyboard") return <KeyboardScreen />;
   const d = pages?.[k];
-  if (!pages) return <Missing what="Waiting for the bot's data (sent about once per second)..." />;
-  if (!d || d.error) return <Missing what={`This screen's data is not available${d?.error ? `: ${d.error}` : ""}`} />;
+  // Farming draws its own title (App.tsx), so its frame stays around the waiting / not-available note
+  const frame = (n: ReactElement) => (k === "farming" ? <FarmingFrame>{n}</FarmingFrame> : n);
+  if (!pages) return frame(<Missing what="Waiting for the bot's data (sent about once per second)..." />);
+  if (!d || d.error) return frame(<Missing what={`This screen's data is not available${d?.error ? `: ${d.error}` : ""}`} />);
   switch (k) {
     case "maps": return <MapsScreen d={d} preview={preview} changeMap={changeMap} />;
     // the character's HP potion comes with the Farming screen's data (K-5); Settings shows it in its Keys row
     case "settings": return <SettingsScreen d={d} potion={pages.farming?.smart_patrol?.potion ?? null} release={release} />;
     case "monsters": return <MonstersScreen d={d} nearby={nearby} release={release} />;
     case "logs": return <LogsScreen d={d} />;
-    case "farming": return <FarmingScreen d={d} release={release} />;
+    case "farming": return <FarmingScreen d={d} release={release} openKeyboard={go && (() => go("keyboard"))} />;
     case "alerts": return <AlertsScreen d={d} />;
     case "diagnostics": return <DiagnosticsScreen d={d} bridge={bridge} lab={lab} />;
   }

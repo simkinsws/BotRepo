@@ -224,7 +224,7 @@ test("C-9 scan: no result within SCAN_WAIT_MS after ok:true is Level 1, never a 
 });
 
 test("C-9 pageDataOf: suggestions only where keys.state says this client has scan data", () => {
-  const view = { stored: M.MOCK_SAVED, status: { attack: "on", hp_potion: "on", mp_potion: "not_authorized" }, rules: M.MOCK_PAGE.rules,
+  const view = { stored: M.MOCK_SAVED, status: { attack: "on", hp_potion: "on", mp_potion: "not_enabled" }, rules: M.MOCK_PAGE.rules,
     profile: true, running: false, differing: [] } as never;
   const host = { connected: true, client: "cosmic" as const, calibrated: true };
   assert.equal(RB.pageDataOf({ ...(view as object), suggestions: true } as never, M.MOCK_RECEIVED, host).suggestions, true);

@@ -390,6 +390,8 @@ class TestToolOwnershipLifecycle(unittest.TestCase):
                    mock.patch.object(SKILL, "resolve_skill", lambda root: (spec, None)),
                    mock.patch.object(SKILL, "resolve_mp_potion", lambda root: ("end", None)),
                    mock.patch.object(SKILL, "mp_switched_on", lambda root: True),     # 0.1.6: the MP switch on
+                   mock.patch.object(SKILL, "mp_level", lambda root: None),           # P2: no character level (never
+                   #                                                                     a real data_lab file)
                    mock.patch("msbot.map_settings.load", return_value=(hp_only, "map settings")),
                    mock.patch("msbot.smart_patrol.session_keys.release_keys_lab", lab)]
         argv = ["--rb8-log", "--combat", "--potions"] + ([] if release is None else ["--release-keys", ",".join(release)])

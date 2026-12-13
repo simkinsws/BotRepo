@@ -39,7 +39,15 @@ const APP_SHELL_CSS = ["src/styles/appShell.css"];
 // own scoped stylesheet (the owner's accent variables are its only literals, allowlisted below)
 const DASHBOARD = ["src/screens/dashboard.tsx", "src/screens/mini.tsx"];
 const DASHBOARD_CSS = ["src/screens/dashboard/dashboard.css"];
-const GUARDED_CSS = [...DS_CSS, ...SHOWCASE_CSS, ...MODULE_CSS, ...PREVIEW_CSS, ...ONBOARDING_CSS, ...UPDATE_CSS, ...APP_SHELL_CSS, ...DASHBOARD_CSS];
+// the Farming page (0.1.6 Farming UI, owner specification FARMING_UI_SPEC_2026-12-13.md): a design-system screen in its own
+// DsScope with its own scoped stylesheet (guarded like the Dashboard's; the owner's values are its only literals, declared
+// once as --farm-* variables on .farming-page, see FARMING_OWNER below). Its script is NOT in the script literal guard: it keeps the
+// legacy text classes the Farming tests pin (tests/farming-combat-skill.test.ts, keyboard-mapping-wiring.test.ts: the
+// warning lines and the attack key note) and the development-only Farming area's legacy markup
+const FARMING = ["src/screens/farming.tsx"];
+const FARMING_CSS = ["src/screens/farming/farming.css"];
+const GUARDED_CSS = [...DS_CSS, ...SHOWCASE_CSS, ...MODULE_CSS, ...PREVIEW_CSS, ...ONBOARDING_CSS, ...UPDATE_CSS, ...APP_SHELL_CSS, ...DASHBOARD_CSS,
+  ...FARMING_CSS];
 const SCRIPT = /\.tsx?$/;
 const GUARDED_TS = [...walk("src/components/ui"), ...walk("src/design-system"), ...walk(MODULE), ...walk(ONBOARDING), ...walk(UPDATE), ...DASHBOARD].filter((f) => SCRIPT.test(f));
 
@@ -139,6 +147,19 @@ const CSS_ALLOW: Allow[] = [
 
 interface Finding { file: string; line: number; kind: string; text: string }
 
+// the Farming page's owner values (FARMING_UI_SPEC_2026-12-13.md sections 5, 6, 9, 10, 11, 13, 14; the owner: "Do not
+// reinterpret values"): literals are accepted ONLY as the --farm-* declarations of the one .farming-page block, and a
+// shadow / radius / font-size of that stylesheet only as a single var(--farm-*) reference to them
+const FARMING_OWNER = "the owner's Farming page values, declared verbatim from the owner's specification once as --farm-* variables on .farming-page; the page's rules use them only through var(--farm-*)";
+const farmingOwnerBlocks = () => parseCss(FARMING_CSS[0]).filter((b) => b.decls.some((d) => d.prop.startsWith("--farm-")));
+function farmingOwner(f: Finding): boolean {
+  if (f.file !== FARMING_CSS[0]) return false;
+  const lines = new Set(farmingOwnerBlocks().filter((b) => b.prelude === ".farming-page" && b.at.length === 0)
+    .flatMap((b) => b.decls.filter((d) => d.prop.startsWith("--farm-")).map((d) => d.line)));
+  if (lines.has(f.line) && f.text.startsWith("--farm-")) return true;
+  return ["shadow", "radius", "font-size"].includes(f.kind) && /^[a-z-]+: var\(--farm-[a-z0-9-]+\)$/.test(f.text);
+}
+
 function cssFindings(rel: string, source?: string): Finding[] {
   const out: Finding[] = [];
   const add = (d: Decl, kind: string, text: string) => out.push({ file: rel, line: d.line, kind, text: `${d.prop}: ${text}` });
@@ -211,12 +232,17 @@ function allowed(f: Finding, used: Set<Allow>, list: Allow[] = ALLOW): boolean {
 
 test("(a) no visual literal outside tokens.css (CSS of the design system, the showcase and the module)", () => {
   const used = new Set<Allow>();
-  const bad = GUARDED_CSS.flatMap((f) => cssFindings(f)).filter((f) => !allowed(f, used, CSS_ALLOW));
+  const all = GUARDED_CSS.flatMap((f) => cssFindings(f));
+  const bad = all.filter((f) => !farmingOwner(f) && !allowed(f, used, CSS_ALLOW));
   assert.deepEqual(bad.map((f) => `${f.file}:${f.line} [${f.kind}] ${f.text}`), []);
   assert.deepEqual(CSS_ALLOW.filter((a) => !used.has(a)).map((a) => `${a.file} ${a.kind} ${a.text ?? ""}`), [], "unused allowlist entries");
   // each owner value once, on exactly the two Dashboard scopes
   const owner = parseCss(DASHBOARD_CSS[0]).filter((b) => b.decls.some((d) => d.prop.startsWith("--dashboard-") && /^#/.test(d.value)));
   assert.deepEqual(owner.map((b) => b.prelude), [".dashboard-scope, .mini-dashboard-scope"]);
+  // the Farming owner values: one block, .farming-page, outside any at-rule; the rule is used (not a dead exception)
+  assert.ok(FARMING_OWNER.length > 40);
+  assert.deepEqual(farmingOwnerBlocks().map((b) => [b.prelude, b.at.join(" ")]), [[".farming-page", ""]]);
+  assert.ok(all.some(farmingOwner), "the Farming owner values are read by the guard");
 });
 
 test("(a) no visual literal in the scripts of components/ui, the design system and the module (allowlist with reasons)", () => {
@@ -286,6 +312,7 @@ test("(b) every rule is scoped: .ds-* (base, components), .sc-* / .ds-* (showcas
   check(ONBOARDING_CSS, (s) => /\.ob-/.test(s));
   check(APP_SHELL_CSS, (s) => s.startsWith(".app-shell"));
   check(DASHBOARD_CSS, (s) => /^\.(?:mini-)?dashboard(?![a-z])/.test(s));
+  check(FARMING_CSS, (s) => /^\.farming(?![a-z])/.test(s));
   assert.ok(ONBOARDING_CSS.length > 0, "the onboarding stylesheet is checked");
   check(UPDATE_CSS, (s) => /\.up-/.test(s));
   assert.ok(UPDATE_CSS.length > 0, "the update card's stylesheet is checked");
@@ -317,12 +344,13 @@ test("(b) the stylesheets are imported only where allowed", () => {
   assert.deepEqual(who(/\/update\.css$/), [`${UPDATE}/view.tsx`]);
   assert.deepEqual(who(/appShell\.css$/), [APP_SHELL]);
   assert.deepEqual(who(/dashboard\/dashboard\.css$/), DASHBOARD);
+  assert.deepEqual(who(/farming\/farming\.css$/), FARMING);
   // DsScope (the only path to the stylesheets) is used by the module, the showcase, the onboarding wizard, the update
   // card, the Dashboard screens and the app shell's navigation region (checked below) only; no other ui file imports it
   const scopes = who(/(?:^|\/)ds-scope$/);
   for (const f of scopes) assert.ok(f.startsWith(`${MODULE}/`) || f.startsWith("src/design-system/showcase/") || f.startsWith(`${ONBOARDING}/`)
-    || f.startsWith(`${UPDATE}/`) || f === APP_SHELL || DASHBOARD.includes(f), `${f} imports ds-scope`);
-  for (const f of DASHBOARD) assert.ok(scopes.includes(f), `${f} renders inside a DsScope`);
+    || f.startsWith(`${UPDATE}/`) || f === APP_SHELL || DASHBOARD.includes(f) || FARMING.includes(f), `${f} imports ds-scope`);
+  for (const f of [...DASHBOARD, ...FARMING]) assert.ok(scopes.includes(f), `${f} renders inside a DsScope`);
   assert.ok(scopes.includes(`${ONBOARDING}/index.tsx`), "the wizard renders inside a DsScope");
   assert.ok(scopes.includes(`${UPDATE}/view.tsx`), "the update card renders inside a DsScope");
 });
@@ -346,7 +374,7 @@ test("(b) production files do not reference the design system (incremental adopt
   const production = [
     ...walk("src").filter((f) => !f.startsWith("src/components/ui/") && !f.startsWith("src/design-system/") && !f.startsWith(`${MODULE}/`)
       && !f.startsWith(`${ONBOARDING}/`) && !f.startsWith(`${UPDATE}/`) && f !== KM_HOST && f !== APP_SHELL && !APP_SHELL_CSS.includes(f)
-      && !DASHBOARD.includes(f) && !DASHBOARD_CSS.includes(f)),
+      && !DASHBOARD.includes(f) && !DASHBOARD_CSS.includes(f) && !FARMING.includes(f) && !FARMING_CSS.includes(f)),
     "index.html", "vite.config.ts",
   ];
   assert.ok(production.includes("src/index.css") && production.some((f) => f.startsWith("src/screens/")));

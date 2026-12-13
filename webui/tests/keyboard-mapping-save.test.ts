@@ -46,7 +46,7 @@ const statePush = (o: Record<string, unknown> = {}) => JSON.parse(JSON.stringify
   items_unreadable: false, layout: "ansi104.1", catalog: "items.3", first_from: "map settings 100040000", calibration_changed: false,
   calibrated_at: 1765300000.25, seq: 4, profile: true, error: null,
   roles: { attack: { status: "on", when: "pressed in bursts while Combat is On" }, hp_potion: { status: "on", when: "x" },
-    mp_potion: { status: "not_authorized", when: "MP potions are not authorized" } },
+    mp_potion: { status: "not_enabled", when: "not enabled in this build" } },
   allowed: { attack: [...M.MOCK_RULES.allowedAttack], hp_potion: [...M.MOCK_RULES.allowedHp] },
   fixed: { left: "left", right: "right", up: "up", down: "down", jump: "alt" }, reserved: ["F12"], pressable: [...B.PRESSABLE_NAMES],
   codes: { ...B.BACKEND_TO_CODE }, defaults: { attack_key: "ctrl", hp_potion_key: "", hp_potion_pct: 50.0 }, min_hp_pct: 30.0, max_hp_pct: 95.0,
@@ -73,7 +73,8 @@ test("keys.state: a stored set (rev 7) is read into the page's types; the role r
   assert.deepEqual([v.value.stored.rev, v.value.stored.layout, v.value.stored.catalog, v.value.stored.first_from, v.value.stored.calibration_changed],
     [7, "ansi104.1", "items.3", "map settings 100040000", false]);
   assert.equal(v.value.stored.items_unreadable, undefined);
-  assert.deepEqual(v.value.status, { attack: "on", hp_potion: "on", mp_potion: "not_authorized" });
+  assert.deepEqual(v.value.status, { attack: "on", hp_potion: "on", mp_potion: "not_enabled" });
+  assert.equal(v.value.stored.first_from_text, undefined);                          // only rev 0 carries it
   assert.deepEqual(v.value.rules, { allowedAttack: M.MOCK_RULES.allowedAttack, allowedHp: M.MOCK_RULES.allowedHp, minHpPct: 30, maxHpPct: 95,
     pressable: B.PRESSABLE_NAMES, fixedMove: ["left", "right", "up", "down"], fixedJump: "alt", defaults: M.MOCK_RULES.defaults });
   assert.deepEqual([v.value.profile, v.value.running, v.value.differing], [true, false, []]);
@@ -97,7 +98,22 @@ test("keys.state: rev 0 (per-map keys and the maps that differ), rev -1 (no role
   assert.ok(r0.ok);
   if (!r0.ok) return;
   assert.deepEqual([r0.value.stored.rev, r0.value.stored.first_from, r0.value.stored.layout], [0, "map settings 100040000", ""]);
+  assert.equal(r0.value.stored.first_from_text, undefined);                         // not sent: the banner shows first_from
+  // 0.1.6 key scope P1: the banner's name for the map, as keys.state sends it (display only; first_from unchanged)
+  const named = RB.decodeState(statePush({ rev: 0, items: {}, first_from: "map settings 100040000",
+    first_from_text: "the settings of The Forest South of Ellinia (100040000)" }));
+  assert.ok(named.ok && named.value.stored.first_from_text === "the settings of The Forest South of Ellinia (100040000)"
+    && named.value.stored.first_from === "map settings 100040000");
+  const late = RB.decodeState(statePush({ first_from_text: "the settings of X (1)" }));    // rev 7: never a banner text
+  assert.ok(late.ok && late.value.stored.first_from_text === undefined);
   assert.deepEqual(r0.value.differing, [{ map: "104040001", keys: "attack X, no HP potion" }, { map: "farm_b", keys: "attack L Ctrl, HP potion End below 60 %" }]);
+  // round 4 R3-m5: a map's label from keys.state names it (the banner's way); none, or not a text: its folder name
+  const labelled = RB.decodeState(statePush({ rev: 0, items: {}, first_from: "map settings 100040000",
+    maps: [{ map: "104040001", kind: "map", label: "Ant Tunnel I (104040001)", attack_key: "x", hp_potion_key: "", hp_potion_pct: 50.0 },
+      { map: "farm_b", kind: "setup", label: 7, attack_key: "ctrl", hp_potion_key: "end", hp_potion_pct: 60.0 }],
+    differs: ["104040001", "farm_b"] }));
+  assert.ok(labelled.ok);
+  if (labelled.ok) assert.deepEqual(labelled.value.differing.map((m) => m.map), ["Ant Tunnel I (104040001)", "farm_b"]);
   // rev -1: Python sends null role keys; the draft starts from the backend defaults (7.5), nothing else is invented
   const bad = RB.decodeState(statePush({ rev: -1, attack_key: null, hp_potion_key: null, hp_potion_pct: null, items: {}, layout: null,
     catalog: null, first_from: null, differs: [], error: "Your saved keys could not be read; ..." }));
@@ -124,16 +140,29 @@ test("keys.state: D-6 (a) calibration_changed with its time; statuses incl. not 
   const na = RB.decodeState(statePush({ roles: { attack: { status: "not_approved" }, hp_potion: { status: "not_approved" } } }));
   assert.ok(na.ok);
   if (na.ok) {
-    assert.deepEqual(na.value.status, { attack: "not_approved", hp_potion: "not_approved", mp_potion: "not_authorized" });
+    assert.deepEqual(na.value.status, { attack: "not_approved", hp_potion: "not_approved", mp_potion: "not_enabled" });
     assert.deepEqual(K.whenUsed("hp_potion", na.value.status), { used: false, text: "Not used now: HP potions are not approved" });
   }
   // review INV-55 m-2: switched on and approved, but this version sends no game input: never "pressed"
   const ni = RB.decodeState(statePush({ roles: { attack: { status: "no_input" }, hp_potion: { status: "no_input" } } }));
   assert.ok(ni.ok);
   if (ni.ok) {
-    assert.deepEqual(ni.value.status, { attack: "no_input", hp_potion: "no_input", mp_potion: "not_authorized" });
+    assert.deepEqual(ni.value.status, { attack: "no_input", hp_potion: "no_input", mp_potion: "not_enabled" });
     for (const role of ["attack", "hp_potion"] as const)
       assert.deepEqual(K.whenUsed(role, ni.value.status), { used: false, text: "Not used now: not available in this version" });
+  }
+  // 0.1.6 key scope P1: the MP potion's status as Python sends it; missing or unknown reads as not enabled (never used)
+  const mpOn = RB.decodeState(statePush({ roles: { attack: { status: "on" }, hp_potion: { status: "on" }, mp_potion: { status: "on" } } }));
+  assert.ok(mpOn.ok && mpOn.value.status.mp_potion === "on");
+  for (const st of ["no_hp_key", "no_mp_key"]) {                                    // round 4 MINOR-2: the run's conditions
+    const m = RB.decodeState(statePush({ roles: { attack: { status: "on" }, hp_potion: { status: "on" }, mp_potion: { status: st } } }));
+    assert.ok(m.ok && m.value.status.mp_potion === st, st);
+  }
+  for (const roles of [{ attack: { status: "on" }, hp_potion: { status: "on" } },
+    { attack: { status: "on" }, hp_potion: { status: "on" }, mp_potion: { status: "pressed" } },
+    { attack: { status: "on" }, hp_potion: { status: "on" }, mp_potion: { status: "not_authorized" } }]) {
+    const m = RB.decodeState(statePush({ roles }));
+    assert.ok(m.ok && m.value.status.mp_potion === "not_enabled", JSON.stringify(roles));
   }
   assert.equal(RB.decodeState(statePush({ roles: { attack: { status: "pressed" }, hp_potion: { status: "on" } } })).ok, false);
   const { running: _r, profile: _p, ...rest } = statePush(); void _r; void _p;

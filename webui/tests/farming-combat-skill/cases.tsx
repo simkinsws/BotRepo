@@ -8,7 +8,7 @@ import { FarmingScreen } from "@/screens/farming";
 import { SettingsScreen } from "@/screens/settings";
 
 const SP = {
-  minutes: 5, min_minutes: 1, max_minutes: 40, running: false, map_refusal: null, mp_potions: "not authorized", potion_keys: ["insert", "delete"],
+  minutes: 5, min_minutes: 1, max_minutes: 40, running: false, map_refusal: null, mp_potions: "not enabled in this build", potion_keys: ["insert", "delete"],
   capabilities: [{ name: "sp_combat", label: "combat", on: true, approved: true }],
   potion: { key: "delete", pct: 50.0, attack_key: "ctrl", source: "character keys", map: "100040000", label: "FSoE (100040000)", mp_pct: 20.0 },
 };
@@ -19,6 +19,7 @@ const SETTINGS = {
   jump_use_text: "This version does not use jump attacks yet. When the bot attacks, it attacks standing.", mp_potions: true,
   mp_use_text: "MP potions are not used in this version.",
   mp_potion: { state: "ok", text: "Blue Potion on key End. MP potions are not used in this version." },
+  mp_potion_pct: null,                          // 0.1.6 key scope P2: none saved for the character
 };
 const R = (level: number | null, value: number, note = "") =>
   ({ level, value, source: "estimate", note, text: `about ${value} px (estimate)` });
@@ -34,6 +35,7 @@ export const skill = (over: Record<string, unknown> = {}) => ({
   skill: "skill_4001344", enabled: true, passive_level: 8, note: null, profile_note: null,
   status: { state: "ok", item: "skill_4001344", name: "Lucky Seven", key: "a", codes: ["KeyA"], keys: ["A"], role: null, text: OK },
   choices: [LUCKY], range: R(8, 290), basic: { value: 70, source: "built-in" },
+  skill_use_text: "This version does not use the combat skill yet. When the bot attacks, it uses your Attack key.",
   mp_potion: { state: "not_mapped", text: "No MP potion is on a key." }, ...over,
 });
 const farming = (cs: unknown, sp: Record<string, unknown> | null = SP) => ({

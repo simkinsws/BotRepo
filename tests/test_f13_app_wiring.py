@@ -1385,8 +1385,8 @@ class TestPageAndBridge(_Panel):
                          ["sp_combat", "sp_hp_potions", "sp_native", "sp_stand_jump_grab", "sp_located_walk"])
         self.assertTrue(all(c["on"] and c["approved"] for c in sp["capabilities"]))
         self.assertEqual((sp["potion"]["key"], sp["potion"]["pct"], sp["potion"]["map"]), ("delete", 50.0, FSOE))
-        self.assertEqual(sp["mp_potions"], "not authorized (outstanding V1 requirement)" if not TEST_BUILD else
-                         "Keyboard Mapping's MP potion key, while switched on under Combat and HP potions are on")
+        self.assertEqual(sp["mp_potions"], "not enabled in this build" if not TEST_BUILD else
+                         "Keyboard Mapping's MP potion key, while switched on under Potions and HP potions are on")
         self.assertFalse(sp["running"])
         b = CommandBridge(SimpleNamespace(classic=w), None, lambda r: None)
         b._later = lambda fn, *a: fn(*a)

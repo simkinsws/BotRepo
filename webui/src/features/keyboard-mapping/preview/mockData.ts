@@ -39,7 +39,7 @@ export const MOCK_PAGE: KeysPageData = {
   running: false,
   connected: true,
   client: "cosmic",
-  status: { attack: "on", hp_potion: "on", mp_potion: "not_authorized" },
+  status: { attack: "on", hp_potion: "on", mp_potion: "not_enabled" },
   rules: MOCK_RULES,
   calibrated: true,
   profile: true,
@@ -59,7 +59,8 @@ export const MOCK_SAVED: StoredKeys = {
 };
 
 /** rev 0: no keys file yet; the keys the run uses today, taken from the Smart Patrol map (spec 6) */
-export const MOCK_PER_MAP: StoredKeys = { ...MOCK_SAVED, rev: 0, first_from: "The Forest South of Ellinia", items: {} };
+export const MOCK_PER_MAP: StoredKeys = { ...MOCK_SAVED, rev: 0, first_from: "map settings 100040000",
+  first_from_text: "the settings of The Forest South of Ellinia (100040000)", items: {} };
 export const MOCK_DIFFERING = [{ map: "Henesys Hunting Ground II", keys: "attack X" }, { map: "Ant Tunnel I", keys: "HP potion End, below 60 %" }];
 /** rev -1: the keys file could not be read; the draft starts from the backend defaults */
 export const MOCK_UNREADABLE: StoredKeys = { ...MOCK_SAVED, rev: -1, ...MOCK_RULES.defaults, items: {}, first_from: null };

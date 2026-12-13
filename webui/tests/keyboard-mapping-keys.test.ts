@@ -231,7 +231,17 @@ test("bot-use words: the attack key is a KEY, items never claim a use, WHEN come
   assert.equal(t("KeyI"), "The bot never presses this key.");
   assert.match(t("F12"), /Emergency stop; never assignable/);
   assert.equal(t("AltLeft"), "Fixed in this version: the bot jumps with L Alt.");
-  assert.deepEqual(K.whenUsed("mp_potion", s), { used: false, text: "Not authorized" });
+  // 0.1.6 key scope P1: the MP potion follows its own status (the Farming page's capability state), never a fixed text
+  assert.deepEqual(K.whenUsed("mp_potion", { ...s, mp_potion: "not_enabled" }), { used: false, text: "Not enabled in this build" });
+  assert.deepEqual(K.whenUsed("mp_potion", { ...s, mp_potion: "on" }), { used: true, text: "Used while MP potions and HP potions are On" });
+  assert.deepEqual(K.whenUsed("mp_potion", { ...s, mp_potion: "off" }), { used: false, text: "Not used now: MP potions are Off (Farming)" });
+  assert.deepEqual(K.whenUsed("mp_potion", { ...s, mp_potion: "hp_off" }), { used: false, text: "Not used now: HP potions are Off (Farming)" });
+  assert.deepEqual(K.whenUsed("mp_potion", { ...s, mp_potion: "not_approved" }), { used: false, text: "Not used now: HP potions are not approved" });
+  assert.deepEqual(K.whenUsed("mp_potion", { ...s, mp_potion: "no_input" }), { used: false, text: K.NO_INPUT_TEXT });
+  // round 4 MINOR-2: "on" only as a run uses it; an HP potion key and ONE MP potion key are needed too
+  assert.deepEqual(K.whenUsed("mp_potion", { ...s, mp_potion: "no_hp_key" }), { used: false, text: "Not used now: no HP potion key" });
+  assert.deepEqual(K.whenUsed("mp_potion", { ...s, mp_potion: "no_mp_key" }), { used: false, text: "Not used now: put your MP potion on one key" });
+  assert.equal(K.MP_NOT_ENABLED_TEXT, "Not enabled in this build");
 });
 
 // ------------------------------------------------------------------------------------------------ candidate wire format

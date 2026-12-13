@@ -136,10 +136,12 @@ class _Store(unittest.TestCase):
     def no_combat(self):
         CC.combat_path(self.root).unlink()
 
-    def effective(self, combat=True, potions=True, guard=GUARD_ALL, hp_only=True, attack_key="z", authorize=ALLOW):
+    def effective(self, combat=True, potions=True, guard=GUARD_ALL, hp_only=True, attack_key="z", authorize=ALLOW,
+                  saved=None):
         """effective_config then combat_extras; authorize: the run's authorization of the C2 capabilities by name
-        (default: names both, so the tests of the live paths see them; M1's own tests pass a refusing one / None)."""
-        with mock.patch("msbot.map_settings.load", return_value=(SAVED, "map settings")):
+        (default: names both, so the tests of the live paths see them; M1's own tests pass a refusing one / None).
+        saved: the map's saved settings (default SAVED; 0.1.6 key scope P2 tests pass another MP potion level)."""
+        with mock.patch("msbot.map_settings.load", return_value=(saved or SAVED, "map settings")):
             cfg, c, p, notes, keys = assembly.effective_config(self.store, MAP, combat, potions, guard, hp_only=hp_only,
                                                                attack_key=attack_key)
             return (cfg, c, p, notes, keys), assembly.combat_extras(self.store, cfg, c, p, notes, guard,
@@ -156,9 +158,9 @@ class TestConstants(unittest.TestCase):
     def test_both_live_constants_are_false(self):
         """NOT approved (owner): flipping either needs a reviewed commit, the owner's approval, the independent safety
         review, a dedicated grant capability decision (none exists for the skill or MP potions) and the STATIC texts
-        that are true only while MP_POTION_LIVE_APPROVED is False brought in line: msbot/ui/keys_commands.py
-        ("mp_potion": not_authorized), webui farming-model.ts MP_TEXT, keyboard-mapping characterKeys.ts ("Not
-        authorized"), itemCatalog.ts ("MP: not used"), realBindings.ts (mp_potion "not_authorized")."""
+        that are true only while MP_POTION_LIVE_APPROVED is False brought in line: webui farming-model.ts MP_TEXT (the
+        fallback only) and keyboard-mapping itemCatalog.ts ("MP: not used"). (0.1.6 key scope P1: the Keyboard Mapping
+        MP potion role - keys_commands._mp_status, characterKeys.whenUsed, realBindings - follows app_config.mp_live.)"""
         self.assertIs(SKILL.SKILL_ATTACK_LIVE_APPROVED, False)
         self.assertIs(SKILL.MP_POTION_LIVE_APPROVED, False)
         self.assertFalse(SKILL.skill_live()); self.assertFalse(SKILL.mp_live())
@@ -219,7 +221,7 @@ class TestInertLive(_Store):
         self.assertTrue(mp.text.endswith(CC.MP_NOT_USED), mp.text)
         self.assertEqual(RD.combat_skill_unchecked(), RD.COMBAT_SKILL_UNCHECKED)
         self.assertEqual(RD.combat_skill(self.root)["status"], RD.UNAVAILABLE)
-        self.assertEqual(AC.mp_text(), "not authorized (outstanding V1 requirement)")
+        self.assertEqual(AC.mp_text(), "not enabled in this build")
 
 
 # ------------------------------------------------------------------------------------------------ live (patched True)
@@ -367,14 +369,14 @@ class TestMpSwitch(_Store):
     setting switches them on (combat.json "mp_potions" true). Fail closed: missing, unreadable or off -> off with
     MP_SWITCHED_OFF, nothing else in the MP path read or asked; HP potions and the skill unchanged."""
 
-    def mp(self, authorize=ALLOW):
+    def mp(self, authorize=ALLOW, saved=None):
         asked = []
 
         def auth(cap):
             asked.append(cap)
             return authorize(cap)
         with live():
-            _, (cfg, spec, notes, keys) = self.effective(authorize=auth)
+            _, (cfg, spec, notes, keys) = self.effective(authorize=auth, saved=saved)
         return cfg, spec, notes, keys, asked
 
     def test_off_missing_or_unreadable_means_no_mp_potion_and_nothing_else_read(self):
@@ -400,9 +402,46 @@ class TestMpSwitch(_Store):
         cfg, spec, notes, keys, asked = self.mp()
         self.assertEqual((cfg.mp_potion_key, cfg.mp_potion_pct), ("end", 20.0)); self.assertIn("end", keys)
         self.assertIsNone(spec); self.assertEqual(asked, ["mp_potions"])                # independent of the skill
-        self.assertIn("MP potions: Keyboard Mapping key 'end' below 20 % MP", notes)
+        self.assertIn("MP potions: Keyboard Mapping key 'end' below 20 % MP (this map's level, none saved for your "
+                      "character)", notes)
         cfg, spec, notes, keys, asked = self.mp(authorize=lambda cap: (False, "not named"))
         self.assertEqual(cfg.mp_potion_key, ""); self.assertIn("MP potions off: not named", notes)   # still needed
+
+    def test_p2_without_a_character_level_the_map_level_is_used(self):
+        """0.1.6 key scope P2 (2): no "mp_potion_pct" in combat.json = none saved for the character: the run uses the
+        Smart Patrol map's saved level exactly as before, and its note says so."""
+        self.write_combat({"format": 1, "skill": None, "enabled": False, "passive_level": None, "mp_potions": True})
+        cfg, spec, notes, keys, asked = self.mp(saved=replace(SAVED, mp_potion_pct=35.0))
+        self.assertEqual((cfg.mp_potion_key, cfg.mp_potion_pct), ("end", 35.0))
+        self.assertIn(f"MP potions: Keyboard Mapping key 'end' below 35 % MP ({assembly.MP_LEVEL_MAP})", notes)
+
+    def test_p2_the_character_level_wins_over_the_map_level(self):
+        """0.1.6 key scope P2 (3): a saved character level replaces the map's (on every map); the note names it; every
+        FarmConfig.validate rule still applies (session_keys.problems)."""
+        self.write_combat({"format": 1, "skill": None, "enabled": False, "passive_level": None, "mp_potions": True,
+                           "mp_potion_pct": 42})
+        for map_pct in (20.0, 35.0):
+            with self.subTest(map_pct=map_pct):
+                cfg, spec, notes, keys, asked = self.mp(saved=replace(SAVED, mp_potion_pct=map_pct))
+                self.assertEqual((cfg.mp_potion_key, cfg.mp_potion_pct), ("end", 42.0)); self.assertIn("end", keys)
+                self.assertIn(f"MP potions: Keyboard Mapping key 'end' below 42 % MP ({assembly.MP_LEVEL_OWN})", notes)
+                cfg.validate()
+        with mock.patch.object(SKILL, "mp_level", return_value=0.5):     # a level validate refuses: MP potions off
+            cfg, spec, notes, keys, asked = self.mp()
+        self.assertEqual(cfg.mp_potion_key, ""); self.assertNotIn("end", keys)
+        self.assertTrue(any(n.startswith("MP potions off: farm settings: MP potion level must be between 1 and 95")
+                            for n in notes), notes)
+
+    def test_p2_a_damaged_level_turns_mp_potions_off(self):
+        """0.1.6 key scope P2 (4): an out-of-range or non-number level in combat.json makes the file unusable: the MP
+        switch reads off (fail closed, MP_SWITCHED_OFF) - never the bad level, never a guessed one."""
+        for bad in (0, 96, 12.5, 30.0, "30", True, None, 1e309):        # round 4 N-i: whole numbers only
+            with self.subTest(bad=bad):
+                self.write_combat({"format": 1, "skill": None, "enabled": False, "passive_level": None,
+                                   "mp_potions": True, "mp_potion_pct": bad})
+                cfg, spec, notes, keys, asked = self.mp()
+                self.assertEqual(cfg.mp_potion_key, ""); self.assertIn(assembly.MP_SWITCHED_OFF, notes)
+                self.assertIsNone(SKILL.mp_level(self.root))
 
     @INERT_PIN
     def test_not_live_the_switch_is_never_read(self):
@@ -417,6 +456,46 @@ class TestMpSwitch(_Store):
             with mock.patch.object(SKILL, "mp_switched_on", side_effect=AssertionError("switch read")):
                 _, (cfg4, _, _, _) = self.effective(potions=False)
         self.assertEqual(cfg4.mp_potion_key, "")
+
+    def test_not_live_a_saved_character_level_is_never_read_and_changes_nothing(self):
+        """Round 4 MINOR-3 (0.1.6 key scope P2): with MP potions NOT live, a character MP level saved in combat.json is
+        never read (skill.mp_level is not called), and the results and notes are identical to a file without one -
+        with the MP constant False (today) and with HP potions off."""
+        doc = {"format": 1, "skill": LUCKY7, "enabled": True, "passive_level": 8, "mp_potions": True}
+        runs = {}
+        for name, data in (("no level", doc), ("level 42", dict(doc, mp_potion_pct=42))):
+            self.write_combat(data)
+            with mock.patch.object(SKILL, "mp_level", side_effect=AssertionError("level read")), \
+                    self.assertNoLogs("msbot.smart_patrol", "ERROR"):
+                runs[name] = (self.effective(),                                         # the constants as shipped
+                              *(self._not_live(potions) for potions in (True, False)))
+        self.assertEqual(runs["level 42"], runs["no level"])
+        (_, (cfg, _, notes, keys)), *_ = runs["level 42"]
+        self.assertEqual(cfg.mp_potion_key, ""); self.assertNotIn("end", keys)
+        self.assertFalse(any("42" in n for n in notes), notes)
+
+    def _not_live(self, potions):
+        with live(mp=False):
+            return self.effective(potions=potions)
+
+    def test_the_start_confirmation_prints_the_run_notes_level(self):
+        """Round 4 MINOR-4: the Start confirmation and the run note print the same MP potion level (the note's :g) -
+        a whole character level, and a map level that keeps a decimal, never rounded to another value there."""
+        from msbot.ui.farm_panel import FarmPanel
+        panel = types.SimpleNamespace(_map_label=lambda mid: mid)
+        for own, map_pct, shown in ((42, 20.0, "42"), (None, 20.5, "20.5"), (None, 35.0, "35")):
+            with self.subTest(own=own, map_pct=map_pct):
+                doc = {"format": 1, "skill": None, "enabled": False, "passive_level": None, "mp_potions": True}
+                self.write_combat(doc if own is None else dict(doc, mp_potion_pct=own))
+                cfg, spec, notes, keys, asked = self.mp(saved=replace(SAVED, mp_potion_pct=map_pct))
+                self.assertTrue(any(n.startswith(f"MP potions: Keyboard Mapping key 'end' below {shown} % MP (")
+                                    for n in notes), notes)
+                res = types.SimpleNamespace(farm_cfg=cfg, combat=True, hp_potions=True, native=True,
+                                            stand_jump_grab=True, located_walk=True, skill=None, notes=(),
+                                            seconds=300.0, session_keys=tuple(keys))
+                with live():
+                    text = FarmPanel.sp_confirm_text(panel, MAP, res)
+                self.assertIn(f"MP potions: ON - key 'end' below {shown} % MP.", text)
 
     def test_the_app_run_names_it(self):
         with live(), app_authorized():
@@ -495,7 +574,7 @@ class TestNamedAuthorization(_Store):
         with live():
             r = self.resolve()
             self.assertFalse(AC.mp_live())
-            self.assertEqual(AC.mp_text(), "not authorized (outstanding V1 requirement)")
+            self.assertEqual(AC.mp_text(), "not enabled in this build")
         self.assertIsNone(r.skill); self.assertIsNone(r.refusal)
         self.assertEqual(r.session_keys, c1.session_keys)
         self.assertEqual(r.session_keys, ("alt", "delete", "down", "left", "right", "up", "z"))
@@ -526,13 +605,13 @@ class TestNamedAuthorization(_Store):
         self.assertTrue(alone["mp"].endswith(CC.MP_NOT_USED), alone)
         self.assertEqual((alone["readiness"], alone["unchecked"], alone["mp_bar"], alone["farming_mp"]),
                          (RD.UNAVAILABLE, RD.COMBAT_SKILL_UNCHECKED, RD.MP_BAR_UNUSED,
-                          "not authorized (outstanding V1 requirement)"))
+                          "not enabled in this build"))
         with live(), mock.patch.object(AC, "c2_authorize", lambda cap: (cap == SKILL.CAPABILITY_SKILL, None)):
             t = self.texts()                                         # the skill named, MP potions not
         self.assertTrue(t["skill"].endswith(CC.USED_TEXT), t); self.assertTrue(t["mp"].endswith(CC.MP_NOT_USED), t)
         self.assertEqual((t["readiness"], t["unchecked"], t["mp_bar"], t["farming_mp"]),
                          (RD.READY, RD.COMBAT_SKILL_UNCHECKED_LIVE, RD.MP_BAR_IN_USE,
-                          "not authorized (outstanding V1 requirement)"))
+                          "not enabled in this build"))
         with live(), mock.patch.object(AC, "c2_authorize", lambda cap: (cap == SKILL.CAPABILITY_MP, None)):
             t = self.texts()                                         # MP potions named, the skill not
         self.assertTrue(t["skill"].endswith(CC.NOT_USED_YET), t); self.assertTrue(t["mp"].endswith(CC.MP_USED), t)

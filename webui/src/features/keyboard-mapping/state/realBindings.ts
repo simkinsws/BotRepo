@@ -16,13 +16,16 @@
    - `marks` (no longer available / not on this keyboard) are not read: the page derives the same marks from the
      received catalog and its board (characterKeys.unavailableItems), the same rule as character_keys.marks;
    - the role statuses' `when` texts are not read: the page words them itself (characterKeys.whenUsed);
+   - 0.1.6 key scope P1 (display only): rev 0's first_from_text (how the banner names the map the keys come from) and
+     the MP potion's status (MP_ROLE_STATUS; missing or unknown reads as "not_enabled": never claimed as used);
+     round 4 R3-m5: each `maps` entry's `label` names a differing map (its folder name without one);
    - `running` other than an explicit false counts as running, and `profile` other than an explicit true as none
      (fail closed).
 
    Import (C-7 contract, `KM_IMPORT_C7_CONTRACT.md`): keys.capture / keys.scan (C-9) / keys.import_drop, args exactly {},
    and the one `keys_import` push channel (below, "Import from the game"). INV-67 (owner, 2026-12-10): keys.import_file,
    the customer From file source, is gone. */
-import { type KeyRoles, type KeyRules, type RoleStatus, type StoredKeys, keyText } from "./characterKeys";
+import { type KeyRoles, type KeyRules, type MpRoleStatus, type RoleStatus, type StoredKeys, MP_ROLE_STATUS, keyText } from "./characterKeys";
 import { type KeysBackend, type KeysPageData, type PictureResult, type ScanOutcome, IMPORT_UNAVAILABLE } from "./keysPage";
 import type { ScanCell } from "./keysImport";
 import { SCAN_FAILED } from "./importFlow";
@@ -102,8 +105,9 @@ export function decodeState(p: unknown): Decoded<KeysStateView> {
   if (!isObj(items) || !Object.values(items).every((v) => typeof v === "string")) return bad("items is not {key: item}");
   const status = isObj(p.roles) ? p.roles : {};
   const st = (role: string): string | null => (isObj(status[role]) ? str((status[role] as Record<string, unknown>).status) : null);
-  const attack = st("attack"), hp = st("hp_potion");
+  const attack = st("attack"), hp = st("hp_potion"), mpRaw = st("mp_potion");
   if (!attack || !ATTACK_STATUS.includes(attack) || !hp || !ATTACK_STATUS.includes(hp)) return bad("the role statuses are not on / off / not_approved / no_input");
+  const mp: MpRoleStatus = mpRaw && (MP_ROLE_STATUS as readonly string[]).includes(mpRaw) ? mpRaw as MpRoleStatus : "not_enabled";
   const allowed = isObj(p.allowed) ? p.allowed : {};
   const fixed = isObj(p.fixed) ? p.fixed : {};
   if (!isStrList(allowed.attack) || !isStrList(allowed.hp_potion)) return bad("the allowed keys are missing");
@@ -114,18 +118,20 @@ export function decodeState(p: unknown): Decoded<KeysStateView> {
   const stored: StoredKeys = {
     rev, ...own, items: { ...(items as Record<string, string>) },
     layout: str(p.layout) ?? "", catalog: str(p.catalog) ?? "", first_from: str(p.first_from),
+    ...(rev === 0 && str(p.first_from_text) ? { first_from_text: str(p.first_from_text) } : {}),
     calibration_changed: p.calibration_changed === true, calibrated_at: isNum(p.calibrated_at) ? p.calibrated_at : null,
     ...(p.items_unreadable === true ? { items_unreadable: true } : {}),
   };
   const differs = isStrList(p.differs) ? p.differs : [];
   const maps = Array.isArray(p.maps) ? p.maps.filter(isObj) : [];
+  // round 4 R3-m5: each map by the label the app sends (the banner's way: "<name> (<id>)"); its folder name without one
   const differing = differs.map((name) => {
     const m = maps.find((x) => x.map === name);
-    return { map: name, keys: m ? mapKeysText(m) : "other keys" };
+    return { map: (m && str(m.label)) || name, keys: m ? mapKeysText(m) : "other keys" };
   });
   return { ok: true, value: {
     stored,
-    status: { attack: attack as RoleStatus["attack"], hp_potion: hp as RoleStatus["hp_potion"], mp_potion: "not_authorized" },
+    status: { attack: attack as RoleStatus["attack"], hp_potion: hp as RoleStatus["hp_potion"], mp_potion: mp },
     rules: { allowedAttack: [...allowed.attack], allowedHp: [...allowed.hp_potion], minHpPct: p.min_hp_pct, maxHpPct: p.max_hp_pct,
       pressable: [...p.pressable], fixedMove: move as string[], fixedJump: fixed.jump, defaults },
     profile: p.profile === true,

@@ -58,7 +58,9 @@ M6.2, SkillAttack (one per session; only when a skill resolved): per decision ti
 M6.3: the MP potion key (combat_config.mp_potion_lookup: exactly one key whose item is an MP potion) goes into the farm
   settings' mp_potion_key; the session's EXISTING potion step drinks it (same freshness, one key per frame, judged on
   later frames, 3 without effect -> MP potions off) through the policy's mp_potion row (the potion row without a
-  recovery episode). The level is the settings' mp_potion_pct (default 20 %). Nothing when no MP potion is mapped.
+  recovery episode). The level is the settings' mp_potion_pct (default 20 %); 0.1.6 key scope P2: the character's
+  saved level (combat.json "mp_potion_pct", mp_level) replaces the map's when there is one. Nothing when no MP potion
+  is mapped.
 Every number marked PROVISIONAL is an assumption from ONE character's recordings, never a measurement of this one."""
 import logging
 import math
@@ -209,6 +211,19 @@ def mp_switched_on(data_root):
     except Exception:
         log.exception("MP potion switch: could not be read")
         return False
+
+
+def mp_level(data_root):
+    """0.1.6 key scope P2: the character's saved MP potion level (combat.json "mp_potion_pct", combat_config.read), or
+    None - none saved, or a file that cannot be read or used: the run then uses the map's saved level, exactly as before
+    (assembly.combat_extras). Read only after mp_switched_on. Never raises."""
+    from .. import combat_config as CC
+    try:
+        cfg, note = CC.read(data_root)
+        return cfg.mp_potion_pct if note is None else None
+    except Exception:
+        log.exception("MP potion level: could not be read")
+        return None
 
 
 class _Window:

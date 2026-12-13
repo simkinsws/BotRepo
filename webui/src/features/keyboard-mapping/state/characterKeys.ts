@@ -35,6 +35,9 @@ export interface StoredKeys extends KeyDraft {
   catalog: string;
   /** rev 0: the map the keys were taken from; rev >= 1: the map the first save took them from */
   first_from: string | null;
+  /** 0.1.6 key scope P1 (display only): rev 0, how the page names where the keys come from (keys.state's
+      first_from_text: "the settings of <map name> (<id>)"); absent or null: first_from is shown */
+  first_from_text?: string | null;
   /** D-6 (a): the character was calibrated again after these keys were saved (4.3; keys.state sends true / false) */
   calibration_changed: boolean;
   /** when the current calibration was made (keys.state `calibrated_at`, seconds since 1970), or null when not known */
@@ -68,11 +71,15 @@ export interface KeyRules {
 export interface AttackLabelRule { functions: readonly string[]; kinds: readonly string[] }
 
 /** page data: what the bot uses NOW (Farming switches, approvals; "no_input": switched on and approved, but this
-    version sends no game input - review INV-55 m-2, the Dashboard's "On - not available in this version") */
+    version sends no game input - review INV-55 m-2, the Dashboard's "On - not available in this version").
+    0.1.6 key scope P1: the MP potion follows the Farming page's capability state (keys_commands._mp_status:
+    "not_enabled" without the live MP capability, else the saved MP switch, then the HP potion's own state) */
+export type MpRoleStatus = "on" | "off" | "hp_off" | "not_approved" | "no_input" | "not_enabled" | "no_hp_key" | "no_mp_key";
+export const MP_ROLE_STATUS: readonly MpRoleStatus[] = ["on", "off", "hp_off", "not_approved", "no_input", "not_enabled", "no_hp_key", "no_mp_key"];
 export interface RoleStatus {
   attack: "on" | "off" | "not_approved" | "no_input";
   hp_potion: "on" | "off" | "not_approved" | "no_input";
-  mp_potion: "not_authorized";
+  mp_potion: MpRoleStatus;
 }
 
 /** A calibration time as Python's readiness text writes it (local "YYYY-MM-DD HH:MM", msbot/readiness.keys_advisory);
@@ -306,8 +313,12 @@ export const pressable = (code: string, r: KeyRules): boolean => {
 /** Review INV-55 m-2: the role is switched on and approved, but this version sends no game input. */
 export const NO_INPUT_TEXT = "Not used now: not available in this version";
 
+/** the MP potion's words where this build cannot use it - the Farming page's switch says the same (farming.tsx
+    NOT_ENABLED, app_config.mp_text) */
+export const MP_NOT_ENABLED_TEXT = "Not enabled in this build";
+
 /** WHEN a role is used, from page data (spec 3: "pressed in bursts while Combat is On", "not used now: HP potions are
-    Off (Farming)", "not authorized"). */
+    Off (Farming)"; 0.1.6 key scope P1: the MP potion from its own status, "Not enabled in this build" by default). */
 export function whenUsed(role: "attack" | "hp_potion" | "mp_potion", s: RoleStatus): { used: boolean; text: string } {
   if (role === "attack") {
     return s.attack === "on" ? { used: true, text: "Pressed in bursts while Combat is On" }
@@ -321,7 +332,17 @@ export function whenUsed(role: "attack" | "hp_potion" | "mp_potion", s: RoleStat
         : s.hp_potion === "no_input" ? { used: false, text: NO_INPUT_TEXT }
           : { used: false, text: "Not used now: HP potions are not approved" };
   }
-  return { used: false, text: "Not authorized" };
+  switch (s.mp_potion) {
+    case "on": return { used: true, text: "Used while MP potions and HP potions are On" };
+    case "off": return { used: false, text: "Not used now: MP potions are Off (Farming)" };
+    case "hp_off": return { used: false, text: "Not used now: HP potions are Off (Farming)" };
+    case "not_approved": return { used: false, text: "Not used now: HP potions are not approved" };
+    case "no_input": return { used: false, text: NO_INPUT_TEXT };
+    // round 4 MINOR-2: the run's own conditions (keys_commands._mp_status): an HP potion key, ONE MP potion key
+    case "no_hp_key": return { used: false, text: "Not used now: no HP potion key" };
+    case "no_mp_key": return { used: false, text: "Not used now: put your MP potion on one key" };
+    default: return { used: false, text: MP_NOT_ENABLED_TEXT };
+  }
 }
 
 /** What the bot does with one key, in words (the Selected key card). Never claims an item or a skill is used. */
