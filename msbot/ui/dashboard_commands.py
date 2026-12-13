@@ -19,7 +19,14 @@ timer on the UI thread every FEED_MS:
 - the HP / MP regions follow the controller's profile (DashboardStats.vitals), so a recalibration applies at once;
 - channel "dash": the full state (payload()), at most once per PUSH_S and only while a map is open (phase "main"). A
   snapshot that cannot be taken or sent is skipped (logged once), never raised.
-Never a key, never a disk write of its own, no frame kept: the provider's guarantees, and nothing here adds a reference.
+Never a key, no frame kept: the provider's guarantees, and nothing here adds a reference. Its only disk write is the
+local session history (msbot.session_history, 2026-12-13; text only, bounded): the farm session it follows is one record
+in <the controller's store.root>/session_history.jsonl - begin() where the session starts, progress() with the
+running-session log line (every LOG_S), mark_reset() on dash.reset during a run, end() where the session stops (with the
+run's own stop reason, once this timer sees the run stopped), and end() with APP_CLOSED when the map or the shell
+closes during the run (map_closed / close; the host stops the farm after it). All on the UI thread and never on the
+run's stop path (the run, the farm loop and the panel's stop order do not call it); one small append per call; a
+history that fails is logged once and ignored. A controller without a store (store None) writes no history.
 0.1.6 settings (A4): the session's figures go to the app's EXISTING log (logger "msbot", msbot.diagnostics.setup_logging:
 a RotatingFileHandler on msbot.log, 2,000,000 bytes x 3 backups - size-bounded) as ONE INFO line when the farm session's
 statistics stop (the run stopped, the map changed, a new run replaced it, the shell closed) and one every LOG_S while it
@@ -68,8 +75,10 @@ Commands:
 import json
 import logging
 import math
+import os
 import time
 
+from .. import session_history as SH
 from ..dashboard_stats import DashboardStats
 from .app_resources import INTERVAL_S as RESOURCE_INTERVAL_S, ResourceSampler
 from .command_bridge import Rejected
@@ -251,6 +260,16 @@ def _count(snap):
         return None
 
 
+def _run_status(loop):
+    """One snapshot of the farm run `loop` (its FarmStatus), or None when there is none or it cannot be taken."""
+    if loop is None:
+        return None
+    try:
+        return loop.snapshot()
+    except Exception:
+        return None
+
+
 def _attacks(loop):
     """_count of one new snapshot of `loop`; None when it cannot be taken."""
     try:
@@ -263,12 +282,17 @@ def _attacks(loop):
 class Dashboard:
     """The open map's session statistics (one per shell; the handlers are its bound methods)."""
 
-    def __init__(self, ctx, ticker=None, clock=time.monotonic, factory=None, wall=time.time, sampler=None):
+    def __init__(self, ctx, ticker=None, clock=time.monotonic, factory=None, wall=time.time, sampler=None, history=None):
         """ticker(callback): an object with start(ms) / stop() calling callback (default: a Qt timer on the UI thread).
         clock: the host's monotonic clock (the frames' obs.t are time.monotonic()). factory(vitals) -> DashboardStats.
-        wall: the wall clock (s) of the push's time stamp (G9). sampler: the System Resources sampler (default:
-        msbot.ui.app_resources.ResourceSampler, off until dash.resources switches it on)."""
+        wall: the wall clock (s) of the push's time stamp (G9) and of the session history. sampler: the System Resources
+        sampler (default: msbot.ui.app_resources.ResourceSampler, off until dash.resources switches it on). history: a
+        msbot.session_history.SessionHistory for every run (tests); None: the history of the controller's data folder
+        (store.root), resolved when a run starts."""
         self.ctx, self.clock, self.wall = ctx, clock, wall
+        self._history_given = history
+        self.history = None            # the session history of the run followed (None: none written)
+        self._hist_logged = False
         self.resources = sampler if sampler is not None else ResourceSampler()
         self._res_v = None             # the sampler version last looked at
         self._res_sent = None          # the "resources" message last sent (pushed only when it changes)
@@ -293,6 +317,7 @@ class Dashboard:
             now = self.clock()
             self.stats.stop(now)
             self._log_stats(now, "stopped")
+            self._hist_end(now, closing=True)
         self.farming = False
 
     # ------------------------------------------------------------------ the timer
@@ -308,6 +333,7 @@ class Dashboard:
                 if self._log_at is not None and now >= self._log_at:
                     self._log_at = now + LOG_S
                     self._log_stats(now, "running")
+                    self._hist_progress(now)
             if self._pushed is None or now - self._pushed >= PUSH_S:
                 self._push(now)
             self._push_resources()
@@ -331,8 +357,11 @@ class Dashboard:
         self._res_sent = msg
 
     def map_closed(self):
-        """The open map closes (Change map) or the shell closes (host.py): the resource sampler is switched off."""
+        """The open map closes (Change map) or the shell closes (host.py): the resource sampler is switched off, and a
+        run still followed ends in the session history (APP_CLOSED; the host stops the farm after this call)."""
         self.resources.stop()
+        if self.farming:
+            self._hist_end(self.clock(), closing=True)
 
     def _failed(self, what):
         self.errors += 1
@@ -348,6 +377,92 @@ class Dashboard:
         except Exception:
             self._failed("dashboard statistics could not be logged")
 
+    # ------------------------------------------------------------------ the session history (msbot.session_history)
+    def _history_for(self, c):
+        """The SessionHistory for controller `c`'s runs: the given one, else the one of its data folder (store.root,
+        the folder of the app's settings, logs and run folders), else None (no store: nothing written)."""
+        if self._history_given is not None:
+            return self._history_given
+        root = getattr(getattr(c, "store", None), "root", None)
+        if root is None:
+            return None
+        path = SH.path_for(root)
+        if self.history is None or self.history.path != path:
+            return SH.SessionHistory(path)
+        return self.history
+
+    def _hist_failed(self, what):
+        """A history step that raised here (the history itself never raises): logged once, never counted as a
+        dashboard error, the figures and the run untouched."""
+        if not self._hist_logged:
+            self._hist_logged = True
+            log.exception("session history: %s failed (ignored)", what)
+
+    def _hist_begin(self, now, loop, snap):
+        """The run `loop` (its first running snapshot `snap`) begins: its start record."""
+        try:
+            self.history = h = self._history_for(self.controller)
+            if h is None:
+                return
+            mode = getattr(snap, "mode", None)
+            mode = mode if isinstance(mode, str) and mode else getattr(loop, "mode", None)
+            mid = getattr(snap, "map_id", None) or getattr(loop, "map_id", None)
+            detailed = getattr(loop, "detailed", None)
+            log_dir = getattr(loop, "log_dir", None)
+            h.begin(now=now, wall=self.wall(), mode=mode if isinstance(mode, str) else None,
+                    map_id=mid if isinstance(mid, (str, int)) and not isinstance(mid, bool) else None,
+                    log_mode=(("detailed" if detailed else "standard")
+                              if mode == INPUT_MODE and isinstance(detailed, bool) else None),
+                    run_folder=log_dir if isinstance(log_dir, (str, os.PathLike)) else None)
+        except Exception:
+            self._hist_failed("the run's start")
+
+    def _hist_progress(self, now):
+        """With the running-session log line: the run's figures so far."""
+        h = self.history
+        if h is None or h.open_id is None:
+            return
+        try:
+            h.progress(self._hist_figures(now), _run_status(self._loop), now=now, wall=self.wall())
+        except Exception:
+            self._hist_failed("the run's progress")
+
+    def _hist_reset(self):
+        """dash.reset during the run: the history's figures from now on cover the time since."""
+        h = self.history
+        if h is None or h.open_id is None:
+            return
+        try:
+            h.mark_reset(self.wall())
+        except Exception:
+            self._hist_failed("the run's reset mark")
+
+    def _hist_end(self, now, snap=None, closing=False):
+        """The run followed ends (idempotent: nothing once ended). Its stop reason: its own (snap, or a new snapshot of
+        the run followed), when it is no longer running; APP_CLOSED (stopped_by_user) when the map or the shell closes
+        while it runs (closing); else unknown."""
+        h = self.history
+        if h is None or h.open_id is None:
+            return
+        try:
+            if snap is None:
+                snap = _run_status(self._loop)
+            reason, status = None, None
+            if snap is not None and getattr(snap, "running", None) is False:
+                r = getattr(snap, "stopped_reason", None)
+                reason = r if isinstance(r, str) and r.strip() else None
+            elif closing:
+                reason, status = SH.APP_CLOSED, SH.STOPPED_BY_USER
+            h.end(reason, self._hist_figures(now), snap, now=now, wall=self.wall(), status=status)
+        except Exception:
+            self._hist_failed("the run's end")
+
+    def _hist_figures(self, now):
+        try:
+            return self.stats.snapshot(now)
+        except Exception:
+            return None                           # the history records the figures as unknown
+
     def _sync(self, now):
         """Follow the open map and its farm session."""
         c = self.ctx.controller
@@ -355,6 +470,7 @@ class Dashboard:
             if self.stats is not None and self.farming:
                 self.stats.stop(now)
                 self._log_stats(now, "stopped")
+                self._hist_end(now, closing=True)  # (normally ended already by map_closed: then nothing)
             self.controller, self._loop, self.farming, self._fed, self._pushed = c, None, False, None, None
             self._log_at = None
             self.stats = self.factory(_vitals(c)) if c is not None else None
@@ -369,12 +485,15 @@ class Dashboard:
         if running and (not self.farming or loop is not self._loop):
             if self.farming:                      # a new run replaced the one the session followed: its last figures
                 self._log_stats(now, "ended, a new run started")
+                self._hist_end(now)               # the replaced run's own stop reason (before the figures restart)
             self.stats.start(now, _count(snap))   # the new run's count: the session counts its bursts from it
             self.farming, self._loop, self._fed, self._log_at = True, loop, None, now + LOG_S
+            self._hist_begin(now, loop, snap)
         elif not running and self.farming:        # the run's final count, when this snapshot is of that run
             self.stats.stop(now, _count(snap) if loop is self._loop else None)
             self.farming, self._log_at = False, None
             self._log_stats(now, "stopped")
+            self._hist_end(now, snap if loop is self._loop else None)
 
     def _feed(self):
         v = _vitals(self.controller)
@@ -423,6 +542,7 @@ class Dashboard:
         if self.farming:
             self.stats.start(now, _attacks(self._loop))   # bursts before the Reset are not this session's
             self._fed = None
+            self._hist_reset()                            # the run's figures from now on: since the Reset
             detail = "new session started"
         else:
             self.stats.reset()
@@ -476,8 +596,8 @@ def _qt_ticker(callback):
 COMMANDS = ("state", "reset", "readiness", "resources")
 
 
-def handlers(ctx, ticker=None, clock=time.monotonic, factory=None, wall=time.time, sampler=None):
+def handlers(ctx, ticker=None, clock=time.monotonic, factory=None, wall=time.time, sampler=None, history=None):
     """The dash.* commands for CommandBridge.extend (one Dashboard per shell; handler.__self__ is the Dashboard). The
     Dashboard's timer starts here."""
-    d = Dashboard(ctx, ticker, clock, factory, wall, sampler)
+    d = Dashboard(ctx, ticker, clock, factory, wall, sampler, history)
     return {f"dash.{n}": getattr(d, f"dash_{n}") for n in COMMANDS}
