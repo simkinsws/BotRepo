@@ -86,6 +86,7 @@ GATE_FRAME_WAIT_S = 1.0         # start gate: the longest wait for a NEW frame; 
 NATIVE_CHECK_S = 1.0            # the native path's state is re-read this often (a recoverable fallback mid-run)
 TEARDOWN_WAIT_S = 5.0           # stop() waits this long for a teardown running on the run thread (R-B8 join <= 3 s)
 _REGISTER = object()            # decide(): register the frame's minimap here (the default)
+_FAILED = object()              # _end: a step of the stop that raised (run-stop fix, 0.1.6)
 
 # Evidence caps (text only). Measured on the V3 lab sessions (batch_20261206-092130, 300 s each): session.jsonl about
 # 1.8 MB, rb8_log.jsonl about 0.2 MB, R-B8 metrics.jsonl about 0.6 MB, summary.json about 12 KB - so a 2,400 s session
@@ -321,6 +322,20 @@ def _clip(text, limit):
     if len(b) <= limit:
         return text
     return b[:max(0, limit - 3)].decode("utf-8", "ignore") + "..."
+
+
+def _unclaimed(text, failed):
+    """Run-stop fix (0.1.6): the stop reason after a step of the run's stop raised. Every release claim is removed
+    (input._ANY_CLAIM, the claim wording the stuck-key audit defined: the stop never claims a release it did not
+    evidence) and a short plain note names the failed steps' exception types. Part A's pending-key note (release_note)
+    stays last and unchanged, so push_text / release_note still read it."""
+    from ..farm.input import _ANY_CLAIM, release_note
+    t = str(text or "")
+    tail = release_note(t) or ""
+    head = _ANY_CLAIM.sub("", t[:len(t) - len(tail)]).strip().rstrip(":,;- ").strip()
+    note = "stop step failed: " + ", ".join(dict.fromkeys(type(e).__name__ for e in failed))
+    head = f"{head} - {note}" if head else note
+    return f"{head} - {tail}" if tail else head
 
 
 class _EventsLog(logging.Handler):
@@ -1014,30 +1029,52 @@ class SmartPatrolRun:
         flag; after every key is released the stop reason names any key whose release may not have reached the game,
         with the remedy, instead of "all keys released" (input.stop_text: unchanged when nothing is pending), and the
         pending keys are kept for the summary (unconfirmed_at_stop). Review m-2: the call that ends the run ALWAYS
-        detaches events.log and sets the teardown event at its end (outer finally), whatever raised before."""
+        detaches events.log and sets the teardown event at its end (outer finally), whatever raised before.
+        Run-stop fix (0.1.6, owner 2026-12-13): EVERY step runs even when an earlier one raised - the watchdog's stop
+        (the second release) always follows the session's stop, and the status always ends not running with a reason.
+        Each failure is logged once; the reason then claims no release and names the failed steps (_unclaimed). When
+        NEITHER release step returned normally, the engine's release_all runs once more, inside the stop (key-ups for the
+        keys it still holds; nothing held, nothing sent). The FIRST failure still reaches the caller, after every step and
+        the outer finally. Without a failure: the same calls in the same order as before."""
         from ..farm.input import pending_report, stop_accepting, stop_text
         stop_accepting(self.engine)
-        owner = False
+        owner, failed = False, []
+
+        def step(name, fn, *args):
+            """one step of the stop: fn(*args), or _FAILED when it raised (logged once, kept in `failed`)."""
+            try:
+                return fn(*args)
+            except Exception as e:
+                log.exception("smart patrol run stop: %s failed", name)
+                failed.append(e)
+                return _FAILED
         try:
             with self._tick_lock:
                 if self._ended:
                     return
                 self._ended = owner = True
                 self._stop_ev.set()
+                released = False                        # the session's stop returned normally (its release_all ran)
                 if self.session is not None:
-                    if self._slog is not None:
-                        self._slog.final()              # the session log's end row is always written
-                    self.session.stop(why)              # keeps the session's own first reason; releases every key
-                    why = self.session.stopped or why
-                if self.engine is not None:
-                    self.engine.stop_watchdog()         # also releases every held key
-                why = stop_text(why, self.engine)       # Level 0: the release claim only with nothing pending
-                self._unconfirmed = pending_report(self.engine)
+                    if self._slog is not None:          # the session log's end row is always written
+                        step("the session log's end row", self._slog.final)
+                    released = step("the session's stop", self.session.stop, why) is not _FAILED   # keeps the
+                    why = self.session.stopped or why   # session's own first reason; releases every key
+                if self.engine is not None:             # also releases every held key
+                    watchdog = step("the watchdog's stop", self.engine.stop_watchdog) is not _FAILED
+                    if not (released or watchdog):      # no release step returned normally: the same primitive once
+                        step("the key release", self.engine.release_all)       # more, still inside the stop
+                text = step("the stop text", stop_text, why, self.engine)   # Level 0: the release claim only with
+                why = why if text is _FAILED else text  # nothing pending
+                report = step("the pending-key report", pending_report, self.engine)
+                self._unconfirmed = None if report is _FAILED else report   # None: not tracked
+                if failed:
+                    why = _unclaimed(why, failed)       # never a release claim the stop did not evidence
                 with self._status_lock:
                     if self.status.running:
                         self.status.running = False; self.status.stopped_reason = why
                 if self._pause is not None:             # 0.1.6 D-3: a pause open at the stop (n-7: under this lock)
-                    self._pause_note(None, self.clock())
+                    step("the pause note", lambda: self._pause_note(None, self.clock()))
             log.info("smart patrol run stopped: %s", why)
             self._note(f"stopped: {why}", _EventsLog.STOP)      # then the stop itself (always written: its reserve)
             if own and self.notify is not None:         # the run stopped BY ITSELF: the panel's notice (farm parity)
@@ -1054,6 +1091,8 @@ class SmartPatrolRun:
             if owner:
                 self._close_events()                    # 0.1.6 D-3 (idempotent: the teardown closed it already)
                 self._done.set()
+        if failed:
+            raise failed[0]                             # the FIRST failure, after every step (the caller's contract)
 
     def _teardown(self, why):
         """Input mode, after every key was released: the profile, R-B8 stopped and joined, the R-B8 log closed, then
