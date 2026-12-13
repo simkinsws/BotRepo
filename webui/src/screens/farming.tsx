@@ -47,6 +47,7 @@ import { CAP_LABELS } from "./onboarding/model";
 import type { CapReadiness } from "./dashboard/honesty";
 import { useCapReadiness } from "./dashboard/use-readiness";
 import { EDIT_HINT, attackRow, potionRow } from "./keyboard";
+import { PatrolAreaEntry } from "./patrol-area/PatrolAreaDialog";
 import "./farming/farming.css";
 
 /* A switch's state word, from its actual (or edited) state - the reference's "Enabled" */
@@ -109,6 +110,7 @@ const TIP = {
   jump: "Attacking while jumping, where the platform leaves room.",
   attackKey: "Your basic attack key. Change it in Keyboard Mapping.",
   duration: "A run stops by itself after this time. A preset is saved at once; a custom length is saved with Set.",
+  patrolArea: "A part of the map you choose for farming. Smart Patrol does not use it yet: it patrols the whole map.",
   hp: "Drinks your HP potion when HP falls below the level. The key and the level are set in Keyboard Mapping.",
   mp: "Drinks your MP potion when MP falls below the level, while HP potions are on. The key is set in Keyboard Mapping.",
   /* round 4 NIT-7: the level's part of the (i); "until you save one" only where the box can be saved */
@@ -458,6 +460,7 @@ function FarmingBody({ d, release, sp, cs, ready, openKeyboard }: { d: any; rele
                   <ReplyNote r={draft.msg} className="farming-reply" />
                 </div>
               </div>
+              <PatrolAreaEntry map={d.values_for ?? null} label={<FieldLabel text="Patrol area" info={TIP.patrolArea} />} />
             </div>
           </section>}
           <section className="farming-panel farming-potions-panel">
