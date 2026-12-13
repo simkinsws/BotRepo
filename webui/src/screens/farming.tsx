@@ -1,10 +1,21 @@
-/* Farming: where the bot farms (edges) and how it fights. Texts follow the Qt Farming page's own rules. */
+/* Farming: where the bot farms (edges) and how it fights. Texts follow the Qt Farming page's own rules.
+   0.1.6 Farming UI (owner direction 2026-12-13): the page in the approved visual reference
+   (farming_redesign_reference/owner_reference_2026-12-11.png), in the accepted Dashboard / Keyboard Mapping style - a
+   design-system screen in its own DsScope with its own scoped stylesheet (./farming/farming.css). Presentation only:
+   every command, value, validation, save path and text is the one before; the cards regroup the same rows (Smart
+   Patrol, Potions & recovery, Combat with Basic attack and Combat skill, Emergency stop). */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { memo, useState } from "react";
-import { ArrowLeftToLine, ArrowRightToLine, Eraser, MoveHorizontal, OctagonX, Route, Save, Swords } from "lucide-react";
+import {
+  ArrowLeftToLine, ArrowRightToLine, Crosshair, Droplet, Eraser, Eye, FlaskConical, Footprints, Heart, MoveHorizontal, Route, Save,
+  Sparkles, Swords, TrainTrack, TriangleAlert, type LucideIcon,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Card, CardHeader } from "@/components/ui/card";
+import { DsScope } from "@/components/ui/ds-scope";
+import { AlertBanner } from "@/components/ui/feedback";
+import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { Section, field } from "@/components/common";
 import { ActionButton, EstopButton, ReplyNote, ResetEstopButton, useLatestMsg } from "@/components/controls";
 import { AreaBar } from "@/components/status";
 import { send } from "@/bridge/client";
@@ -21,11 +32,13 @@ import { CAP_LABELS } from "./onboarding/model";
 import type { CapReadiness } from "./dashboard/honesty";
 import { useCapReadiness } from "./dashboard/use-readiness";
 import { EDIT_HINT, attackRow, potionRow } from "./keyboard";
+import "./farming/farming.css";
 
 /* Combat values: the same settings the Qt Farming page edits (SettingsModel -> bound widgets); Save = farm.save. The
    attack key is the character's (Keyboard Mapping, spec 7.6): shown read-only as K-5 sends it. INV-79 (owner decision,
    0.1.6 C1): in customer builds the attack range is read-only "Range: automatic" - Smart Patrol's basic attack keeps its
-   built-in range, the saved value is left untouched and never sent; development builds keep the number box. */
+   built-in range, the saved value is left untouched and never sent; development builds keep the number box.
+   Farming UI: the attack key in the Keyboard Mapping key pill; the "could not be read" note keeps its warning text. */
 function CombatForm({ d, release, cs }: { d: any; release?: boolean; cs: CombatSkill | null }) {
   const atk = attackRow(d.combat.attack_key, d.combat.keys_note);
   const [range, setRange] = useState<number>(d.combat.attack_range_px);
@@ -40,17 +53,17 @@ function CombatForm({ d, release, cs }: { d: any; release?: boolean; cs: CombatS
     setMsg(await send("farm.save"));
   };
   return (
-    <div className="flex flex-col gap-2 text-[13px]">
-      <div className="flex flex-wrap items-center gap-3"><span className="w-36 text-muted">Attack key</span>
-        <span className={cn(atk.warn && "text-warning")}>{atk.text}</span><span className="text-[12px] text-faint">{EDIT_HINT}</span></div>
+    <div className="farming-rows">
+      <div className="farming-row"><span className="farming-row__label">Attack key</span>
+        <span className={atk.warn ? "text-warning" : "farming-keycap"}>{atk.text}</span><span className="farming-row__note">{EDIT_HINT}</span></div>
       {release
-        ? <div className="flex flex-wrap items-center gap-3"><span className="w-36 text-muted">Attack range</span>
-          <span>{RANGE_AUTOMATIC}</span><span className="text-[12px] text-faint">{basicRangeNote(cs)}</span></div>
-        : <label className="flex items-center gap-3"><span className="w-36 text-muted">Attack range (px)</span>
-          <input type="number" min={5} max={600} className={cn(field, "w-24")} value={range} onChange={(e) => setRange(Math.round(Number(e.target.value)))} /></label>}
-      <label className="flex items-center gap-3"><span className="w-36 text-muted">Platform tolerance (px)</span>
-        <input type="number" min={0} max={100} className={cn(field, "w-24")} value={tol} onChange={(e) => setTol(Math.round(Number(e.target.value)))} /></label>
-      <div className="flex items-center gap-2"><Button size="sm" onClick={apply}><Save />Save farm settings</Button>
+        ? <div className="farming-row"><span className="farming-row__label">Attack range</span>
+          <span className="farming-row__value">{RANGE_AUTOMATIC}</span><span className="farming-row__note">{basicRangeNote(cs)}</span></div>
+        : <label className="farming-row"><span className="farming-row__label">Attack range (px)</span>
+          <Input type="number" min={5} max={600} className="farming-number" value={range} onChange={(e) => setRange(Math.round(Number(e.target.value)))} /></label>}
+      <label className="farming-row"><span className="farming-row__label">Platform tolerance (px)</span>
+        <Input type="number" min={0} max={100} className="farming-number" value={tol} onChange={(e) => setTol(Math.round(Number(e.target.value)))} /></label>
+      <div className="farming-actions"><Button onClick={apply}><Save />Save farm settings</Button>
         <ReplyNote r={msg} /></div>
     </div>
   );
@@ -59,11 +72,12 @@ function CombatForm({ d, release, cs }: { d: any; release?: boolean; cs: CombatS
 /* 0.1.6 C1: the "Combat skill" control - a skill the app offers (an attack skill of the combat profile that is on a key
    in Keyboard Mapping), on / off, the passive level when the skill has one, and the resulting range with the source label
    the app sends. Save = combat.save; the app writes combat.json and reads it back ("Saved" only then). Nothing here makes
-   the bot press the skill: this version does not use it. Existing components only (Choice, Switch, Button, ReplyNote) and
-   the rows' existing classes. `msg`: the Save answer, held by CombatSkillSection so it outlives the form's reset.
+   the bot press the skill: this version does not use it. Existing components only (Choice, Switch, Button, ReplyNote).
+   `msg`: the Save answer, held by CombatSkillSection so it outlives the form's reset.
    0.1.6 settings: under it the jump attack switch (one, on by default) and the MP potion switch, with the app's own lines for
    the SAVED setting (what a run does with them now: "not used in this version" unless an app run may use them); ONE Save
-   sends everything (combatSaveArgs). `mpPotion`: the Smart Patrol map's potion data (its MP potion level). */
+   sends everything (combatSaveArgs). `mpPotion`: the Smart Patrol map's potion data (its MP potion level).
+   Farming UI: the rows in the page's row layout; the warning lines keep their classes. */
 function CombatSkillForm({ cs, running, msg, setMsg, mpPotion }: { cs: CombatSkill; running: boolean; msg: Reply | null; setMsg: (r: Reply) => void; mpPotion: SpPotion | null }) {
   const [skill, setSkill] = useState<string>(cs.skill && cs.choices.some((c) => c.id === cs.skill) ? cs.skill : NO_SKILL);
   const [on, setOn] = useState<boolean>(cs.enabled);
@@ -79,29 +93,29 @@ function CombatSkillForm({ cs, running, msg, setMsg, mpPotion }: { cs: CombatSki
     setMsg({ ...r, detail: saveReplyText(r.ok, r.detail) });
   };
   return (
-    <div className="flex flex-col gap-2 text-[13px]">
-      <div className="flex flex-wrap items-center gap-3"><span className="w-36 text-muted">Combat skill</span>
+    <div className="farming-rows">
+      <div className="farming-row farming-row--skill"><span className="farming-row__label">Combat skill</span>
         <Choice label="Combat skill" value={skill} options={skillOptions(cs)} disabled={running} className="w-56"
           onChange={(v) => { setSkill(v); if (v === NO_SKILL) setOn(false); }} />
         <Switch checked={!none && on} disabled={running || none} aria-label="Use the combat skill" onCheckedChange={(v) => setOn(v === true)} /></div>
-      {choice?.passive && <div className="flex flex-wrap items-center gap-3"><span className="w-36 text-muted">{choice.passive.name} level</span>
+      {choice?.passive && <div className="farming-row"><span className="farming-row__label">{choice.passive.name} level</span>
         <Choice label={`${choice.passive.name} level`} value={level == null ? LEVEL_UNSET : String(level)} options={levelOptions(choice)}
           disabled={running} className="w-28" onChange={(v) => setLevel(v === LEVEL_UNSET ? null : Number(v))} /></div>}
-      {range && <div className="flex flex-wrap items-center gap-3"><span className="w-36 text-muted">Skill range</span>
-        <span>{range.text}</span>{range.note && <span className="text-[12px] text-faint">{range.note}</span>}</div>}
-      <div className={cn("text-[12.5px]", line.warn ? "text-warning" : "text-muted")}>{line.text}</div>
+      {range && <div className="farming-row"><span className="farming-row__label">Skill range</span>
+        <span className="farming-row__value">{range.text}</span>{range.note && <span className="farming-row__note">{range.note}</span>}</div>}
+      <div className={line.warn ? "text-[12.5px] text-warning" : "farming-line"}>{line.text}</div>
       {cs.profileNote && <div className="text-[12.5px] text-warning">{cs.profileNote}</div>}
-      {cs.jumpAttacks !== null && <div className="flex flex-wrap items-center gap-3"><span className="w-36 text-muted">Jump attacks</span>
+      {cs.jumpAttacks !== null && <div className="farming-row"><span className="farming-row__label">Jump attacks</span>
         <Switch checked={jump} disabled={running} aria-label="Use jump attacks" onCheckedChange={(v) => setJump(v === true)} />
         <span>Use jump attacks</span></div>}
-      {cs.jumpAttacks !== null && cs.jumpText && <div className="text-[12.5px] text-muted">{cs.jumpText}</div>}
-      {cs.mpPotions !== null && <div className="flex flex-wrap items-center gap-3"><span className="w-36 text-muted">MP potions</span>
+      {cs.jumpAttacks !== null && cs.jumpText && <div className="farming-line">{cs.jumpText}</div>}
+      {cs.mpPotions !== null && <div className="farming-row"><span className="farming-row__label">MP potions</span>
         <Switch checked={mp} disabled={running} aria-label="Use MP potions" onCheckedChange={(v) => setMp(v === true)} />
         <span>Use MP potions</span></div>}
-      {cs.mpPotions !== null && cs.mpText && <div className="text-[12.5px] text-muted">{cs.mpText}</div>}
-      {cs.mpPotions !== null && <div className="flex flex-wrap items-center gap-3"><span className="w-36 text-muted">MP potion level</span>
-        <span>{mpLevelText(mpPotion)}</span>{mpPotion && mpPotion.mpPct != null && <span className="text-[12px] text-faint">For {mpPotion.label} (its map settings).</span>}</div>}
-      <div className="flex items-center gap-2"><Button size="sm" disabled={running} onClick={save}><Save />Save combat settings</Button>
+      {cs.mpPotions !== null && cs.mpText && <div className="farming-line">{cs.mpText}</div>}
+      {cs.mpPotions !== null && <div className="farming-row"><span className="farming-row__label">MP potion level</span>
+        <span className="farming-row__value">{mpLevelText(mpPotion)}</span>{mpPotion && mpPotion.mpPct != null && <span className="farming-row__note">For {mpPotion.label} (its map settings).</span>}</div>}
+      <div className="farming-actions"><Button variant="primary" disabled={running} onClick={save}><Save />Save combat settings</Button>
         <ReplyNote r={msg} /></div>
     </div>
   );
@@ -117,14 +131,20 @@ function CombatSkillSection({ cs, running, mpPotion }: { cs: CombatSkill; runnin
 
 /* F-13 completion: the Smart Patrol session settings (settings.set sp_*). Every change is refused while a run is active;
    the Start confirmation names what is on. MP potions are never settable here (0.1.6: their switch is in Combat). The HP potion key and level are the
-   character's (Keyboard Mapping, spec 7.6): shown read-only for the map Smart Patrol runs on. */
+   character's (Keyboard Mapping, spec 7.6): shown read-only for the map Smart Patrol runs on (Farming UI: in the
+   Potions & recovery card, PotionRows). */
 const local = (detail: string): Reply => ({ id: null, cmd: null, ok: false, detail });   // refused on the page
+
+/* Farming UI: a capability's icon in the reference (presentation only; the five names normalizeSmartPatrol keeps - any
+   other has no icon) */
+const CAP_ICONS: Record<string, LucideIcon> = {
+  sp_combat: Swords, sp_hp_potions: FlaskConical, sp_native: Eye, sp_stand_jump_grab: TrainTrack, sp_located_walk: Footprints,
+};
 
 const SmartPatrolForm = memo(function SmartPatrolForm({ s, ready }: { s: SpSettings; ready: Record<string, CapReadiness> | null }) {
   const [minutes, setMinutes] = useState<string>(String(s.minutes));
   const [length, setLength] = useState<string>(durationChoice(s.minutes, s));   // 0.1.6 D-1: a preset or Custom
   const [msg, setMsg] = useLatestMsg();
-  const potion = potionRow(s.potion);
   const off = s.running;
   const saveMinutes = async () => {
     const n = minutesValue(minutes, s);
@@ -137,29 +157,25 @@ const SmartPatrolForm = memo(function SmartPatrolForm({ s, ready }: { s: SpSetti
     setMinutes(v); setMsg(await send("settings.set", { name: "sp_minutes", value: Number(v) }));
   };
   return (
-    <div className="flex flex-col gap-2 text-[13px]">
-      {s.running && <div className="text-[12.5px] text-warning">Smart Patrol is running - stop it to change these settings.</div>}
-      {s.mapRefusal && <div className="text-[12.5px] text-warning">{s.mapRefusal}</div>}
-      <div className="flex flex-wrap items-center gap-3"><span className="w-36 text-muted">Session length</span>
+    <div className="farming-rows">
+      {s.running && <AlertBanner tone="warning" icon={TriangleAlert} role="status">Smart Patrol is running - stop it to change these settings.</AlertBanner>}
+      {s.mapRefusal && <AlertBanner tone="warning" icon={TriangleAlert} role="status">{s.mapRefusal}</AlertBanner>}
+      <div className="farming-row"><span className="farming-row__label">Session length</span>
         <Choice label="Session length" value={length} options={durationOptions(s)} disabled={off} className="w-40" onChange={chooseLength} />
-        {length === CUSTOM_MINUTES && <label className="flex items-center gap-2">
-          <input type="number" min={s.minMinutes} max={s.maxMinutes} step={1} disabled={off} aria-label="Session length in minutes"
-            className={cn(field, "w-24")} value={minutes} onChange={(e) => setMinutes(e.target.value)} />
-          <span className="text-muted">minutes</span>
-          <Button size="sm" disabled={off} onClick={saveMinutes}><Save />Set</Button></label>}</div>
-      {s.capabilities.map((c) => { const line = capabilityLine(c, ready), label = capLabel(c); return (
-        <div key={c.name} className="flex items-center gap-3">
-          <span className="w-36 text-muted">{label}</span>
+        {length === CUSTOM_MINUTES && <label className="farming-minutes">
+          <Input type="number" min={s.minMinutes} max={s.maxMinutes} step={1} disabled={off} aria-label="Session length in minutes"
+            className="farming-number" value={minutes} onChange={(e) => setMinutes(e.target.value)} />
+          <span className="farming-row__note">minutes</span>
+          <Button disabled={off} onClick={saveMinutes}><Save />Set</Button></label>}</div>
+      <hr className="farming-divider" />
+      {s.capabilities.map((c) => { const line = capabilityLine(c, ready), label = capLabel(c), Icon = CAP_ICONS[c.name]; return (
+        <div key={c.name} className="farming-cap">
+          {Icon && <Icon className="farming-cap__icon" aria-hidden="true" />}
+          <span className="farming-cap__label">{label}</span>
           <Switch checked={c.on} disabled={off || !c.approved} aria-label={label}
             onCheckedChange={async (v) => setMsg(await send("settings.set", { name: c.name, value: v === true }))} />
-          <span className={cn("text-[12px]", line.warn ? "text-warning" : "text-faint")}>{line.text}</span>
+          <span className="farming-cap__state" data-tone={line.warn ? "warn" : undefined}>{line.text}</span>
         </div>); })}
-      {s.potion && potion && <div className="flex flex-wrap items-center gap-3">
-        <span className="w-36 text-muted">HP potion key</span>
-        <span>{potion.text}</span><span className="text-[12px] text-faint">{EDIT_HINT}</span>
-        <div className="w-full text-[12px] text-faint">For {s.potion.label} ({s.potion.source}).</div>
-      </div>}
-      <div className="text-[12.5px] text-muted">{s.mp}</div>
       <ReplyNote r={msg} />
     </div>
   );
@@ -180,47 +196,93 @@ function SmartPatrolSection({ s }: { s: SpSettings }) {
   return <SmartPatrolForm s={s} ready={ready} />;
 }
 
+/* Farming UI: the HP potion key and level (read-only, the character's: Keyboard Mapping) and the app's MP potion line, the
+   rows Smart Patrol's settings showed before, in their own card (reference: Potions & Recovery) */
+function PotionRows({ s }: { s: SpSettings }) {
+  const potion = potionRow(s.potion);
+  return (
+    <div className="farming-rows">
+      {s.potion && potion && <div className="farming-potion">
+        <Heart className="farming-potion__icon" data-kind="hp" aria-hidden="true" />
+        <div className="farming-row">
+          <span className="farming-row__label">HP potion key</span>
+          <span className="farming-row__value">{potion.text}</span><span className="farming-row__note">{EDIT_HINT}</span>
+          <div className="farming-row__wide farming-row__note">For {s.potion.label} ({s.potion.source}).</div>
+        </div>
+      </div>}
+      <div className="farming-potion">
+        <Droplet className="farming-potion__icon" data-kind="mp" aria-hidden="true" />
+        <div className="farming-potion__mp">{s.mp}</div>
+      </div>
+    </div>
+  );
+}
+
 export function FarmingScreen({ d, release }: { d: any; release?: boolean }) {
   const f = (v: number | null) => (v == null ? "not set" : v.toFixed(1));
   const sp = normalizeSmartPatrol(d.smart_patrol);
   const cs = normalizeCombatSkill(d.combat_skill);
   return (
-    <div className="grid gap-3 min-[1000px]:grid-cols-2">
-      {/* F-13: the LEFT / RIGHT edges belong to the internal FarmLoop modes - not in the customer build (Smart Patrol) */}
-      {!release && <Section title="Farming area" icon={MoveHorizontal}>
-        {d.values_for && d.identity?.id && d.identity.id !== d.values_for.id &&
-          <div className="mb-2 rounded-md border border-warning/40 bg-warning/8 px-2.5 py-1.5 text-[12.5px] text-warning">
-            These values belong to {d.values_for.label}; the game now shows {d.identity.label}. Nothing is switched
-            automatically - use Change map to work on this map.</div>}
-        {d.values_for && <div className="mb-1 text-[12px] text-faint">Values for {d.values_for.label}</div>}
-        <div className="text-[15px] font-semibold">Left edge {f(d.area.left)} · Right edge {f(d.area.right)}</div>
-        <AreaBar a={d.area} />
-        <div className={cn("mt-1 text-[13px]", d.inside === true ? "text-success" : d.inside === false ? "text-warning" : "text-muted")}>{d.where}</div>
-        {d.saved_msg && <div className={cn("text-[12.5px]", d.saved ? "text-success" : "text-warning")}>{d.saved_msg}</div>}
-        {(d.area.left_y != null || d.area.right_y != null) && <div className="mt-1 text-[12px] text-faint">Platform height (minimap y): {f(d.area.left_y)} / {f(d.area.right_y)}</div>}
-        {d.identity_values && <div className="mt-2 rounded-md border border-border bg-card-2 px-2.5 py-1.5 text-[12.5px]">
-          {/* the displayed map's own values - read only, NOT the active values above */}
-          <div className="font-medium">Saved for {d.identity_values.label}: Left {f(d.identity_values.area.left)} · Right {f(d.identity_values.area.right)}</div>
-          <div className="text-[11.5px] text-faint">{d.identity_values.source} · display only - not in use until the bot is opened for this map</div></div>}
-        <div className="mt-3 flex flex-wrap gap-2">
-          <ActionButton label="Set left edge here" icon={ArrowLeftToLine} cmd="edges.set" args={{ side: "left" }} />
-          <ActionButton label="Set right edge here" icon={ArrowRightToLine} cmd="edges.set" args={{ side: "right" }} />
-          <ActionButton label="Clear edges" icon={Eraser} cmd="edges.clear" destructive ask="Remove both edges? (Not saved until Save farm settings.)" /></div>
-      </Section>}
-      {sp && <Section title="Smart Patrol" icon={Route}>
-        {/* key: a new payload after a save / map change starts the form from the app's values */}
-        <SmartPatrolSection key={`${sp.minutes}|${sp.potion?.map}|${sp.potion?.key}|${sp.potion?.pct}|${sp.running}`} s={sp} />
-      </Section>}
-      <Section title="Combat" icon={Swords}>
-        <CombatForm d={d} release={release} cs={cs} />
-        {/* fails closed: without a readable run state the control is disabled (the app refuses a save during a run too) */}
-        {cs && <div className="mt-3 border-t border-border pt-3"><CombatSkillSection cs={cs} running={sp ? sp.running : true} mpPotion={sp ? sp.potion : null} /></div>}
-      </Section>
-      <Section title="Emergency stop" icon={OctagonX}>
-        <div className={cn("mb-1 text-[15px] font-semibold", d.estop.latched ? "text-danger" : "")}>{d.estop.latched ? `ACTIVE - ${d.estop.reason}` : "Not active"}</div>
-        <div className="mb-3 text-[12.5px] text-muted">Stops farming and sends a release for every held key at once. If the game may have missed one, the status names the key to press. The F12 key does the same during a run.</div>
-        <div className="flex gap-2"><div className="flex-1">{d.estop.latched ? <ResetEstopButton small /> : <EstopButton />}</div></div>
-      </Section>
-    </div>
+    <DsScope className="farming-scope km-editor">
+      <div className="farming-page" data-cat="farm-panel">
+        {/* F-13: the LEFT / RIGHT edges belong to the internal FarmLoop modes - not in the customer build (Smart Patrol) */}
+        {!release && <Card as="section" className="farming-card">
+          <CardHeader icon={MoveHorizontal} title="Farming area" />
+          {d.values_for && d.identity?.id && d.identity.id !== d.values_for.id &&
+            <AlertBanner tone="warning" icon={TriangleAlert} role="status" className="mb-2">
+              These values belong to {d.values_for.label}; the game now shows {d.identity.label}. Nothing is switched
+              automatically - use Change map to work on this map.</AlertBanner>}
+          {d.values_for && <div className="mb-1 text-[12px] text-faint">Values for {d.values_for.label}</div>}
+          <div className="text-[15px] font-semibold">Left edge {f(d.area.left)} · Right edge {f(d.area.right)}</div>
+          <AreaBar a={d.area} />
+          <div className={cn("mt-1 text-[13px]", d.inside === true ? "text-success" : d.inside === false ? "text-warning" : "text-muted")}>{d.where}</div>
+          {d.saved_msg && <div className={cn("text-[12.5px]", d.saved ? "text-success" : "text-warning")}>{d.saved_msg}</div>}
+          {(d.area.left_y != null || d.area.right_y != null) && <div className="mt-1 text-[12px] text-faint">Platform height (minimap y): {f(d.area.left_y)} / {f(d.area.right_y)}</div>}
+          {d.identity_values && <Card variant="inset" className="mt-2 text-[12.5px]">
+            {/* the displayed map's own values - read only, NOT the active values above */}
+            <div className="font-medium">Saved for {d.identity_values.label}: Left {f(d.identity_values.area.left)} · Right {f(d.identity_values.area.right)}</div>
+            <div className="text-[11.5px] text-faint">{d.identity_values.source} · display only - not in use until the bot is opened for this map</div></Card>}
+          <div className="mt-3 flex flex-wrap gap-2">
+            <ActionButton label="Set left edge here" icon={ArrowLeftToLine} cmd="edges.set" args={{ side: "left" }} />
+            <ActionButton label="Set right edge here" icon={ArrowRightToLine} cmd="edges.set" args={{ side: "right" }} />
+            <ActionButton label="Clear edges" icon={Eraser} cmd="edges.clear" destructive ask="Remove both edges? (Not saved until Save farm settings.)" /></div>
+        </Card>}
+        <div className="farming-grid" data-patrol={sp ? undefined : "none"}>
+          {sp && <Card as="section" className="farming-card farming-card--patrol">
+            <CardHeader icon={Route} title="Smart Patrol" />
+            {/* key: a new payload after a save / map change starts the form from the app's values */}
+            <SmartPatrolSection key={`${sp.minutes}|${sp.potion?.map}|${sp.potion?.key}|${sp.potion?.pct}|${sp.running}`} s={sp} />
+          </Card>}
+          {sp && <Card as="section" className="farming-card farming-card--potions">
+            <CardHeader icon={FlaskConical} title="Potions & recovery" />
+            <PotionRows s={sp} />
+          </Card>}
+          <Card as="section" className="farming-card farming-card--combat">
+            <CardHeader icon={Swords} title="Combat" />
+            <div className="farming-subs">
+              <Card as="section" variant="inset" className="farming-sub">
+                <CardHeader level={3} icon={Crosshair} title="Basic attack" />
+                <CombatForm d={d} release={release} cs={cs} />
+              </Card>
+              {/* fails closed: without a readable run state the control is disabled (the app refuses a save during a run too) */}
+              {cs && <Card as="section" variant="inset" className="farming-sub">
+                <CardHeader level={3} icon={Sparkles} title="Combat skill" />
+                <CombatSkillSection cs={cs} running={sp ? sp.running : true} mpPotion={sp ? sp.potion : null} />
+              </Card>}
+            </div>
+          </Card>
+          <Card as="section" className="farming-card farming-card--estop">
+            <CardHeader icon={TriangleAlert} iconTone="danger" title="Emergency stop" />
+            <div className="farming-estop">
+              <div className="farming-estop__text">
+                <div className="farming-estop__state" data-latched={d.estop.latched ? "true" : undefined}>{d.estop.latched ? `ACTIVE - ${d.estop.reason}` : "Not active"}</div>
+                <div className="farming-estop__help">Stops farming and sends a release for every held key at once. If the game may have missed one, the status names the key to press. The F12 key does the same during a run.</div>
+              </div>
+              {d.estop.latched ? <ResetEstopButton big /> : <EstopButton big />}
+            </div>
+          </Card>
+        </div>
+      </div>
+    </DsScope>
   );
 }

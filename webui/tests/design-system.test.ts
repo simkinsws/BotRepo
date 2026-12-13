@@ -39,7 +39,14 @@ const APP_SHELL_CSS = ["src/styles/appShell.css"];
 // own scoped stylesheet (the owner's accent variables are its only literals, allowlisted below)
 const DASHBOARD = ["src/screens/dashboard.tsx", "src/screens/mini.tsx"];
 const DASHBOARD_CSS = ["src/screens/dashboard/dashboard.css"];
-const GUARDED_CSS = [...DS_CSS, ...SHOWCASE_CSS, ...MODULE_CSS, ...PREVIEW_CSS, ...ONBOARDING_CSS, ...UPDATE_CSS, ...APP_SHELL_CSS, ...DASHBOARD_CSS];
+// the Farming page (0.1.6 Farming UI, owner direction 2026-12-13): a design-system screen in its own DsScope with its own
+// scoped stylesheet (guarded like the Dashboard's). Its script is NOT in the script literal guard below: it keeps the
+// legacy text classes the Farming tests pin (tests/farming-combat-skill.test.ts, keyboard-mapping-wiring.test.ts: the
+// warning lines and the attack key note) and the development-only Farming area's legacy markup
+const FARMING = ["src/screens/farming.tsx"];
+const FARMING_CSS = ["src/screens/farming/farming.css"];
+const GUARDED_CSS = [...DS_CSS, ...SHOWCASE_CSS, ...MODULE_CSS, ...PREVIEW_CSS, ...ONBOARDING_CSS, ...UPDATE_CSS, ...APP_SHELL_CSS, ...DASHBOARD_CSS,
+  ...FARMING_CSS];
 const SCRIPT = /\.tsx?$/;
 const GUARDED_TS = [...walk("src/components/ui"), ...walk("src/design-system"), ...walk(MODULE), ...walk(ONBOARDING), ...walk(UPDATE), ...DASHBOARD].filter((f) => SCRIPT.test(f));
 
@@ -286,6 +293,7 @@ test("(b) every rule is scoped: .ds-* (base, components), .sc-* / .ds-* (showcas
   check(ONBOARDING_CSS, (s) => /\.ob-/.test(s));
   check(APP_SHELL_CSS, (s) => s.startsWith(".app-shell"));
   check(DASHBOARD_CSS, (s) => /^\.(?:mini-)?dashboard(?![a-z])/.test(s));
+  check(FARMING_CSS, (s) => /^\.farming(?![a-z])/.test(s));
   assert.ok(ONBOARDING_CSS.length > 0, "the onboarding stylesheet is checked");
   check(UPDATE_CSS, (s) => /\.up-/.test(s));
   assert.ok(UPDATE_CSS.length > 0, "the update card's stylesheet is checked");
@@ -317,12 +325,13 @@ test("(b) the stylesheets are imported only where allowed", () => {
   assert.deepEqual(who(/\/update\.css$/), [`${UPDATE}/view.tsx`]);
   assert.deepEqual(who(/appShell\.css$/), [APP_SHELL]);
   assert.deepEqual(who(/dashboard\/dashboard\.css$/), DASHBOARD);
+  assert.deepEqual(who(/farming\/farming\.css$/), FARMING);
   // DsScope (the only path to the stylesheets) is used by the module, the showcase, the onboarding wizard, the update
   // card, the Dashboard screens and the app shell's navigation region (checked below) only; no other ui file imports it
   const scopes = who(/(?:^|\/)ds-scope$/);
   for (const f of scopes) assert.ok(f.startsWith(`${MODULE}/`) || f.startsWith("src/design-system/showcase/") || f.startsWith(`${ONBOARDING}/`)
-    || f.startsWith(`${UPDATE}/`) || f === APP_SHELL || DASHBOARD.includes(f), `${f} imports ds-scope`);
-  for (const f of DASHBOARD) assert.ok(scopes.includes(f), `${f} renders inside a DsScope`);
+    || f.startsWith(`${UPDATE}/`) || f === APP_SHELL || DASHBOARD.includes(f) || FARMING.includes(f), `${f} imports ds-scope`);
+  for (const f of [...DASHBOARD, ...FARMING]) assert.ok(scopes.includes(f), `${f} renders inside a DsScope`);
   assert.ok(scopes.includes(`${ONBOARDING}/index.tsx`), "the wizard renders inside a DsScope");
   assert.ok(scopes.includes(`${UPDATE}/view.tsx`), "the update card renders inside a DsScope");
 });
@@ -346,7 +355,7 @@ test("(b) production files do not reference the design system (incremental adopt
   const production = [
     ...walk("src").filter((f) => !f.startsWith("src/components/ui/") && !f.startsWith("src/design-system/") && !f.startsWith(`${MODULE}/`)
       && !f.startsWith(`${ONBOARDING}/`) && !f.startsWith(`${UPDATE}/`) && f !== KM_HOST && f !== APP_SHELL && !APP_SHELL_CSS.includes(f)
-      && !DASHBOARD.includes(f) && !DASHBOARD_CSS.includes(f)),
+      && !DASHBOARD.includes(f) && !DASHBOARD_CSS.includes(f) && !FARMING.includes(f) && !FARMING_CSS.includes(f)),
     "index.html", "vite.config.ts",
   ];
   assert.ok(production.includes("src/index.css") && production.some((f) => f.startsWith("src/screens/")));
