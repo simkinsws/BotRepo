@@ -1,7 +1,7 @@
-/* Test helper (not a test): the Farming page in its 0.1.6 Farming UI layout (cards: Smart Patrol, Potions & recovery,
-   Combat with Basic attack and Combat skill, Emergency stop) rendered with react-dom/server and bundled by
-   tests/design-system/render.mjs (entry "../farming-ui/cases.tsx"), on payloads shaped as msbot/ui/page_data.py and
-   msbot/combat_config.page send them (release texts). Static markup only. */
+/* Test helper (not a test): the Farming page in its 0.1.6 Farming UI layout (owner specification
+   FARMING_UI_SPEC_2026-12-13.md: Combat, Session and Potions panels, the Advanced settings accordion, the footer) rendered
+   with react-dom/server and bundled by tests/design-system/render.mjs (entry "../farming-ui/cases.tsx"), on payloads
+   shaped as msbot/ui/page_data.py and msbot/combat_config.page send them (release texts). Static markup only. */
 import "../onboarding/window-stub";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -38,6 +38,7 @@ const farming = (over: Record<string, unknown> = {}) => ({
   estop: { latched: false, reason: "" }, values_for: null, observed: null, identity: null, identity_values: null,
   smart_patrol: SP, combat_skill: SKILL, ...over,
 });
+const caps = (name: string, on: boolean) => CAPS.map((c) => (c.name === name ? { ...c, on } : c));
 const html = (n: React.ReactElement) => renderToStaticMarkup(n);
 
 export function cases(): Record<string, string> {
@@ -46,6 +47,11 @@ export function cases(): Record<string, string> {
     "customer, emergency stop active": html(<FarmingScreen d={farming({ estop: { latched: true, reason: "F12 pressed" } })} release />),
     "customer, running": html(<FarmingScreen d={farming({ smart_patrol: { ...SP, running: true } })} release />),
     "customer, no Smart Patrol settings": html(<FarmingScreen d={farming({ smart_patrol: null })} release />),
+    "customer, no combat skill settings": html(<FarmingScreen d={farming({ combat_skill: null })} release />),
+    "customer, MP potions on and HP potions off": html(<FarmingScreen d={farming({ smart_patrol: { ...SP, capabilities: caps("sp_hp_potions", false) } })} release />),
+    "customer, MP potions off and HP potions off": html(<FarmingScreen d={farming({ smart_patrol: { ...SP, capabilities: caps("sp_hp_potions", false) },
+      combat_skill: { ...SKILL, mp_potions: false } })} release />),
+    "customer, custom session length": html(<FarmingScreen d={farming({ smart_patrol: { ...SP, minutes: 255 } })} release />),
     "development": html(<FarmingScreen d={farming()} release={false} />),
   };
 }
