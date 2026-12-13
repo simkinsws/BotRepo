@@ -162,6 +162,13 @@ class SmartPatrolConfig:
                                       # last recognition) the navigation intent is suspended and only the ORM's bounded,
                                       # marker-verified rungs may send a key (walks; 'down' only if no walk moved). Product
                                       # mode only (policy.located_allowed); the character-loss stop is unchanged
+    explore_unseen: bool = False      # INV-80 (OFF by default; offline evaluation prototype, INV80_DESIGN.md): only where
+                                      # monster goals are on. The memory keeps when each platform was last in view; an
+                                      # idle bot takes, at most once per sightings.EXPLORE_GAP_S and before monster
+                                      # goals, ONE exploration trip toward the platform out of view longest (>= UNSEEN_S)
+                                      # over the same goal transitions and guards (it ends once that platform is in
+                                      # view, on a fight, or as any goal ends); the M5 progress goal picks the platform
+                                      # out of view longest instead of the nearest. No new key, transition or guard
 
 
 @dataclass(frozen=True)
@@ -393,6 +400,7 @@ class Controller:
         self._hist = deque(maxlen=48); self._sight_fid = None   # F1: bot positions of the last FARM ticks; last picture
         self._idle_since = None                            # F1: (platform, since) of the current idle stretch
         self._progress_t, self._stood = None, {}           # M5: last session progress; platform -> last tick stood on
+        self._explore_t, self.goal_note = -1e9, None       # INV-80: last exploration trip's start; (t, goal decision)
         self.jump_chain = False                            # arrived by a verified jump: a rope-less stepping stone is
                                                            # left at once (no scan - tiny pieces are where turns fall)
         self.n1_trip = False                               # N1 excursion in progress (the patrol may take N1's drops)
@@ -1000,9 +1008,15 @@ class Controller:
         return (self.cfg.monster_goals and not self.cfg.validate_transitions and self.cfg.recovery
                 and not self.cfg.movement_only)
 
+    def _explore_on(self):
+        """INV-80: exploration only where monster goals are on (its switch is OFF by default)."""
+        return self.cfg.explore_unseen and self._goals_on()
+
     def _sight(self, raw, obs, loc, now):
         """F1 sightings of this FARM tick: remember where the bot stood, and place the monsters of a NEW usable picture
-        with the bot's position at that picture's capture time (never the current one: up to ~4 px apart at Haste)."""
+        with the bot's position at that picture's capture time (never the current one: up to ~4 px apart at Haste).
+        INV-80: the platforms in view in that picture (sightings.in_view; its size: this frame's - R-B8 analyses whole
+        frames of the same client window; an unknown size (0, 0) marks nothing)."""
         p, sc = self.platform, self.farm_cfg.screen_px_per_minimap_px
         if obs.player is None or loc.x is None:
             return
@@ -1014,6 +1028,8 @@ class Controller:
         if abs(h[0] - raw.picture_t) > 0.25:
             return                                                    # no position known at that moment
         _, hp, hx, hy, px, py = h
+        if self._explore_on() and all(obs.frame_size):
+            self.sightings.saw(SG.in_view(self.world, hx, hy, px, py, *obs.frame_size, sc), raw.picture_t)
         tol = self.cfg.level_tol_px / sc
         for m in raw.monsters:
             gx, gy = hx + (m.x - px) / sc, hy + (m.feet_y - py) / sc
@@ -1052,18 +1068,26 @@ class Controller:
         """F1: on an idle tick (no target on this platform), go toward a platform with recent sightings - or continue a
         goal route already started. M5: with no monster goal plannable after SG.STALL_S without session progress, a
         PROGRESS goal (self.goal[2] 'progress'): a platform not stood on for SG.NEW_W s, over the same transitions,
-        way-back guard, feasibility check and trips rule. None: today's behaviour runs unchanged."""
+        way-back guard, feasibility check and trips rule. None: today's behaviour runs unchanged.
+        INV-80 (explore_unseen): before monster goals, at most once per SG.EXPLORE_GAP_S, an EXPLORATION goal
+        (self.goal[2] 'explore'): the platform out of view longest (>= SG.UNSEEN_S; tie: fewer transitions), over the
+        same transitions and guards; it ends once that platform was in view (its purpose), on a fight, or as every goal
+        ends. The progress goal then picks the platform out of view longest (tie: fewer transitions)."""
         en_route = self.goal is not None
         if not en_route and now - self._idle_since[1] < SG.LEAVE_AFTER_S:
             return None
         progress = en_route and self.goal[2:] == ("progress",)
-        if progress and self.last_attack_t > self.goal[1]:     # M5: fought since the route began - farm here
-            self.goal = None; self.jump_chain = False            # normally (as on arrival: no stepping-stone escape)
+        explore = en_route and self.goal[2:] == ("explore",)
+        if (progress or explore) and self.last_attack_t > self.goal[1]:   # M5: fought since the route began - farm
+            self.goal = None; self.jump_chain = False            # here normally (as on arrival: no stepping-stone escape)
+            return None
+        if explore and self.sightings.last_seen.get(self.goal[0], -1e9) > self.goal[1]:
+            self.goal = None                                     # INV-80: in view now - the normal choice resumes
             return None
         last = self._last_progress()
         seen = {q: n for q, n in self.sightings.live(now).items() if q != p}
-        if progress:
-            live = {self.goal[0]: 0}                             # a progress route needs no sightings
+        if progress or explore:
+            live = {self.goal[0]: 0}                             # a progress / exploration route needs no sightings
         elif en_route:                                           # the route in progress: not cut by the trips rule
             live = {q: n for q, n in seen.items() if q == self.goal[0]}
             if not live:
@@ -1071,26 +1095,40 @@ class Controller:
                 return None
         else:
             live = {q: n for q, n in seen.items() if not self.sightings.suppressed(q, now)}
+        unseen = {} if en_route or not self._explore_on() or now - self._explore_t < SG.EXPLORE_GAP_S else {
+            q: s for q, s in self.sightings.unseen([q for q in self.world.spans if q != p], now).items()
+            if s >= SG.UNSEEN_S and not self.sightings.suppressed(q, now)}      # INV-80: exploration candidates
         stalled = not en_route and last is not None and now - last >= SG.STALL_S
-        if not live and not stalled:
+        if not live and not stalled and not unseen:
             return None
         fwd, back = SG.edges(self, now, n1=self.n1_trip or p in self.n1_home)   # (reads `now` itself: the navigator's
         #  clock is untouched; N1's drops only where the patrol will take them)
         feasible = lambda kind, e: self._goal_feasible(kind, e, p, loc)                                # noqa: E731
-        res = SG.plan(p, live, fwd, back, feasible=feasible) if live else None
+        res = SG.plan(p, unseen, fwd, back, feasible=feasible) if unseen else None
+        explore = explore or res is not None
+        if res is None:
+            res = SG.plan(p, live, fwd, back, feasible=feasible) if live else None
         if res is None and stalled:                              # M5: nothing to fight within reach - move on
             progress = True
-            res = SG.plan(p, {q: 0 for q in self.world.spans if q != p and now - self._stood.get(q, -1e9) > SG.NEW_W
-                              and not self.sightings.suppressed(q, now)}, fwd, back, feasible=feasible)
+            new = [q for q in self.world.spans if q != p and now - self._stood.get(q, -1e9) > SG.NEW_W
+                   and not self.sightings.suppressed(q, now)]
+            age = self.sightings.unseen(new, now) if self._explore_on() else {}   # INV-80: out of view longest
+            res = SG.plan(p, {q: age.get(q, 0) for q in new}, fwd, back, feasible=feasible)
         if res is None:
             self.goal = None
             return None
         q, n = res["goal"], res["monsters"]
         if not en_route:
             self.sightings.trip(q, now)
-            self.goal = (q, now, "progress") if progress else (q, now)
+            self.goal = (q, now, "explore" if explore else "progress") if explore or progress else (q, now)
+            self._explore_t = now if explore else self._explore_t
+            self.goal_note = (now, {"kind": "explore" if explore else "progress" if progress else "monster", "to": q,
+                                    "top": [[g, round(m), t] for g, m, t in res["top"]],
+                                    "since_progress": None if last is None else round(now - last)})
         nxt, kind, e = res["first"]
-        why = (f"progress goal: platform {q} (no progress for {now - last:.0f} s, "
+        out = self.sightings.unseen([q], now).get(q, 0.0) if explore else 0.0
+        why = (f"explore goal: platform {q} (out of view {out:.0f} s, {res['transitions']} transitions) - " if explore
+               else f"progress goal: platform {q} (no progress for {now - last:.0f} s, "
                f"{res['transitions']} transitions) - " if progress else
                f"monster goal: platform {q} ({n} seen, {res['transitions']} transitions) - ")
         if kind == "rope":
