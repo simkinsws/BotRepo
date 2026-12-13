@@ -40,8 +40,8 @@ class _Tmp(unittest.TestCase):
         from msbot.smart_patrol import app_config     # the release state: no TEST_BUILD (0.1.6 settings A5; a test-build
         p = mock.patch.object(app_config, "TEST_BUILD", None, create=True)   # commit sets it - TestTestBuild patches
         p.start(); self.addCleanup(p.stop)                                   # its own value)
-        p = mock.patch.object(app_config, "APP_EXPLORE_UNSEEN_APPROVED", False)   # INV-80: the release value too (a
-        p.start(); self.addCleanup(p.stop)                                        # test-build commit sets it True)
+        # INV-80's APP_EXPLORE_UNSEEN_APPROVED keeps its committed value: True in the 0.1.6 release (owner D-a), and no
+        # longer a test-build mark (TestTestBuild.test_exploration_alone_never_marks_a_test_build)
         self.t = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.t, True)
         self.rb8 = fake_rb8_catalog(self.t / "rb8src")
         self.web = fake_web_build(self.t / "websrc")
@@ -889,27 +889,32 @@ class TestTestBuild(_Tmp):
         from msbot.smart_patrol import app_config
         return mock.patch.object(app_config, "APP_EXPLORE_UNSEEN_APPROVED", value)
 
-    def test_the_exploration_flip_alone_marks_a_test_build(self):
-        """INV-80 re-check MINOR-B: APP_EXPLORE_UNSEEN_APPROVED True without TEST_BUILD still refuses every installer,
-        distributable or --check of one (exit 11) and marks the portable build; TEST_BUILD's own text wins."""
+    def test_exploration_alone_never_marks_a_test_build(self):
+        """0.1.6 release (owner D-a, 2026-12-13): exploration (INV-80) is ON in the release, so the INV-80 re-check
+        MINOR-B rule (725fcbd: APP_EXPLORE_UNSEEN_APPROVED True alone marked a TEST BUILD) is withdrawn.
+        APP_EXPLORE_UNSEEN_APPROVED True without TEST_BUILD (the committed release state) builds an installer with no
+        marker; TEST_BUILD's own rule is unchanged: set, it refuses every installer, distributable or --check of one
+        (exit 11) with exploration on or off."""
         from msbot.smart_patrol import app_config
-        self.assertIs(app_config.APP_EXPLORE_UNSEEN_APPROVED, False)       # the release state
-        with self.explore():
-            self.assertEqual(B.marked_test_build(), B.EXPLORE_MARK)
-            with self.marked():
-                self.assertEqual(B.marked_test_build(), self.TB)
+        self.assertIs(app_config.APP_EXPLORE_UNSEEN_APPROVED, True)        # the 0.1.6 release state
+        self.assertFalse(hasattr(B, "EXPLORE_MARK"))                        # the withdrawn rule's text is gone
+        for value in (True, False, 1, "on", None):
+            with self.subTest(explore=value), self.explore(value):
+                self.assertIsNone(B.marked_test_build())
+                with self.marked():
+                    self.assertEqual(B.marked_test_build(), self.TB)
+        with self.explore(True):
+            rc, text, run, find = self.build([], iscc=True)                 # an installer build of the release checkout
+            self.assertEqual(rc, 0, text); find.assert_called_once_with()
+            self.assertEqual(self.markers(), []); self.assertNotIn("TEST BUILD", text)
+            rc, text, run, find = self.build(["--no-installer"])
+            self.assertEqual(rc, 0, text); self.assertEqual(self.markers(), [])
             for argv in ([], ["--check"], ["--distributable"]):
-                with self.subTest(argv=argv):
+                with self.subTest(argv=argv), self.marked():              # TEST_BUILD set: still refused
                     rc, text, run, find = self.build(argv, iscc=True, f08="decided, ref", maps="decided, ref")
                     self.assertEqual(rc, 11, text)
-                    self.assertIn(B.TEST_BUILD_REFUSAL.format(what=B.EXPLORE_MARK), text)
-                    self.assertEqual(run.calls, []); find.assert_not_called(); self.assertFalse(self.out.exists())
-            rc, text, run, find = self.build(["--no-installer"])
-        self.assertEqual(rc, 0, text); self.assert_no_setup(run, find)
-        self.assertEqual(len(self.markers()), 3)
-        for other in (1, "on", None):                                       # only the exact True marks it
-            with self.explore(other):
-                self.assertIsNone(B.marked_test_build())
+                    self.assertIn(B.TEST_BUILD_REFUSAL.format(what=self.TB), text)
+                    self.assertEqual(run.calls, []); find.assert_not_called()
 
     def test_every_installer_distributable_or_check_of_one_is_refused_and_nothing_runs(self):
         decided = "decided, 2026-12-12, ref"

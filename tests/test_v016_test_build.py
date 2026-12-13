@@ -1,5 +1,8 @@
-"""0.1.6 combat TEST BUILD ONLY (owner decision 2026-12-12) - this module belongs to the test-build commit on
-ms/v1-016-testbuild and is never merged into a release.
+"""0.1.6 combat: written for the TEST BUILD (owner decision 2026-12-12, ms/v1-016-testbuild). Since the owner's D-a
+(2026-12-13) the 0.1.6 RELEASE carries the same capabilities: the three live constants True and the app's run
+authorization naming exactly the three, with TEST_BUILD None - so there is no TEST BUILD note, feature text or Start
+line, and release_build builds an installer again (TestReleaseState pins that state). The rest of this module is
+unchanged in meaning: what the test builds validated is what the release does.
 
 The owner validates the combat skill, MP potions and jump attacks through the app's NORMAL flow (Farming settings ->
 Connect -> Start) in an isolated test build. The test build switches the three live constants on and lets the APP's run
@@ -9,10 +12,11 @@ switches are then the only enable, fail closed:
   - MP potions: the MP potion switch on (combat.json "mp_potions"), HP potions on, exactly one MP potion on a key;
   - jump attacks: the kinds saved (combat.json "jump_attack"), combat on, every key in the session and guard lists.
 Every safety mechanism is unchanged, and the lab session tool's authorization is untouched: it still refuses all
-three (no lab grant names them). TEST_BUILD is the FIRST line of the Start confirmation (FarmPanel.sp_confirm_text, in
-capitals, above the "Combat skill: ON", "MP potions: ON" and "Jump attacks: ON" lines of what the run will use), the
-FIRST note of every Resolved (logged at the run's start) and its own field in as_features (summary.json). release_build
-refuses every installer and distributable build of this checkout (tests/test_release_build.TestTestBuild).
+three (no lab grant names them). In a test build only, TEST_BUILD is the FIRST line of the Start confirmation
+(FarmPanel.sp_confirm_text, in capitals, above the "Combat skill: ON", "MP potions: ON" and "Jump attacks: ON" lines of
+what the run will use), the FIRST note of every Resolved (logged at the run's start) and its own field in as_features
+(summary.json), and release_build refuses every installer and distributable build of that checkout
+(tests/test_release_build.TestTestBuild).
 Fake keyboards only: no real key, no game, no grant."""
 import re
 import sys
@@ -41,35 +45,45 @@ CAPS = ("skill", "mp_potions", "jump_attack")
 # part of the spec resolve() gives
 SHIPPED = replace(SPEC, close_px=60.0)
 
-class TestConstants(unittest.TestCase):
-    def test_the_three_live_constants_and_the_marker(self):
+class TestReleaseState(unittest.TestCase):
+    """0.1.6 release (owner D-a, 2026-12-13): the REAL state of this checkout, nothing patched."""
+
+    def test_the_release_state(self):
+        from msbot import version
+        self.assertIsNone(AC.TEST_BUILD)                                # a release checkout: no TEST BUILD
         self.assertIs(SKILL.SKILL_ATTACK_LIVE_APPROVED, True)
         self.assertIs(SKILL.MP_POTION_LIVE_APPROVED, True)
         self.assertIs(JA.JUMP_ATTACK_LIVE_APPROVED, True)
-        self.assertEqual(AC.TEST_BUILD, TB)
-
-    def test_the_apps_authorization_names_exactly_the_three(self):
-        for cap in CAPS:
-            self.assertEqual(AC.c2_authorize(cap), (True, f"0.1.6 combat test build: {cap} as set on the Farming page"))
-        for cap in ("combat", "potions", "native", "Skill", "mp", "jump_attacks", "", None, 3):
+        self.assertEqual(AC.APP_C2_CAPABILITIES, CAPS)
+        self.assertIs(AC.TEST_BUILD_CAPABILITIES, AC.APP_C2_CAPABILITIES)
+        for cap in CAPS:                                                # the app grants exactly the three ...
+            self.assertEqual(AC.c2_authorize(cap), (True, f"0.1.6: {cap} as set on the Farming page"))
+        for cap in ("combat", "potions", "native", "Skill", "MP_POTIONS", "mp", "jump_attacks", " skill", "", None, 3,
+                    ("skill",)):                                        # ... and refuses every other name
             with self.subTest(cap=cap):
                 ok, why = AC.c2_authorize(cap)
-                self.assertIs(ok, False); self.assertTrue(why)
+                self.assertIs(ok, False); self.assertIn("no run authorization names", why)
         self.assertEqual((AC.skill_live(), AC.mp_live(), AC.jump_live()), (True, True, True))
+        self.assertIs(AC.APP_EXPLORE_UNSEEN_APPROVED, True)
+        self.assertEqual(AC.EXPLORE_NOTE, "exploration of platforms out of view (INV-80): on")
+        self.assertEqual(version.VERSION, "0.1.6")
 
-    def test_this_checkout_builds_no_installer(self):
-        """release_build in the REAL state of this checkout (nothing patched): every installer, distributable or
-        --check of one is refused before anything runs (tests/test_release_build.TestTestBuild: the portable marker)."""
+    def test_this_checkout_is_not_a_test_build_and_the_test_build_rule_stays(self):
+        """release_build: this checkout is no TEST BUILD (an installer may be built; tests/test_release_build covers the
+        build itself); with TEST_BUILD set, every installer, distributable or --check of one is still refused before
+        anything runs (tests/test_release_build.TestTestBuild: the portable marker)."""
         from release_build import build as B
 
         def run(*a, **kw):
             raise AssertionError("nothing may run")
-        self.assertEqual(B.marked_test_build(), TB)
-        for argv in ([], ["--check"], ["--distributable"]):
-            with self.subTest(argv=argv):
-                lines = []
-                self.assertEqual(B.main(argv, out=lines.append, run=run), 11)
-                self.assertIn(B.TEST_BUILD_REFUSAL.format(what=TB), lines)
+        self.assertIsNone(B.marked_test_build())
+        with mock.patch.object(AC, "TEST_BUILD", TB):
+            self.assertEqual(B.marked_test_build(), TB)
+            for argv in ([], ["--check"], ["--distributable"]):
+                with self.subTest(argv=argv):
+                    lines = []
+                    self.assertEqual(B.main(argv, out=lines.append, run=run), 11)
+                    self.assertIn(B.TEST_BUILD_REFUSAL.format(what=TB), lines)
 
 
 class TestResolve(_Store):
@@ -82,11 +96,11 @@ class TestResolve(_Store):
         self.assertEqual(r.skill, SHIPPED)
         self.assertEqual((r.farm_cfg.mp_potion_key, r.jump_attack), ("end", JA.KINDS))
         self.assertTrue({"a", "end"} <= set(r.session_keys) <= set(r.release_keys), r.session_keys)
-        self.assertEqual(r.notes[0], TB)
+        self.assertNotIn(TB, r.notes)                                   # the release: no TEST BUILD note
         self.assertFalse(any(n.startswith(("MP potions off", "combat skill off", "jump attacks off")) for n in r.notes),
                          r.notes)
         f = r.as_features()
-        self.assertEqual((f["test_build"], f["notes"][0]), (TB, TB))
+        self.assertIsNone(f["test_build"]); self.assertFalse([n for n in f["notes"] if "test build" in n.lower()])
         self.assertEqual((f["mp_potions"], f["skill"]["key"], f["jump_attack"]), (True, "a", list(JA.KINDS)))
         self.assertEqual((f["skill_attack_live_approved"], f["mp_potion_live_approved"], f["jump_attack_live_approved"]),
                          (True, True, True))
@@ -110,7 +124,7 @@ class TestResolve(_Store):
                 else:
                     self.write_combat(doc)
                 r = self.resolve()
-                self.assertIsNone(r.refusal, r.refusal); self.assertEqual(r.notes[0], TB)
+                self.assertIsNone(r.refusal, r.refusal); self.assertNotIn(TB, r.notes)
                 self.assertEqual(r.skill is not None, skill, r.notes)
                 self.assertEqual("a" in r.session_keys, skill)
                 self.assertEqual(r.farm_cfg.mp_potion_key == "end" and "end" in r.session_keys, mp, r.notes)
@@ -149,22 +163,28 @@ class TestResolve(_Store):
         r = self.resolve(request=replace(AC.RunRequest(), combat=False))
         self.assertIsNone(r.skill); self.assertEqual(r.jump_attack, ()); self.assertNotIn("a", r.session_keys)
         self.assertIn("end", r.session_keys)                                            # MP potions: HP potions on
-        self.assertEqual(r.notes[0], TB)
+        self.assertNotIn(TB, r.notes)
 
 
 class TestStartConfirmation(_Store):
     """the Start confirmation of a REAL resolve() (a throwaway data folder: Lucky Seven on A, a Blue Potion on End, the
     skill, the MP potion switch and all three jump attack kinds saved; the map's attack Z and HP potion Delete)."""
 
-    def test_every_on_line_and_the_test_build_line_first(self):
+    def test_every_on_line_and_no_test_build_line(self):
+        """0.1.6 release (owner D-a): TEST_BUILD None, so no TEST BUILD line - the first line is the run's own; the
+        exploration line (INV-80, combat on) is exactly the release's."""
         from msbot.ui.farm_panel import FarmPanel
         self.write_combat(ALL_ON)
         res = self.resolve()
         self.assertIsNone(res.refusal, res.refusal)
+        self.assertIsNone(AC.TEST_BUILD)
         text = FarmPanel.sp_confirm_text(types.SimpleNamespace(_map_label=lambda mid: mid), MAP, res)
         lines = text.split("\n")
-        self.assertEqual(lines[0], "0.1.6 COMBAT TEST BUILD - NOT FOR DISTRIBUTION.")
-        self.assertEqual(lines[1], f"Smart Patrol WITH GAME INPUT on {MAP} for 5 minutes.")
+        self.assertNotIn("TEST BUILD", text.upper())
+        self.assertEqual(lines[0], f"Smart Patrol WITH GAME INPUT on {MAP} for 5 minutes.")
+        self.assertIn("Exploration of platforms out of view (INV-80): ON.", lines)
+        self.assertFalse([ln for ln in lines if ln.startswith("Exploration") and
+                          ln != "Exploration of platforms out of view (INV-80): ON."], lines)
         self.assertIn("Combat: ON - attack key 'z', monsters from R-B8 (with monster goals, rope jumps and progress "
                       "goals).", lines)
         self.assertIn("HP potions: ON - key 'delete' below 50 % HP.", lines)
@@ -202,7 +222,8 @@ class TestAppRun(_Store):
 
 
 class TestLabPathStillRefuses(_Store):
-    """The lab session tool keeps its own authorization (no lab grant names the three): unchanged by the test build."""
+    """The lab session tool keeps its own authorization (no lab grant names the three): unchanged by the test build
+    and by the 0.1.6 release (owner D-a; tests/test_smart_patrol_tool.TestGates pins the rule itself)."""
     A = types.SimpleNamespace(map=MAP, parent_pid=4242)
     BATCH = {"MSBOT_LAB_BATCH": "1"}
 

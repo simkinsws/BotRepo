@@ -551,11 +551,12 @@ class TestTripBooking(unittest.TestCase):
 
 class TestAppWiring(unittest.TestCase):
     """Owner D-1 (a): the app's Smart Patrol run takes explore_unseen only from app_config.APP_EXPLORE_UNSEEN_APPROVED
-    (False in a release; the 0.1.6 test build flips it in its own commit) AND combat - no setting, no key. The release
-    run, its notes, features and Start confirmation are unchanged; a hand-made configuration cannot switch it on."""
+    AND combat - no setting, no key. The approval was the 0.1.6 test build's only; since the owner's D-a (2026-12-13) it
+    is True in the 0.1.6 release. With it False the run, its notes, features and Start confirmation carry nothing of it;
+    a hand-made configuration cannot switch it on."""
 
     FSOE = "100040000"
-    LINE = "Exploration of platforms out of view (INV-80): ON - test build only, not validated live."
+    LINE = "Exploration of platforms out of view (INV-80): ON."
 
     def approval(self, value):
         """the INV-80 approval constant patched to `value`; None: its committed value."""
@@ -578,39 +579,46 @@ class TestAppWiring(unittest.TestCase):
         from msbot.ui.farm_panel import FarmPanel
         return FarmPanel.sp_confirm_text(SimpleNamespace(_map_label=lambda mid: "a map"), "100040000", res)
 
-    def test_a_release_never_enables_it(self):
-        if getattr(AC, "TEST_BUILD", None):
-            self.skipTest("a test build: the release state is checked on the release side")
-        self.assertIs(AC.APP_EXPLORE_UNSEEN_APPROVED, False)          # the committed release value
+    def test_without_the_approval_it_is_never_enabled(self):
+        """the approval patched False (the release state before the owner's D-a): off, no note, no feature, no Start
+        line, and a hand-made configuration is refused."""
         self.assertFalse(PROFILE.product(combat=True)[0].explore_unseen)   # every other caller: OFF
         for req in (AC.RunRequest(), replace(AC.RunRequest(), combat=False, hp_potions=False)):
-            res = self.resolve(req)
-            self.assertIs(res.explore_unseen, False)
-            self.assertNotIn(AC.EXPLORE_NOTE, res.notes)
-            f = res.as_features()
-            self.assertEqual((f["explore_unseen"], f["explore_unseen_approved"]), (False, False))
-            self.assertNotIn("Exploration", self.confirm(res))
-            run = self.prepare(res)
-            self.assertFalse(run.ctl.cfg.explore_unseen); self.assertFalse(run.ctl._explore_on())
+            with self.approval(False):                                # resolve, features and the run all read it
+                res = self.resolve(req)
+                self.assertIs(res.explore_unseen, False)
+                self.assertNotIn(AC.EXPLORE_NOTE, res.notes)
+                f = res.as_features()
+                self.assertEqual((f["explore_unseen"], f["explore_unseen_approved"]), (False, False))
+                self.assertNotIn("Exploration", self.confirm(res))
+                run = self.prepare(res)
+                self.assertFalse(run.ctl.cfg.explore_unseen); self.assertFalse(run.ctl._explore_on())
         run = AR.SmartPatrolRun(lambda: None, GC.Catalog(GC.ROOT), self.FSOE, T.FastEStop())
         eng = InputEngine(T.FakeKeyboard(), lambda: True, T.FastEStop())
-        with self.assertRaisesRegex(ValueError, r"exploration \(INV-80\) is not approved"):   # a hand-made
+        with self.approval(False), \
+                self.assertRaisesRegex(ValueError, r"exploration \(INV-80\) is not approved"):   # a hand-made
             run.prepare(AR.INPUT_MODE, engine=eng, resolved=replace(self.resolve(), explore_unseen=True),
                         rb8=RI.FakeRb8())
         self.assertIsNone(run.session)                                # nothing was built
         self.assertEqual(eng.kb.events, [])
 
-    def test_the_test_build_turns_it_on_with_combat_only(self):
-        """Build 6 candidate (owner D-1, 2026-12-13): on a TEST BUILD the committed approval is True, and a release
-        never carries it (test_a_release_never_enables_it; release_build marks such a checkout a TEST BUILD)."""
-        if not getattr(AC, "TEST_BUILD", None):
-            self.skipTest("the release side: checked by test_a_release_never_enables_it")
+    def test_the_release_turns_it_on_with_combat_only(self):
+        """0.1.6 release (owner D-a, 2026-12-13; build 6 candidate before, owner D-1): no TEST_BUILD and the committed
+        approval True, so a combat run explores, and a run without combat does not."""
+        self.assertIsNone(AC.TEST_BUILD)
         self.assertIs(AC.APP_EXPLORE_UNSEEN_APPROVED, True)
         res = self.resolve()                                          # the committed value, nothing patched
         self.assertIs(res.explore_unseen, True); self.assertIn(AC.EXPLORE_NOTE, res.notes)
+        self.assertEqual(AC.EXPLORE_NOTE, "exploration of platforms out of view (INV-80): on")
+        self.assertEqual((res.as_features()["explore_unseen"], res.as_features()["explore_unseen_approved"]),
+                         (True, True))
         self.assertIn(self.LINE, self.confirm(res).split("\n"))
+        self.assertNotIn("TEST BUILD", self.confirm(res))
+        run = self.prepare(res)
+        self.assertTrue(run.ctl.cfg.explore_unseen); self.assertTrue(run.ctl._explore_on())
         off = self.resolve(replace(AC.RunRequest(), combat=False, hp_potions=False))
-        self.assertIs(off.explore_unseen, False)                     # it still follows combat
+        self.assertIs(off.explore_unseen, False); self.assertNotIn(AC.EXPLORE_NOTE, off.notes)   # it follows combat
+        self.assertNotIn("Exploration", self.confirm(off))
 
     def test_the_approval_turns_it_on_with_combat_only(self):
         res = self.resolve(approved=True)

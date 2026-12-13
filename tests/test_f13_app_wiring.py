@@ -64,21 +64,22 @@ from tests.test_smart_patrol_app_run_input import FakeRb8  # noqa: E402
 from tests.test_ui import pump  # noqa: E402
 from tests import synthetic as S  # noqa: E402
 
-# 0.1.6 combat test build (owner 2026-12-12): its marker, or None in the release. Only the lines that pin a
-# release-only text depend on it (build-aware expected texts); release_state() gives a test the release values.
+# 0.1.6 combat test build (owner 2026-12-12): its marker, or None in a release (the 0.1.6 release since the owner's D-a,
+# 2026-12-13). Only the TEST BUILD line depends on it; texts that depend on the MP potions follow AC.mp_live() (the live
+# constant AND the app's authorization); inert_state() gives a test the inert values.
 TEST_BUILD = getattr(AC, "TEST_BUILD", None)
 
 
 @contextmanager
-def release_state():
-    """The release values of the 0.1.6 combat switches whichever build runs the test: no TEST_BUILD, the three live
-    constants False, INV-80's exploration approval False, the app's run authorization refusing every name
-    (app_config.c2_authorize in the release)."""
+def inert_state():
+    """The inert values of the 0.1.6 combat switches whichever build runs the test (the release before the owner's
+    D-a, 2026-12-13): no TEST_BUILD, the three live constants False, INV-80's exploration approval False, the app's run
+    authorization refusing every name."""
     from msbot.smart_patrol import jump_attack as JA
     from msbot.smart_patrol import skill as SKILL
     with ExitStack() as st:
         st.enter_context(mock.patch.object(AC, "TEST_BUILD", None, create=True))
-        st.enter_context(mock.patch.object(AC, "APP_EXPLORE_UNSEEN_APPROVED", False))   # INV-80: release value
+        st.enter_context(mock.patch.object(AC, "APP_EXPLORE_UNSEEN_APPROVED", False))   # INV-80: off
         for mod, name in ((SKILL, "SKILL_ATTACK_LIVE_APPROVED"), (SKILL, "MP_POTION_LIVE_APPROVED"),
                           (JA, "JUMP_ATTACK_LIVE_APPROVED")):
             st.enter_context(mock.patch.object(mod, name, False))
@@ -596,7 +597,7 @@ class TestStartChain(_Panel):
 
 
 class TestConfirmation(_Panel):
-    MP_OFF = ("MP potions: off (not authorized - outstanding V1 requirement)." if not TEST_BUILD else   # build-aware
+    MP_OFF = ("MP potions: off (not authorized - outstanding V1 requirement)." if not AC.mp_live() else  # MP live?
               "MP potions: off (they need the MP potion switch on (the Farming page), HP potions on and exactly one MP "
               "potion on a key in Keyboard Mapping).")                  # (this data folder saves no MP switch)
 
@@ -640,8 +641,9 @@ class TestConfirmation(_Panel):
         self.assertIn("Combat: off (your setting).", text); self.assertIn("HP potions: off (your setting).", text)
 
     # 0.1.6 settings review MAJOR-1: the TEST BUILD line, the jump attack line and the combat skill / jump attack off
-    # notes. In the release none of them exists, so today's confirmation is byte-identical (RELEASE_TEXT: the text of
-    # the code before MAJOR-1, with every combat setting the Farming page can save written to the data folder).
+    # notes. In the inert state (inert_state(): the release before the owner's D-a) none of them exists, so the
+    # confirmation is byte-identical (RELEASE_TEXT: the text of the code before MAJOR-1, with every combat setting the
+    # Farming page can save written to the data folder).
     RELEASE_TEXT = (
         "Smart Patrol WITH GAME INPUT on The Forest South of Ellinia (Victoria Road) (100040000) for 5 minutes.\n"
         "Movement keys: alt, down, left, right, up.\n"
@@ -666,7 +668,7 @@ class TestConfirmation(_Panel):
     def test_major1_the_release_confirmation_is_byte_identical(self):
         self.maxDiff = None
         w = self.make()
-        with release_state():                                           # the release values, in either build
+        with inert_state():                                             # the inert values, in either build
             self.started(); w.farm.stop_farm()
             self.assertEqual(self.texts[-1], self.RELEASE_TEXT)
             self.write_all_combat_settings()                            # saved, but nothing of it is live in release
@@ -679,7 +681,7 @@ class TestConfirmation(_Panel):
 
     def test_major1_the_test_build_line_and_the_jump_attack_line(self):
         w = self.make()
-        with release_state():                                           # the release values, in either build
+        with inert_state():                                             # the inert values, in either build
             self.started(); w.farm.stop_farm()
             self.check_test_build_and_jump_lines(w)
 
@@ -706,7 +708,7 @@ class TestConfirmation(_Panel):
 
     def test_major1_the_off_notes_are_named(self):
         w = self.make()
-        with release_state():                                           # only the hand-made notes below, either build
+        with inert_state():                                             # only the hand-made notes below, either build
             self.started(); w.farm.stop_farm()
             self.check_off_notes(w)
 
@@ -1385,7 +1387,7 @@ class TestPageAndBridge(_Panel):
                          ["sp_combat", "sp_hp_potions", "sp_native", "sp_stand_jump_grab", "sp_located_walk"])
         self.assertTrue(all(c["on"] and c["approved"] for c in sp["capabilities"]))
         self.assertEqual((sp["potion"]["key"], sp["potion"]["pct"], sp["potion"]["map"]), ("delete", 50.0, FSOE))
-        self.assertEqual(sp["mp_potions"], "not enabled in this build" if not TEST_BUILD else
+        self.assertEqual(sp["mp_potions"], "not enabled in this build" if not AC.mp_live() else
                          "Keyboard Mapping's MP potion key, while switched on under Potions and HP potions are on")
         self.assertFalse(sp["running"])
         b = CommandBridge(SimpleNamespace(classic=w), None, lambda r: None)

@@ -15,12 +15,16 @@ from unittest import mock
 from msbot.farm.config import FarmConfig
 from msbot.smart_patrol import app_config as AC
 from msbot.smart_patrol import assembly
+from msbot.smart_patrol import jump_attack as JA
+from msbot.smart_patrol import skill as SKILL
 from msbot.smart_patrol.executor import ExecConfig
 
-# 0.1.6 combat TEST BUILD ONLY (owner 2026-12-12): the tests marked INERT_PIN pin the inert release state (the live
-# constants False, no app authorization naming skill / mp_potions / jump_attack, their texts); skipped in the
-# test build only (tests/test_v016_test_build.py covers it).
-INERT_PIN = unittest.skipIf(getattr(AC, "TEST_BUILD", None), "test build: live constants on by design")
+# 0.1.6: the tests marked INERT_PIN pin the inert state (the live constants False, no app authorization naming skill /
+# mp_potions / jump_attack, their texts). Skipped while the live constants are on: the combat test builds and, since
+# the owner's D-a (2026-12-13), the 0.1.6 release (tests/test_v016_test_build.py covers that state).
+INERT_PIN = unittest.skipIf(SKILL.SKILL_ATTACK_LIVE_APPROVED or SKILL.MP_POTION_LIVE_APPROVED
+                            or JA.JUMP_ATTACK_LIVE_APPROVED,
+                            "0.1.6: the live constants are on (test builds; the release since owner D-a)")
 
 MAP = "100040000"
 CONSTS = [c for _, c, _ in AC.CAPABILITIES]

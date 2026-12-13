@@ -28,6 +28,8 @@ from unittest import mock
 from msbot import character_keys as CK
 from msbot import combat_config as CC
 from msbot.smart_patrol import app_config as AC
+from msbot.smart_patrol import jump_attack as JA
+from msbot.smart_patrol import skill as SKILL
 from msbot import combat_profile as P
 from msbot import readiness as RD
 from msbot.farm.config import FarmConfig
@@ -35,10 +37,12 @@ from msbot.ui import dashboard_commands as DC
 from msbot.ui import onboarding_commands as OC
 from tests import synthetic as S
 
-# 0.1.6 combat TEST BUILD ONLY (owner 2026-12-12): the tests marked INERT_PIN pin the inert release state (the live
-# constants False, no app authorization naming skill / mp_potions / jump_attack, their texts); skipped in the
-# test build only (tests/test_v016_test_build.py covers it).
-INERT_PIN = unittest.skipIf(getattr(AC, "TEST_BUILD", None), "test build: live constants on by design")
+# 0.1.6: the tests marked INERT_PIN pin the inert state (the live constants False, no app authorization naming skill /
+# mp_potions / jump_attack, their texts). Skipped while the live constants are on: the combat test builds and, since
+# the owner's D-a (2026-12-13), the 0.1.6 release (tests/test_v016_test_build.py covers that state).
+INERT_PIN = unittest.skipIf(SKILL.SKILL_ATTACK_LIVE_APPROVED or SKILL.MP_POTION_LIVE_APPROVED
+                            or JA.JUMP_ATTACK_LIVE_APPROVED,
+                            "0.1.6: the live constants are on (test builds; the release since owner D-a)")
 
 ROOT = Path(__file__).resolve().parents[1]
 LAY, CAT = CK.layout(), CK.catalog()
@@ -485,7 +489,7 @@ class TestCheckArgs(unittest.TestCase):
 class TestReadiness(_Root):
     def setUp(self):
         super().setUp()
-        if getattr(AC, "TEST_BUILD", None):         # the test build: jump attacks run (on by default), so its
+        if AC.jump_live():                          # jump attacks run (constant + app authorization), so its
             p = mock.patch.object(AC, "jump_live", return_value=False)   # jump item would join every report;
             p.start(); self.addCleanup(p.stop)        # these tests are not about it (c3 covers it)
 
@@ -610,14 +614,14 @@ class TestPage(_Root):
         self.assertEqual((p["skill"], p["enabled"], p["status"]["state"], p["range"]["text"]),
                          (LUCKY7, False, CC.OK, "about 290 px (estimate)"))
 
-    @mock.patch("msbot.smart_patrol.app_config.TEST_BUILD", None)   # the release authorization in either build
+    @mock.patch("msbot.smart_patrol.app_config.APP_C2_CAPABILITIES", ())   # no app authorization names the skill
     def test_the_skill_use_text_with_and_without_a_saved_skill(self):
         """0.1.6 Farming UI (re-check R2-M1): the page gets what an app run does with the combat skill now
         ("skill_use_text", skill_use_text) also with no saved skill, whose status is "off" with no text - so a skill
         picked but not yet saved is never shown as usable while an app run may not press it. Read only."""
         from msbot.smart_patrol import app_config as AC
         self.keys({"KeyA": LUCKY7})
-        p = CC.page(self.root, PROF, CAT, LAY.codes)                                   # nothing saved (release state)
+        p = CC.page(self.root, PROF, CAT, LAY.codes)                                   # nothing saved (not authorized)
         self.assertEqual((p["skill"], p["status"]["state"], p["status"]["text"], p["skill_use_text"]),
                          (None, CC.OFF, "", CC.NOT_USED_YET))
         CC.save(self.root, on())

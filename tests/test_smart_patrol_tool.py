@@ -67,6 +67,38 @@ class TestGates(unittest.TestCase):
         self.assertIsNone(self.gate(lambda: "YES", ok, {}, True))       # the operator's console: no list needed
         self.assertIsNone(self.gate(lambda: "YES", ok, {}, True, release_keys=None))
 
+    def test_the_016_release_leaves_the_lab_authorization_of_the_c2_c3_capabilities_unchanged(self):
+        """0.1.6 release (owner D-a, 2026-12-13; safety review): the APP's run authorization grants "skill",
+        "mp_potions" and "jump_attack" (app_config.c2_authorize), but the lab session tool's own (c2_authorized) is
+        unchanged: game input, a lab batch session (MSBOT_LAB_BATCH=1) AND a batch authorization that NAMES the
+        capability. A console, CLAUDECODE, an authorization of combat / potions / native alone or a failing check
+        never covers it. Injected batch checks only."""
+        from msbot.smart_patrol import app_config as AC
+        args = self.args(parent_pid=4242)
+        batch = {"MSBOT_LAB_BATCH": "1"}
+        no = lambda *a: self.fail("asked")                              # noqa: E731
+        today = lambda cap, *a: None if cap in ("combat", "potions", "native") else f"nothing names {cap}"  # noqa: E731
+
+        def boom(*a):
+            raise RuntimeError("x")
+        self.assertEqual(AC.APP_C2_CAPABILITIES, ("skill", "mp_potions", "jump_attack"))
+        for cap in AC.APP_C2_CAPABILITIES:
+            with self.subTest(cap=cap):
+                self.assertIs(AC.c2_authorize(cap)[0], True)            # the app grants it in the release ...
+                self.assertEqual(T.c2_authorized(cap, args, False, env=batch, batch_check=no),
+                                 (False, f"no game input for {cap!r}"))  # ... the lab tool: game input first
+                for env in ({}, {"CLAUDECODE": "1"}, {"MSBOT_LAB_BATCH": "0"}):
+                    ok, why = T.c2_authorized(cap, args, True, env=env, batch_check=no)
+                    self.assertIs(ok, False); self.assertIn(f"only a lab batch run authorization naming {cap!r}", why)
+                ok, why = T.c2_authorized(cap, args, True, env=batch, batch_check=today)
+                self.assertIs(ok, False); self.assertIn(f"no run authorization names {cap!r}", why)
+                ok, why = T.c2_authorized(cap, args, True, env=batch, batch_check=boom)
+                self.assertIs(ok, False); self.assertIn("could not be checked (RuntimeError)", why)
+                seen = []
+                self.assertEqual(T.c2_authorized(cap, args, True, env=batch, batch_check=lambda *a: seen.append(a)),
+                                 (True, None))                          # only a batch check that names it
+                self.assertEqual(seen, [(cap, "104030001", 4242)])
+
     def test_a_running_batch_sessions_authorization_ends_with_revocation(self):
         """the session re-checks batch_authorization every second while it runs (input): --revoke ends it."""
         from tools import lab_grant as G

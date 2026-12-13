@@ -79,7 +79,7 @@ class _Store(unittest.TestCase):
     def setUp(self):
         d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
         self.store = ConfigStore(d)
-        if getattr(AC, "TEST_BUILD", None):         # the test build: jump attacks run (on by default), so its
+        if AC.jump_live():                          # jump attacks run (constant + app authorization), so its
             p = mock.patch.object(AC, "jump_live", return_value=False)   # jump item would join every report;
             p.start(); self.addCleanup(p.stop)        # these tests are not about it (c3 covers it)
 

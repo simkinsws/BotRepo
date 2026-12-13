@@ -52,16 +52,19 @@ from msbot.farm.config import FarmConfig  # noqa: E402
 from msbot.observation import VitalObs  # noqa: E402
 from msbot.smart_patrol import app_config as AC  # noqa: E402
 from msbot.smart_patrol import assembly  # noqa: E402
+from msbot.smart_patrol import jump_attack as _JA  # noqa: E402
 from msbot.smart_patrol import session_keys as SK  # noqa: E402
 from msbot.smart_patrol import skill as SKILL  # noqa: E402
 from msbot.smart_patrol.controller import Controller, Intent, SmartPatrolConfig  # noqa: E402
 from msbot.smart_patrol.executor import ExecConfig, SessionLimits, SmartPatrolSession  # noqa: E402
 from msbot.smart_patrol.policy import permit, snapshot  # noqa: E402
 
-# 0.1.6 combat TEST BUILD ONLY (owner 2026-12-12): the tests marked INERT_PIN pin the inert release state (the live
-# constants False, no app authorization naming skill / mp_potions / jump_attack, their texts); skipped in the
-# test build only (tests/test_v016_test_build.py covers it).
-INERT_PIN = unittest.skipIf(getattr(AC, "TEST_BUILD", None), "test build: live constants on by design")
+# 0.1.6: the tests marked INERT_PIN pin the inert state (the live constants False, no app authorization naming skill /
+# mp_potions / jump_attack, their texts). Skipped while the live constants are on: the combat test builds and, since
+# the owner's D-a (2026-12-13), the 0.1.6 release (tests/test_v016_test_build.py covers that state).
+INERT_PIN = unittest.skipIf(SKILL.SKILL_ATTACK_LIVE_APPROVED or SKILL.MP_POTION_LIVE_APPROVED
+                            or _JA.JUMP_ATTACK_LIVE_APPROVED,
+                            "0.1.6: the live constants are on (test builds; the release since owner D-a)")
 
 LAY, CAT = CK.layout(), CK.catalog()
 LUCKY7, KEEN, BLUE = "skill_4001344", "skill_4000001", "consume_2000003"
