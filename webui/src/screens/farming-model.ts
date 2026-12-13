@@ -155,7 +155,8 @@ export function normalizeCombatSkill(raw: unknown): CombatSkill | null {
     mpPotions: typeof raw.mp_potions === "boolean" ? raw.mp_potions : null,
     mpText: mpLook || str(raw.mp_use_text),
     skillUseText: str(raw.skill_use_text),
-    mpLevel: isNum(raw.mp_potion_pct) && raw.mp_potion_pct >= MP_LEVEL_MIN && raw.mp_potion_pct <= MP_LEVEL_MAX ? raw.mp_potion_pct : null,
+    mpLevel: isNum(raw.mp_potion_pct) && Number.isInteger(raw.mp_potion_pct) && raw.mp_potion_pct >= MP_LEVEL_MIN
+      && raw.mp_potion_pct <= MP_LEVEL_MAX ? raw.mp_potion_pct : null,
     mpLevelSent: "mp_potion_pct" in raw,
   };
 }
@@ -163,13 +164,14 @@ export function normalizeCombatSkill(raw: unknown): CombatSkill | null {
 /* 0.1.6 key scope P2: the MP potion level the user typed, for combat.save. ok: false = not acceptable (a refusal on the
    page, nothing sent); value null = not sent (the app did not send the field, or none is saved and the box is left
    empty: the saved state - the map's level - stays). A saved level cannot be cleared (combat.json keeps it; the app's
-   rule): an empty box then is not acceptable. The range is the app's own (combat_config.mp_pct_ok, FarmConfig.validate). */
+   rule): an empty box then is not acceptable. The range is the app's own (combat_config.mp_pct_ok, FarmConfig.validate);
+   round 4 N-i: whole numbers only, like Keyboard Mapping's HP level (combat_config.mp_pct_ok refuses any other). */
 export const MP_LEVEL_MIN = 1, MP_LEVEL_MAX = 95;
-export const MP_LEVEL_REFUSED = `Enter an MP potion level from ${MP_LEVEL_MIN} to ${MP_LEVEL_MAX} %.`;
+export const MP_LEVEL_REFUSED = `Enter an MP potion level from ${MP_LEVEL_MIN} to ${MP_LEVEL_MAX} %, a whole number.`;
 export function mpLevelArg(cs: CombatSkill, text: string): { ok: true; value: number | null } | { ok: false } {
   if (!cs.mpLevelSent) return { ok: true, value: null };
   if (!text.trim()) return cs.mpLevel == null ? { ok: true, value: null } : { ok: false };
-  const n = potionPct(text);
+  const n = /^\s*\d+\s*$/.test(text) ? potionPct(text) : null;
   return n == null ? { ok: false } : { ok: true, value: n };
 }
 /* the box's text of the saved level ("" when none is saved) */
@@ -253,8 +255,10 @@ export function skillLine(cs: CombatSkill): SkillLine {
 
 /* INV-79 (owner decision): in customer builds the basic attack's range is automatic (the bot's built-in value). */
 export const RANGE_AUTOMATIC = "Range: automatic";
+/* round 4 m7: the unit in words, not "px" (text only; the Settings page's row below is another workstream's) */
 export function basicRangeNote(cs: CombatSkill | null): string {
-  return cs?.basic ? `The basic attack uses ${cs.basic.value} px.` : "The basic attack uses the bot's built-in range.";
+  return cs?.basic ? `The basic attack is used on monsters within ${cs.basic.value} pixels.`
+    : "The basic attack uses the bot's built-in range.";
 }
 /* The same on the Settings page (one row): the basic attack's range as the app sends it (settings "basic_range_px"). */
 export function automaticRangeText(px: unknown): string {

@@ -610,6 +610,11 @@
 .farming-scope .ds-input.farming-number:hover:not(:disabled) {
   border-color: var(--farm-select-hover-border);
 }
+/* a value the page refuses: the design system's invalid border (components.css .ds-input[aria-invalid]), kept over the
+   select surface's own border and its hover */
+.farming-scope .ds-input.farming-number[aria-invalid="true"]:not(:disabled) {
+  border-color: var(--ds-danger);
+}
 .farming-minutes-row {
   display: inline-flex;
   flex-wrap: wrap;

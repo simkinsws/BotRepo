@@ -90,7 +90,8 @@ test("Advanced settings: collapsed by default, one button that controls its regi
   assert.deepEqual(headings(region, "h3"), ["Smart Patrol", "Basic attack"]);
   // the three advanced switches (the reference's "recognition, ropes & ladders") and the basic attack's values with their Save
   assert.equal(count(region, /role="switch"/g), 3);
-  assert.match(text(region), /Attack range Range: automatic The basic attack uses 70 px\. Platform tolerance \(px\) Save farm settings/);
+  // round 4 m7: the unit in words, not "px"
+  assert.match(text(region), /Attack range Range: automatic The basic attack is used on monsters within 70 pixels\. Platform tolerance \(pixels\) Save farm settings/);
   // the main grid's columns, equal heights
   const css = src("../src/screens/farming/farming.css");
   assert.match(css, /\.farming-advanced-body \{\s*display: grid;\s*grid-template-columns: minmax\(0, 0\.92fr\) minmax\(0, 1\.08fr\);\s*gap: 20px;\s*align-items: stretch;/);
@@ -195,7 +196,9 @@ test("the Combat panel: its switch in the header, the skill rows, jump attacks, 
   // the skill (with the app's line, a real condition here), its on / off switch on its own row, then the level, range and jumps
   assert.match(text(combat), /Combat skill None Lucky Seven - key A Lucky Seven on key A is saved\. .*Use the combat skill Not enabled in this build Keen Eyes level .*Skill range about 290 px \(estimate\) Jump attacks Not enabled in this build Attack while jumping where the platform leaves room\. /);
   assert.match(combat, /<span class="farming-keycap">L Ctrl<\/span>/);
-  assert.match(text(combat), /Attack key L Ctrl The basic attack key saved in Keyboard Mapping\. /);
+  // round 4 R3-m2: neutral words, true before and after the first Keyboard Mapping save
+  assert.match(text(combat), /Attack key L Ctrl Your basic attack key\. Set in Keyboard Mapping\. /);
+  for (const [k, x] of Object.entries(c)) assert.doesNotMatch(text(x), /attack key saved in Keyboard Mapping/, k);
   // the visible switch words are gone (M4): the switch's name is its aria-label
   assert.doesNotMatch(text(h), /Use jump attacks|Use MP potions/);
   // a saved skill the build uses: one short line, the app's sentence in the (i)
@@ -215,6 +218,20 @@ test("the Combat panel: its switch in the header, the skill rows, jump attacks, 
   for (const [k, x] of Object.entries(c)) assert.doesNotMatch(x, /<a\b/, k);
 });
 
+/* round 4 R3-m3 (D-2): the line under the skill describes the SAVED skill; while the choice or its switch differs from it
+   (an interaction: pinned in the source; the renders show the saved state), it says "Not saved yet." and the (i) carries
+   no saved-state line - the app's line returns after Save (the payload reloads the form) */
+test("round 4: the skill line under an unsaved choice says so, never the saved state's line", async () => {
+  const s = src("../src/screens/farming.tsx");
+  assert.match(s, /export const SKILL_NOT_SAVED = "Not saved yet\.";/);
+  assert.match(s, /const skillDraft = skill !== first \|\| \(!none && on\) !== \(first !== NO_SKILL && cs\.enabled\);/);
+  assert.match(s, /const shown = skillDraft \? SKILL_NOT_SAVED : used \?/);
+  assert.match(s, /info=\{withApp\(TIP\.skill, !skillDraft && shown !== skillApp \? skillApp : null\)\}/);
+  assert.match(s, /className=\{line\.warn && !skillDraft \? "text-\[12\.5px\] text-warning" : "farming-setting-description"\}/);
+  // the saved state (every render): the app's line, never "Not saved yet."
+  for (const [k, x] of Object.entries(await render())) assert.doesNotMatch(text(x), /Not saved yet\./, k);
+});
+
 test("Potions: the HP row with its switch, the saved key on a keycap and its level; the MP row with its switch, key and level", async () => {
   const c = await render();
   const h = c["customer"];
@@ -228,9 +245,11 @@ test("Potions: the HP row with its switch, the saved key on a keycap and its lev
   // MP: the key from the app's own MP potion lookup (state "ok", one key), the rest of the app's line in the (i)
   const mp = between(h, "farming-potion-row farming-potion-row--mp", ADVANCED);
   assert.match(mp, /class="lucide[^"]* farming-mp-icon"/);
-  assert.match(mp, /<span class="farming-keycap">End<\/span><\/span>/);
-  // 0.1.6 key scope P2: the character's level (none saved here: the box is empty, the map's level its placeholder)
-  assert.match(text(mp), /MP potions Not enabled in this build MP potion key End MP potion level % MP This map's level \(20 %\): none saved for your character\./);
+  // round 4 R3-M2: the level box on the key's line, the HP row's pattern ("MP potion key [End] below [box] % MP")
+  assert.match(mp, /<span class="farming-potion-key"><span class="farming-help-text">MP potion key<\/span><span class="farming-keycap">End<\/span><span class="farming-value">below<\/span><input[^>]*aria-label="MP potion level \(%\)"[^>]*\/><span class="farming-value">% MP<\/span><\/span>/);
+  // 0.1.6 key scope P2: the character's level (none saved here: the box is empty; disabled in this build: no placeholder)
+  assert.match(text(mp), /MP potions Not enabled in this build MP potion key End below % MP This map's level \(20 %\): none saved for your character\./);
+  assert.doesNotMatch(text(mp), /MP potion level/);                                  // one line: no second label
   assert.doesNotMatch(text(mp), /FSoE|100040000|its map settings/);
   assert.ok(tips(mp).some((t) => t.endsWith("not enabled in this build. Blue Potion on key End.")));
   // never the same fact twice (M4): the Smart Patrol MP line only where the combat settings show no MP row
@@ -239,7 +258,7 @@ test("Potions: the HP row with its switch, the saved key on a keycap and its lev
   // not exactly one key: no keycap, the app's whole line (it names the problem)
   const several = between(c["customer, MP potion on several keys"], "farming-potion-row farming-potion-row--mp", ADVANCED);
   assert.doesNotMatch(several, /farming-keycap/);
-  assert.match(text(several), /MP potion level % MP This map's level \(20 %\): none saved for your character\. MP potions are on several keys \(End, 1\)\./);
+  assert.match(text(several), /MP potion level below % MP This map's level \(20 %\): none saved for your character\. MP potions are on several keys \(End, 1\)\./);
 });
 
 /* 0.1.6 key scope P2 (owner-approved): the MP potion level is the character's (combat.json "mp_potion_pct"), edited beside
@@ -249,22 +268,24 @@ const MP_BOX = /<input[^>]*aria-label="MP potion level \(%\)"[^>]*\/>/;
 test("P2: the MP potion level control - the character's level, the map's as the fallback, disabled where not enabled", async () => {
   const c = await render();
   const row = (k: string) => between(c[k], "farming-potion-row farming-potion-row--mp", ADVANCED);
-  // release, none saved: disabled, empty, the map's level as its placeholder, the source said
+  // release, none saved: disabled, empty, no placeholder (round 4 R3-m4: a disabled box shows none), the source said
   let box = row("customer").match(MP_BOX)![0];
-  assert.match(box, /disabled=""/); assert.match(box, /value=""/); assert.match(box, /placeholder="20"/);
-  assert.match(box, /min="1"/); assert.match(box, /max="95"/); assert.match(box, /class="ds-input farming-number"/);
+  assert.match(box, /disabled=""/); assert.match(box, /value=""/); assert.doesNotMatch(box, /placeholder=/);
+  assert.match(box, /min="1"/); assert.match(box, /max="95"/); assert.match(box, /step="1"/);       // N-i: whole numbers
+  assert.match(box, /class="ds-input farming-number"/); assert.doesNotMatch(box, /aria-invalid/);
   // release, saved: the character's level shown (kept, never changed by the page)
   box = row("customer, character MP level saved").match(MP_BOX)![0];
   assert.match(box, /disabled=""/); assert.match(box, /value="30"/); assert.doesNotMatch(box, /placeholder=/);
-  assert.match(text(row("customer, character MP level saved")), /MP potion level % MP Your character's level, the same on every map\./);
+  assert.match(text(row("customer, character MP level saved")), /MP potion key End below % MP Your character's level, the same on every map\./);
   assert.doesNotMatch(text(row("customer, character MP level saved")), /This map's level|FSoE|100040000/);
-  // the test build: editable, with its saved state
+  // the test build: editable, with its saved state; the map's level as the enabled box's placeholder
   box = row("customer, enabled in this build").match(MP_BOX)![0];
   assert.doesNotMatch(box, /disabled=""/); assert.match(box, /value=""/); assert.match(box, /placeholder="20"/);
-  assert.match(text(row("customer, enabled in this build")), /MP potions Enabled MP potion key End MP potion level % MP This map's level \(20 %\): none saved for your character\./);
+  assert.match(text(row("customer, enabled in this build")), /MP potions Enabled MP potion key End below % MP This map's level \(20 %\): none saved for your character\./);
   box = row("customer, enabled in this build, character MP level saved").match(MP_BOX)![0];
   assert.doesNotMatch(box, /disabled=""/); assert.match(box, /value="30"/);
-  assert.match(row("customer, enabled in this build, running").match(MP_BOX)![0], /disabled=""/);      // a run: no change
+  box = row("customer, enabled in this build, running").match(MP_BOX)![0];
+  assert.match(box, /disabled=""/); assert.doesNotMatch(box, /placeholder=/);                        // a run: no change
   // the map's settings not available: no placeholder guessed, the fact said
   box = row("customer, enabled in this build, map settings not available").match(MP_BOX)![0];
   assert.doesNotMatch(box, /placeholder=/);
@@ -274,9 +295,15 @@ test("P2: the MP potion level control - the character's level, the map's as the 
   const old = row("customer, an app that sends no MP level");
   assert.doesNotMatch(old, MP_BOX);
   assert.match(text(old), /MP potion key End below 20 % MP For FSoE \(100040000\) \(its map settings\)\./);
-  // the (i): where the level is set and which applies; never "the level in the map's settings"
+  // the (i): where the level is set and which applies; never "the level in the map's settings"; round 4 NIT-7: "until you
+  // save one" only where the box can be saved (never in this build's disabled box)
   assert.ok(tips(row("customer, enabled in this build")).some((t) => t.startsWith(
     "Drinks your MP potion when MP falls below the level, while HP potions are on. The key is set in Keyboard Mapping. The level is your character's, the same on every map; until you save one, the map's level applies.")));
+  for (const k of ["customer", "customer, character MP level saved"]) {
+    assert.ok(tips(row(k)).some((t) => t.startsWith("Drinks your MP potion when MP falls below the level, while HP potions are on. "
+      + "The key is set in Keyboard Mapping. A level saved for your character is used on every map; otherwise the map's level.")), k);
+    assert.ok(!tips(row(k)).some((t) => /until you save/.test(t)), k);
+  }
   for (const [k, x] of Object.entries(c)) assert.doesNotMatch(dec(x), /the level in the map's settings/, k);
   // the source: the box is part of the ONE combat save, dirty while it differs, refused on the page when not acceptable
   const s = src("../src/screens/farming.tsx");
@@ -284,7 +311,13 @@ test("P2: the MP potion level control - the character's level, the map's as the 
   assert.match(s, /\|\| !mpLevel\.ok \|\| mpLevel\.value !== cs\.mpLevel;/);
   assert.match(s, /if \(!mpLevel\.ok\) \{ setMsg\(local\(MP_LEVEL_REFUSED\)\); return; \}/);
   assert.match(s, /combatSaveArgs\(cs, skill, on, level, jump, mp, mpLevel\.value\)/);
-  assert.match(s, /disabled=\{running \|\| inert\.mp\} aria-label="MP potion level \(%\)"/);
+  assert.match(s, /const boxOff = running \|\| inert\.mp;/);
+  assert.match(s, /disabled=\{boxOff\} aria-label="MP potion level \(%\)"/);
+  assert.match(s, /placeholder=\{cs\.mpLevel == null && !boxOff \? fallback : undefined\}/);
+  // round 4 N-h: a value the page refuses marks the box itself (the design system's invalid border, over the select surface)
+  assert.match(s, /aria-invalid=\{!mpLevel\.ok \|\| undefined\}/);
+  assert.match(src("../src/screens/farming/farming.css"),
+    /\.farming-scope \.ds-input\.farming-number\[aria-invalid="true"\]:not\(:disabled\) \{\s*border-color: var\(--ds-danger\);\s*\}/);
   assert.match(s, /\$\{cs\.mpPotions\}\|\$\{cs\.mpLevel\}\|/);                    // a saved level reloads the form
 });
 

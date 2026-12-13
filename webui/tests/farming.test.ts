@@ -51,18 +51,18 @@ test("P2: the MP potion level - read as sent, the box's value checked on the pag
   assert.deepEqual([none.mpLevel, none.mpLevelSent, own.mpLevel, own.mpLevelSent], [null, true, 30, true]);
   const old = normalizeCombatSkill(CS)!;                                    // an app that does not send it
   assert.deepEqual([old.mpLevel, old.mpLevelSent], [null, false]);
-  for (const bad of [0, 96, "30", true, [30]]) assert.equal(normalizeCombatSkill({ ...CS, mp_potion_pct: bad })!.mpLevel, null, String(bad));
-  assert.equal(normalizeCombatSkill({ ...CS, mp_potion_pct: 12.5 })!.mpLevel, 12.5);
+  // round 4 N-i: whole numbers only, like Keyboard Mapping's HP level (combat_config.mp_pct_ok refuses any other)
+  for (const bad of [0, 96, 12.5, "30", true, [30]]) assert.equal(normalizeCombatSkill({ ...CS, mp_potion_pct: bad })!.mpLevel, null, String(bad));
   // the box: its saved text; a typed level 1..95 sent; none saved and left empty: nothing sent; a saved one never cleared
   assert.deepEqual([mpLevelBox(none), mpLevelBox(own)], ["", "30"]);
   assert.deepEqual(mpLevelArg(none, ""), { ok: true, value: null });
   assert.deepEqual(mpLevelArg(none, " 25 "), { ok: true, value: 25 });
   assert.deepEqual(mpLevelArg(own, "30"), { ok: true, value: 30 });
-  assert.deepEqual(mpLevelArg(own, "12.5"), { ok: true, value: 12.5 });
-  for (const t of ["", "0", "96", "-1", "x", "1e2"]) assert.deepEqual(mpLevelArg(own, t), { ok: false }, t);
-  for (const t of ["0", "96", "abc"]) assert.deepEqual(mpLevelArg(none, t), { ok: false }, t);
+  assert.deepEqual([mpLevelArg(own, "1"), mpLevelArg(own, "95")], [{ ok: true, value: 1 }, { ok: true, value: 95 }]);
+  for (const t of ["", "0", "96", "-1", "x", "1e2", "12.5", "30.0", "25."]) assert.deepEqual(mpLevelArg(own, t), { ok: false }, t);
+  for (const t of ["0", "96", "abc", "12.5"]) assert.deepEqual(mpLevelArg(none, t), { ok: false }, t);
   assert.deepEqual(mpLevelArg(old, "40"), { ok: true, value: null });         // the app sent none: never sent
-  assert.equal(MP_LEVEL_REFUSED, "Enter an MP potion level from 1 to 95 %.");
+  assert.equal(MP_LEVEL_REFUSED, "Enter an MP potion level from 1 to 95 %, a whole number.");
   // which level applies (the run's note says the same: assembly.MP_LEVEL_OWN / MP_LEVEL_MAP)
   const p = { key: "delete", pct: 50, attackKey: "ctrl", source: "character keys", map: "100040000", label: "FSoE (100040000)", mpPct: 20 };
   assert.equal(mpLevelSourceText(own, p), "Your character's level, the same on every map.");

@@ -42,7 +42,7 @@ test("render: Farming shows the attack key and the HP potion read-only, with no 
   const ok = c["farming, character keys"];
   // 0.1.6 Farming UI round 2: the Keyboard Mapping hint is the Combat panel's last line (the link, or this hint where the
   // page is rendered without the app's page change); the HP potion row no longer repeats it
-  assert.match(text(ok), /Attack key L Ctrl The basic attack key saved in Keyboard Mapping\. Edit in Keyboard Mapping \(sidebar\)/);
+  assert.match(text(ok), /Attack key L Ctrl Your basic attack key\. Set in Keyboard Mapping\. Edit in Keyboard Mapping \(sidebar\)/);
   // 0.1.6 key scope P1: the character's keys name no map
   assert.match(text(ok), /HP potion key Delete below 50 % HP Your character's key and level, used on every map\. Set in Keyboard Mapping\./);
   assert.doesNotMatch(text(ok), /For FSoE|\(character keys\)/);
@@ -152,12 +152,26 @@ test("0.1.6 key scope P1: the before-first-save banner names the map by its name
   const t = text(c["km never saved, keys from a map"]);
   assert.match(t, /These keys come from the settings of Monkey Forest I \(100040101\)\. Save to use them on every map\./);
   assert.doesNotMatch(t, /map settings 100040101/);
-  assert.match(text(c["km never saved, unchanged"]), /These keys come from defaults\./);        // no map: the label, as before
+  // round 4 N-k: no map - "the default keys" (the app's first_from_text; the page's own words for an older app's label)
+  assert.match(text(c["km never saved, unchanged"]), /These keys come from the default keys\./);
+  assert.doesNotMatch(text(c["km never saved, unchanged"]), /come from defaults/);
   // the MP potion role as the app sends it (MOCK_PAGE: not enabled in this build), the Farming switch's words
   for (const k of ["km real backend", "km never saved, keys from a map"]) {
-    assert.match(text(c[k]), /MP potion not enabled in this build/, k);
+    assert.match(text(c[k]), /MP potion Not enabled in this build/, k);
     assert.doesNotMatch(text(c[k]), /not authorized/i, k);
   }
+  // round 4 R3-m1: the status text as is (never lowercased) and its real used state - the row is marked used only for "on"
+  const K = await import("../src/features/keyboard-mapping/state/characterKeys.ts");
+  for (const st of K.MP_ROLE_STATUS) {
+    const h = dec(c[`km MP potion ${st}`]);
+    const w = K.whenUsed("mp_potion", { attack: "on", hp_potion: "on", mp_potion: st });
+    const row = h.match(/<li class="km-role km-role--static" data-used="(true|false)"><span class="km-role__label">MP potion<\/span><span class="km-role__value">([^<]*)<\/span><\/li>/);
+    assert.ok(row, st);
+    assert.deepEqual([row![1], row![2]], [String(w.used), w.text], st);
+    assert.equal(w.used, st === "on", st);
+  }
+  assert.match(text(c["km MP potion on"]), /MP potion Used while MP potions and HP potions are On/);
+  assert.match(text(c["km MP potion no_mp_key"]), /MP potion Not used now: put your MP potion on one key/);
 });
 
 test("C-7: over the app's real backend 'Import from game…' is enabled, page and wizard; a backend without Import still disables it (MAJOR-1's rule)", async () => {

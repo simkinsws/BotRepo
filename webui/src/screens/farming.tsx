@@ -69,12 +69,16 @@ export const NOT_USED = {
 export const SKILL_USED = "it uses this skill while MP allows; otherwise your Attack key.";
 /* DRAFT texts (owner approval at visual acceptance): the current build only, never the release scope */
 export const NOT_ENABLED = "Not enabled in this build";
+/* round 4 R3-m3: the line under a skill choice that differs from the saved one, until Save */
+export const SKILL_NOT_SAVED = "Not saved yet.";
+/* round 4 R3-m2: the line under the Attack key (the reviewer's neutral wording) */
+export const ATTACK_KEY_LINE = "Your basic attack key. Set in Keyboard Mapping.";
 const NOT_ENABLED_TIP = "This capability is still being tested and is not enabled in this build.";
 interface Inert { skill: boolean; jump: boolean; mp: boolean }
 function inertOf(cs: CombatSkill): Inert {
   return {
     skill: cs.skillUseText.startsWith(NOT_USED.skill) || cs.text.includes(NOT_USED.skill),
-    jump:cs.jumpAttacks !== null && cs.jumpText.startsWith(NOT_USED.jump),
+    jump: cs.jumpAttacks !== null && cs.jumpText.startsWith(NOT_USED.jump),
     mp: cs.mpPotions !== null && cs.mpText.endsWith(NOT_USED.mp),
   };
 }
@@ -106,7 +110,10 @@ const TIP = {
   attackKey: "Your basic attack key. Change it in Keyboard Mapping.",
   duration: "A run stops by itself after this time. A preset is saved at once; a custom length is saved with Set.",
   hp: "Drinks your HP potion when HP falls below the level. The key and the level are set in Keyboard Mapping.",
-  mp: "Drinks your MP potion when MP falls below the level, while HP potions are on. The key is set in Keyboard Mapping. The level is your character's, the same on every map; until you save one, the map's level applies.",
+  mp: "Drinks your MP potion when MP falls below the level, while HP potions are on. The key is set in Keyboard Mapping.",
+  /* round 4 NIT-7: the level's part of the (i); "until you save one" only where the box can be saved */
+  mpLevel: "A level saved for your character is used on every map; otherwise the map's level.",
+  mpLevelSave: "The level is your character's, the same on every map; until you save one, the map's level applies.",
   attackRange: "Set automatically for the basic attack.",
   attackRangeDev: "How close a monster must be for a basic attack, in pixels.",
   tolerance: "How far above or below your character's feet a monster may stand and still count as on your level, in pixels.",
@@ -141,8 +148,9 @@ function CombatForm({ d, release, cs, draft, dirty }: { d: any; release?: boolea
             <span className="farming-help-text">{basicRangeNote(cs)}</span></div></div>
         : <div className="farming-setting-row"><FieldLabel text="Attack range (px)" info={TIP.attackRangeDev} />
           <Input type="number" min={5} max={600} aria-label="Attack range (px)" className="farming-number" value={range} onChange={(e) => setRange(Math.round(Number(e.target.value)))} /></div>}
-      <div className="farming-setting-row"><FieldLabel text="Platform tolerance (px)" info={TIP.tolerance} />
-        <Input type="number" min={0} max={100} aria-label="Platform tolerance (px)" className="farming-number" value={tol} onChange={(e) => setTol(Math.round(Number(e.target.value)))} /></div>
+      {/* round 4 m7: the unit in words, not "px" (text only) */}
+      <div className="farming-setting-row"><FieldLabel text="Platform tolerance (pixels)" info={TIP.tolerance} />
+        <Input type="number" min={0} max={100} aria-label="Platform tolerance (pixels)" className="farming-number" value={tol} onChange={(e) => setTol(Math.round(Number(e.target.value)))} /></div>
       <div className="farming-actions"><Button onClick={apply}><Save />Save farm settings</Button>
         {dirty && <span className="farming-unsaved" role="status">Unsaved</span>}
         <ReplyNote r={msg} className="farming-reply" /></div>
@@ -215,14 +223,17 @@ function CombatSkillForm({ cs, running, msg, setMsg, mpPotion, mpRaw, layout }: 
      enabled in this build its line without the "not used" sentence (the switch says it) */
   const used = !line.warn && !!cs.skill && cs.enabled && line.text === cs.text && cs.text.endsWith(SKILL_USED);
   const skillApp = appLine(inert.skill, line.text, NOT_USED.skill);
-  const shown = used ? "Used in combat while MP allows; otherwise your Attack key." : skillApp;
+  /* round 4 R3-m3 (D-2): the app's line describes the SAVED skill; while the choice or its switch differs from it, the
+     line says so instead (the app's line returns after Save) - never a saved state that contradicts the control */
+  const skillDraft = skill !== first || (!none && on) !== (first !== NO_SKILL && cs.enabled);
+  const shown = skillDraft ? SKILL_NOT_SAVED : used ? "Used in combat while MP allows; otherwise your Attack key." : skillApp;
   const skillRows = (<>
     <div className="farming-setting-row farming-setting-row--wide">
-      <FieldLabel text="Combat skill" info={withApp(TIP.skill, shown !== skillApp ? skillApp : null)} />
+      <FieldLabel text="Combat skill" info={withApp(TIP.skill, !skillDraft && shown !== skillApp ? skillApp : null)} />
       <div className="farming-setting-control">
         <Choice label="Combat skill" value={skill} options={skillOptions(cs)} disabled={running} className="farming-select"
           onChange={(v) => { setSkill(v); if (v === NO_SKILL) setOn(false); }} /></div>
-      <div className={line.warn ? "text-[12.5px] text-warning" : "farming-setting-description"}>{shown}</div>
+      <div className={line.warn && !skillDraft ? "text-[12.5px] text-warning" : "farming-setting-description"}>{shown}</div>
       {cs.profileNote && <div className="text-[12.5px] text-warning">{cs.profileNote}</div>}
     </div>
     <div className="farming-setting-row">
@@ -252,23 +263,28 @@ function CombatSkillForm({ cs, running, msg, setMsg, mpPotion, mpRaw, layout }: 
     </div>);
   const key = mpKeyParts(mpRaw, cs.mpText);
   const mpLine = appLine(inert.mp, cs.mpText, NOT_USED.mp);
-  /* 0.1.6 key scope P2: the character's MP potion level, beside the switch's key; saved with Save combat settings. Not
-     enabled in this build (inert): the box is disabled like the switch, and its value is sent back unchanged. Until one
-     is saved the box is empty and shows the map's level (the fallback a run uses) as its placeholder. An app that sends
-     no level keeps the former read-only line (the map's level). */
+  /* 0.1.6 key scope P2: the character's MP potion level, on the key's line like the HP row ("MP potion key [1] below
+     [20] % MP", round 4 R3-M2); saved with Save combat settings. Not enabled in this build (inert) or during a run: the
+     box is disabled like the switch, shows no placeholder (R3-m4), and its value is sent back unchanged. Until one is
+     saved the enabled box is empty and shows the map's level (the fallback a run uses) as its placeholder. A value the
+     page refuses marks the box (aria-invalid, the design system's invalid border; N-h). Without a single MP potion key
+     the line opens "MP potion level". An app that sends no level keeps the former read-only line (the map's level). */
   const fallback = mpPotion && mpPotion.mpPct != null ? String(mpPotion.mpPct) : undefined;
+  const boxOff = running || inert.mp;
+  const levelBox = cs.mpLevelSent && <>
+    <span className="farming-value">below</span>
+    <Input type="number" min={MP_LEVEL_MIN} max={MP_LEVEL_MAX} step={1} disabled={boxOff} aria-label="MP potion level (%)"
+      aria-invalid={!mpLevel.ok || undefined} className="farming-number" value={mpBox}
+      placeholder={cs.mpLevel == null && !boxOff ? fallback : undefined} onChange={(e) => setMpBox(e.target.value)} />
+    <span className="farming-value">% MP</span></>;
   const mpRow = cs.mpPotions === null ? null : {
-    tip: capTip(TIP.mp, inert.mp, mpLine),
+    tip: capTip([TIP.mp, cs.mpLevelSent ? (inert.mp ? TIP.mpLevel : TIP.mpLevelSave) : ""].filter(Boolean).join(" "), inert.mp, mpLine),
     toggle: <Toggle label="Use MP potions" on={mp} disabled={running} inert={inert.mp} onChange={setMp} />,
     details: <>
       {key && <span className="farming-potion-key"><span className="farming-help-text">MP potion key</span><span className="farming-keycap">{key.key}</span>
-        {!cs.mpLevelSent && <span className="farming-value">{mpLevelText(mpPotion)}</span>}</span>}
-      {cs.mpLevelSent
-        ? <label className="farming-potion-key"><span className="farming-help-text">MP potion level</span>
-          <Input type="number" min={MP_LEVEL_MIN} max={MP_LEVEL_MAX} step="any" disabled={running || inert.mp} aria-label="MP potion level (%)"
-            className="farming-number" value={mpBox} placeholder={cs.mpLevel == null ? fallback : undefined} onChange={(e) => setMpBox(e.target.value)} />
-          <span className="farming-minutes__unit">% MP</span></label>
-        : !key && <span className="farming-potion-key"><span className="farming-help-text">MP potion level</span><span className="farming-value">{mpLevelText(mpPotion)}</span></span>}
+        {cs.mpLevelSent ? levelBox : <span className="farming-value">{mpLevelText(mpPotion)}</span>}</span>}
+      {!key && <span className="farming-potion-key"><span className="farming-help-text">MP potion level</span>
+        {cs.mpLevelSent ? levelBox : <span className="farming-value">{mpLevelText(mpPotion)}</span>}</span>}
       {cs.mpLevelSent
         ? <div className="farming-help-text">{mpLevelSourceText(cs, mpPotion)}</div>
         : mpPotion && mpPotion.mpPct != null && <div className="farming-help-text">For {mpPotion.label} (its map settings).</div>}
@@ -412,7 +428,8 @@ function FarmingBody({ d, release, sp, cs, ready, openKeyboard }: { d: any; rele
             <div className="farming-setting-row farming-setting-row--key">
               <FieldLabel text="Attack key" info={TIP.attackKey} />
               <span className={atk.warn ? "text-warning" : "farming-keycap"}>{atk.text}</span>
-              {!atk.warn && <div className="farming-setting-description">The basic attack key saved in Keyboard Mapping.</div>}
+              {/* round 4 R3-m2: true before and after the first Keyboard Mapping save (where the key comes from is not named) */}
+              {!atk.warn && <div className="farming-setting-description">{ATTACK_KEY_LINE}</div>}
             </div>
             {/* M3: the app's own page change (App.tsx); without it (a page rendered alone) the plain hint, never a dead link */}
             <div className="farming-link-row">

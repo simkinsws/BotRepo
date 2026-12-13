@@ -80,7 +80,8 @@ test("the line under the control: the app's text, the off and empty states, a wa
 
 test("INV-79: the basic attack's automatic range text", () => {
   assert.equal(RANGE_AUTOMATIC, "Range: automatic");
-  assert.equal(basicRangeNote(normalizeCombatSkill(RAW)), "The basic attack uses 70 px.");
+  // round 4 m7: the unit in words on the Farming page (the Settings page's row below is unchanged)
+  assert.equal(basicRangeNote(normalizeCombatSkill(RAW)), "The basic attack is used on monsters within 70 pixels.");
   assert.equal(basicRangeNote(null), "The basic attack uses the bot's built-in range.");
   assert.equal(automaticRangeText(70), "Range: automatic (basic attack 70 px)");
   for (const bad of [null, undefined, "70", 0, Number.NaN]) assert.equal(automaticRangeText(bad), "Range: automatic (the bot's built-in range)");
@@ -118,9 +119,10 @@ test("render: customer build - Range: automatic, no range box, the Combat skill 
   const { renderCases } = await import("./design-system/render.mjs");
   const c = (await renderCases(undefined, "../farming-combat-skill/cases.tsx")) as Record<string, string>;
   const h = c["customer, Lucky Seven on, Keen Eyes 8"], t = text(h);
-  assert.match(t, /Attack range Range: automatic The basic attack uses 70 px\./);
+  assert.match(t, /Attack range Range: automatic The basic attack is used on monsters within 70 pixels\./);
   assert.doesNotMatch(h, /Attack range \(px\)/); assert.doesNotMatch(h, /type="number" min="5" max="600"/);
-  assert.match(t, /Platform tolerance \(px\)/); assert.match(t, /Save farm settings/);
+  assert.match(t, /Platform tolerance \(pixels\)/); assert.match(t, /Save farm settings/);
+  assert.doesNotMatch(t, /Platform tolerance \(px\)|uses 70 px/);                    // round 4 m7
   assert.match(t, /Combat skill .*Lucky Seven - key A/);
   // 0.1.6 Farming UI round 2 (M6, owner correction): the release side's text ("This version does not use the combat skill
   // yet.") - the switch is shown off and disabled, "Not enabled in this build"; the saved value stays in the form
@@ -256,7 +258,8 @@ test("render: 0.1.6 settings - one jump switch, the MP switch, the app's lines a
   assert.match(t, /none saved for your character\. Blue Potion on key End\./);           // P2: the character's level
   assert.match(dec(h), /data-ds-tip="[^"]*is not enabled in this build\. Blue Potion on key End\."/);
   assert.doesNotMatch(dec(h), /data-ds-tip="[^"]*(does not use jump attacks yet|MP potions are not used in this version)/);
-  assert.match(t, /MP potion level % MP This map's level \(20 %\): none saved for your character\./);
+  // round 4 R3-M2: one line, "MP potion level below [box] % MP" (no single key: no keycap here)
+  assert.match(t, /MP potion level below % MP This map's level \(20 %\): none saved for your character\./);
   assert.doesNotMatch(t, /its map settings/);
   assert.equal((t.match(/Save combat settings/g) ?? []).length, 1); assert.doesNotMatch(t, /Save combat skill/);
   assert.equal((h.match(/role="switch"/g) ?? []).length, 1 + 1 + 1 + 1);   // Smart Patrol's, the skill's, jumps, MP
