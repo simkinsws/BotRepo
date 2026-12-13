@@ -15,9 +15,12 @@ as "stats.<name>", one "stats.exp" for the EXP figures, "stats" while there are 
   log_mode        "detailed" / "standard" (a Smart Patrol input run's run-log mode, decided at its Start), else None
   run_folder      the NAME of the run's text-evidence folder below smart_patrol_runs (never a path), else None
   map_id, map_name   the run's own map id; the name from the map-name catalog (msbot.map_names) when it has one
-  status          "running" | "completed" (ended by its time limit) | "stopped_by_user" | "stopped" (a safety or
-                  functional stop; end_reason says which) | "error" | "interrupted" (no end recorded: a crash, a
-                  forced close, the PC shutting down - set by the reader / the next start)
+  status          "running" | "completed" (ended by its time limit) | "stopped_by_user" (a Stop button) |
+                  "emergency_stop" (the user's emergency stop: F12 or an emergency-stop button) | "app_closed" (the app
+                  or its map was closed during the run) | "restarted" (a new Start replaced the run) | "stopped" (a
+                  safety or functional stop; end_reason says which) | "error" | "interrupted" (no end recorded: a
+                  crash, a forced close, the PC shutting down - set by the reader / the next start). Owner 2026-12-13
+                  (H-1 / H-2 / H-3): app close, the emergency stop and a restart each have their own status.
   end_reason      the run's own stop text, unchanged (clipped to TEXT_MAX)
   started_at, started_local, ended_at, ended_local    ISO 8601 to the second: UTC (+00:00) and the local offset
   last_seen_at    UTC: the latest moment the run was known to run (the start, each progress line, the end)
@@ -74,7 +77,9 @@ TEXT_MAX = 1000                 # a stored text (stop reason, note) is clipped t
 
 RUNNING, COMPLETED, STOPPED_BY_USER, STOPPED, ERROR, INTERRUPTED = (
     "running", "completed", "stopped_by_user", "stopped", "error", "interrupted")
-STATUSES = (RUNNING, COMPLETED, STOPPED_BY_USER, STOPPED, ERROR, INTERRUPTED)
+EMERGENCY_STOP, APP_CLOSED_STATUS, RESTARTED = "emergency_stop", "app_closed", "restarted"     # owner H-1 / H-2 / H-3
+STATUSES = (RUNNING, COMPLETED, STOPPED_BY_USER, EMERGENCY_STOP, APP_CLOSED_STATUS, RESTARTED, STOPPED, ERROR,
+            INTERRUPTED)
 EXACT, RANGE, AT_LEAST, UNKNOWN = "exact", "range", "at_least", "unknown"
 
 APP_CLOSED = "the app (or its map) was closed while the run was active"
@@ -94,6 +99,7 @@ _USER_STOP = "stopped by user"
 _ESTOP = "emergency stop: "
 _ESTOP_BY_USER = ("ui button", "hotkey (")
 _ERRORS = ("error:", "not started:")
+_RESTARTED = "restarted"         # the farm panel's stop reason when a new Start replaces a run (kept explicit, H-3)
 _STOP_FAILED = "stop step failed"
 
 
@@ -161,9 +167,11 @@ def map_name(map_id):
 
 def classify(reason):
     """The status of a run that ended with the stop text `reason` (the run's own text, unchanged): COMPLETED (its time
-    limit), STOPPED_BY_USER (a Stop button, or the emergency stop the user triggered: a button or the hotkey), ERROR (a
-    run error, a run that did not start, a stop step that failed), else STOPPED (a safety or functional stop; also a
-    missing reason)."""
+    limit), STOPPED_BY_USER (a Stop button), EMERGENCY_STOP (the emergency stop the user triggered: a button or the
+    hotkey; owner H-2: never mixed with an ordinary Stop), RESTARTED (a new Start replaced the run; H-3), ERROR (a run
+    error, a run that did not start, a stop step that failed), else STOPPED (a safety or functional stop - the
+    emergency-stop latch fired by a failed watch included, which is not the user's; also a missing reason). The app
+    being closed (APP_CLOSED_STATUS, H-1) is the host's own verdict (end(status=...)), not a stop text."""
     low = str(reason or "").strip().lower()
     if not low:
         return STOPPED
@@ -174,7 +182,9 @@ def classify(reason):
     if low.startswith(_USER_STOP):
         return STOPPED_BY_USER
     if low.startswith(_ESTOP) and any(k in low[len(_ESTOP):] for k in _ESTOP_BY_USER):
-        return STOPPED_BY_USER
+        return EMERGENCY_STOP
+    if low == _RESTARTED or low.startswith(_RESTARTED + " "):
+        return RESTARTED
     return STOPPED
 
 

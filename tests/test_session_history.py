@@ -128,9 +128,9 @@ class TestStatus(Base):
         "session time limit 300 s - Down may still be held: press it once in the game": SH.COMPLETED,
         "stopped by user (STOP FARM)": SH.STOPPED_BY_USER,
         "stopped by user": SH.STOPPED_BY_USER,
-        "emergency stop: hotkey (vk 0x7B) pressed": SH.STOPPED_BY_USER,
-        "emergency stop: React UI button": SH.STOPPED_BY_USER,
-        "emergency stop: UI button - all keys released": SH.STOPPED_BY_USER,
+        "emergency stop: hotkey (vk 0x7B) pressed": SH.EMERGENCY_STOP,          # owner H-2: not an ordinary Stop
+        "emergency stop: React UI button": SH.EMERGENCY_STOP,
+        "emergency stop: UI button - all keys released": SH.EMERGENCY_STOP,
         "emergency stop: emergency-stop watch failed: OSError": SH.STOPPED,      # not the user: a safety stop
         "LIE DETECTOR on screen - stopped; pass it by hand in the game": SH.STOPPED,
         "character lost": SH.STOPPED,
@@ -139,7 +139,7 @@ class TestStatus(Base):
         "SAFETY CHECKS DELAYED - the Lie Detector / map checks have not run yet": SH.STOPPED,
         "R-B8 native fault: session stopped": SH.STOPPED,
         "game window closed - bot STOPPED, all keys released.": SH.STOPPED,
-        "restarted": SH.STOPPED,
+        "restarted": SH.RESTARTED,                                             # owner H-3: kept explicit
         "error: RuntimeError: boom": SH.ERROR,
         "not started: ValueError: x": SH.ERROR,
         "session time limit 300 s - stop step failed: OSError": SH.ERROR,      # the stop itself failed
@@ -164,6 +164,7 @@ class TestStatus(Base):
         self.assertIn('estop.trigger("UI button")', src["msbot/ui/farm_panel.py"])
         self.assertIn('estop.trigger("React UI button")', src["msbot/ui/command_bridge.py"])
         self.assertIn('stopped by user (STOP FARM)', src["msbot/ui/farm_panel.py"])
+        self.assertIn('self.stop_farm("restarted")', src["msbot/ui/farm_panel.py"])           # H-3's stop text
 
     def test_end_takes_the_status_and_keeps_the_text(self):
         for reason, want in (("HP 20% below 30%", SH.STOPPED), ("error: OSError: x", SH.ERROR),
@@ -175,8 +176,8 @@ class TestStatus(Base):
             self.assertEqual((rec["status"], rec["end_reason"]), (want, reason))
         h = self.hist()
         h.begin(now=0.0, wall=T0)
-        h.end(SH.APP_CLOSED, now=1.0, wall=T0 + 1, status=SH.STOPPED_BY_USER)      # the host's own verdict
-        self.assertEqual(h.load()[0][-1]["status"], SH.STOPPED_BY_USER)
+        h.end(SH.APP_CLOSED, now=1.0, wall=T0 + 1, status=SH.APP_CLOSED_STATUS)    # the host's own verdict (H-1)
+        self.assertEqual(h.load()[0][-1]["status"], SH.APP_CLOSED_STATUS)
         h.begin(now=2.0, wall=T0 + 2)
         h.end(None, now=3.0, wall=T0 + 3)                                     # the reason could not be read
         rec = h.load()[0][-1]

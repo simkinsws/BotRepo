@@ -439,7 +439,7 @@ class Dashboard:
 
     def _hist_end(self, now, snap=None, closing=False):
         """The run followed ends (idempotent: nothing once ended). Its stop reason: its own (snap, or a new snapshot of
-        the run followed), when it is no longer running; APP_CLOSED (stopped_by_user) when the map or the shell closes
+        the run followed), when it is no longer running; APP_CLOSED (status app_closed) when the map or the shell closes
         while it runs (closing); else unknown."""
         h = self.history
         if h is None or h.open_id is None:
@@ -452,7 +452,7 @@ class Dashboard:
                 r = getattr(snap, "stopped_reason", None)
                 reason = r if isinstance(r, str) and r.strip() else None
             elif closing:
-                reason, status = SH.APP_CLOSED, SH.STOPPED_BY_USER
+                reason, status = SH.APP_CLOSED, SH.APP_CLOSED_STATUS       # owner H-1: its own status
             h.end(reason, self._hist_figures(now), snap, now=now, wall=self.wall(), status=status)
         except Exception:
             self._hist_failed("the run's end")

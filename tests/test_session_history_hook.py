@@ -89,14 +89,14 @@ class TestDashboardHook(DashRig):
         new.running, new.reason = False, "stopped by user (STOP FARM)"
         self.tick()
         self.assertEqual([(r["status"], r["end_reason"]) for r in SH.load(self.path)[0]],
-                         [(SH.STOPPED, "restarted"), (SH.STOPPED_BY_USER, "stopped by user (STOP FARM)")])
+                         [(SH.RESTARTED, "restarted"), (SH.STOPPED_BY_USER, "stopped by user (STOP FARM)")])
 
     def test_closing_the_map_or_the_app_during_a_run_ends_it(self):
         self.loop.running = True
         self.tick()
         self.d.map_closed()                                                  # the host, before it stops the farm
         rec, = SH.load(self.path)[0]
-        self.assertEqual((rec["status"], rec["end_reason"]), (SH.STOPPED_BY_USER, SH.APP_CLOSED))
+        self.assertEqual((rec["status"], rec["end_reason"]), (SH.APP_CLOSED_STATUS, SH.APP_CLOSED))
         self.ctx.controller = None                                           # Change map: nothing written twice
         self.tick()
         self.d.close()
@@ -117,7 +117,7 @@ class TestDashboardHook(DashRig):
         self.ctx.controller = None                                           # ... and the map closes
         self.tick()
         rec, = SH.load(self.path)[0]
-        self.assertEqual((rec["status"], rec["end_reason"]), (SH.STOPPED_BY_USER, SH.APP_CLOSED))
+        self.assertEqual((rec["status"], rec["end_reason"]), (SH.APP_CLOSED_STATUS, SH.APP_CLOSED))
         self.assertIn("stats.attack_bursts", rec["unknown"])                 # the counts: unknown, never 0
 
     def test_dash_reset_during_a_run_marks_the_figures(self):
