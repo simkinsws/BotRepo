@@ -39,9 +39,13 @@ APP_LOCATED_WALK_APPROVED = True
 TEST_BUILD = "0.1.6 combat test build - not for distribution"
 TEST_BUILD_CAPABILITIES = ("skill", "mp_potions", "jump_attack")   # the ONLY names c2_authorize grants
 
-MAX_SECONDS = 2400.0                     # P4: the longest app session (40 minutes; holds a >= 1,830 s long session)
-DEFAULT_SECONDS = 300.0                  # P4: the default length = the validated lab sessions' length
+MAX_SECONDS = 18000.0                    # 0.1.6 D-1 (owner, 2026-12-12): the longest app session, 300 minutes (was P4's
+                                         # 40-minute lab sizing). There is NO unlimited mode.
+DEFAULT_SECONDS = 300.0                  # P4: the default length = the validated lab sessions' length (D-1: kept)
 MIN_SECONDS = 60.0                       # the shortest: shorter requests are raised to it (named in the notes)
+# 0.1.6 D-1: the Farming page's duration choices in minutes (page_data sends this ONE list; the page adds "Custom", a
+# whole number of minutes from MIN_SECONDS to MAX_SECONDS). The default (5 minutes) is a custom value.
+PRESET_MINUTES = (15, 30, 60, 120, 180, 240, 300)
 # The session-wide climb-attempt cap (SessionLimits.max_climb_attempts) is a SUPERVISED TEST bound of the lab tool, not a
 # safety stop (executor.SessionLimits: "None = product behaviour"). It counted every climb, successful or not, so it
 # ended a long app run that was not stuck (RC2, 2026-12-10: 32.3 of 40 min). Owner decision 2026-12-10 (option A): app
@@ -172,6 +176,22 @@ def mp_text():
 def approved(const):
     """The value of one approval constant NOW (read at call time, so a reviewed change - or a test's patch - counts)."""
     return bool(globals()[const])
+
+
+def duration_text(seconds):
+    """0.1.6 D-1: a session length as the Start confirmation says it - "5 minutes", "1 minute", "2 h", "4 h 15 min";
+    a length that is not a whole number of minutes keeps its decimal minutes ("1.5 minutes")."""
+    try:
+        s = float(seconds)
+    except (TypeError, ValueError):
+        return str(seconds)
+    if not math.isfinite(s) or s < 0 or s % 60:
+        return f"{s / 60:g} minutes"
+    m = int(s // 60)
+    if m < 60:
+        return f"{m} minute" + ("" if m == 1 else "s")
+    h, m = divmod(m, 60)
+    return f"{h} h" + (f" {m} min" if m else "")
 
 
 def _refusals(notes):

@@ -62,6 +62,13 @@ def _int_in(lo, hi):
     return lambda v: isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi
 
 
+def _sp_minutes(v):
+    """0.1.6 D-1: a whole number of minutes in the app run's own range (msbot.smart_patrol.app_config: 1-300 minutes,
+    no unlimited mode); anything else - 0, 301, a decimal, a bool, text - is refused."""
+    from .smart_patrol.app_config import MAX_SECONDS, MIN_SECONDS
+    return _int_in(int(MIN_SECONDS // 60), int(MAX_SECONDS // 60))(v)
+
+
 # name -> (validator, default). Ranges are the existing widget ranges (FarmPanel spin boxes).
 SPEC = {
     "mode": (mode_allowed, "dry_run"),      # the start value is start_mode() (release: "smart_patrol")
@@ -77,7 +84,8 @@ SPEC = {
     # defaults ARE the validated lab configuration (B19): every capability on, 5 minutes. Switching one off is the
     # user's explicit choice and is named in the Start confirmation and the summary. The HP potion key and level live
     # in the map's settings (msbot.map_settings), the source the run reads; MP potions are never settable here.
-    "sp_minutes": (_int_in(1, 40), 5),
+    # 0.1.6 D-1: 1-300 whole minutes (app_config), the default stays 5.
+    "sp_minutes": (_sp_minutes, 5),
     "sp_combat": (_is_bool, True),
     "sp_hp_potions": (_is_bool, True),
     "sp_native": (_is_bool, True),

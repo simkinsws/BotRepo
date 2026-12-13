@@ -214,7 +214,8 @@ def validate(p):
 
 
 # ------------------------------------------------------------------ store
-OWN_APP_KEYS = ("game_client", "onboarding")    # own writers (set_app_value): msbot.client, ui.onboarding_commands
+OWN_APP_KEYS = ("game_client", "onboarding",   # own writers (set_app_value): msbot.client, ui.onboarding_commands,
+                "detailed_diagnostics")         # msbot.release.save_detailed (0.1.6 D-2)
 
 
 class ConfigStore:

@@ -12,7 +12,8 @@ import type { Reply } from "@/bridge/types";
 import { cn } from "@/lib/utils";
 import { Choice } from "@/screens/calibration/shared";
 import {
-  LEVEL_UNSET, NO_SKILL, RANGE_AUTOMATIC, basicRangeNote, capabilityLine, combatSaveArgs, levelOptions, minutesValue,
+  CUSTOM_MINUTES, LEVEL_UNSET, NO_SKILL, RANGE_AUTOMATIC, basicRangeNote, capabilityLine, combatSaveArgs, durationChoice,
+  durationOptions, levelOptions, minutesValue,
   mpLevelText, normalizeCombatSkill, normalizeSmartPatrol, rangeFor, saveReplyText, skillLine, skillOptions, type CombatSkill,
   type SpCapability, type SpPotion, type SpSettings,
 } from "./farming-model";
@@ -121,6 +122,7 @@ const local = (detail: string): Reply => ({ id: null, cmd: null, ok: false, deta
 
 const SmartPatrolForm = memo(function SmartPatrolForm({ s, ready }: { s: SpSettings; ready: Record<string, CapReadiness> | null }) {
   const [minutes, setMinutes] = useState<string>(String(s.minutes));
+  const [length, setLength] = useState<string>(durationChoice(s.minutes, s));   // 0.1.6 D-1: a preset or Custom
   const [msg, setMsg] = useLatestMsg();
   const potion = potionRow(s.potion);
   const off = s.running;
@@ -129,14 +131,22 @@ const SmartPatrolForm = memo(function SmartPatrolForm({ s, ready }: { s: SpSetti
     if (n == null) { setMsg(local(`minutes must be a whole number from ${s.minMinutes} to ${s.maxMinutes}`)); return; }
     setMsg(await send("settings.set", { name: "sp_minutes", value: n }));
   };
+  const chooseLength = async (v: string) => {         // a preset is set at once (as the switches); Custom shows the box
+    setLength(v);
+    if (v === CUSTOM_MINUTES) return;
+    setMinutes(v); setMsg(await send("settings.set", { name: "sp_minutes", value: Number(v) }));
+  };
   return (
     <div className="flex flex-col gap-2 text-[13px]">
       {s.running && <div className="text-[12.5px] text-warning">Smart Patrol is running - stop it to change these settings.</div>}
       {s.mapRefusal && <div className="text-[12.5px] text-warning">{s.mapRefusal}</div>}
-      <label className="flex items-center gap-3"><span className="w-36 text-muted">Session length (minutes)</span>
-        <input type="number" min={s.minMinutes} max={s.maxMinutes} disabled={off} className={cn(field, "w-24")} value={minutes}
-          onChange={(e) => setMinutes(e.target.value)} />
-        <Button size="sm" disabled={off} onClick={saveMinutes}><Save />Set</Button></label>
+      <div className="flex flex-wrap items-center gap-3"><span className="w-36 text-muted">Session length</span>
+        <Choice label="Session length" value={length} options={durationOptions(s)} disabled={off} className="w-40" onChange={chooseLength} />
+        {length === CUSTOM_MINUTES && <label className="flex items-center gap-2">
+          <input type="number" min={s.minMinutes} max={s.maxMinutes} step={1} disabled={off} aria-label="Session length in minutes"
+            className={cn(field, "w-24")} value={minutes} onChange={(e) => setMinutes(e.target.value)} />
+          <span className="text-muted">minutes</span>
+          <Button size="sm" disabled={off} onClick={saveMinutes}><Save />Set</Button></label>}</div>
       {s.capabilities.map((c) => { const line = capabilityLine(c, ready), label = capLabel(c); return (
         <div key={c.name} className="flex items-center gap-3">
           <span className="w-36 text-muted">{label}</span>

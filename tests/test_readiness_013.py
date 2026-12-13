@@ -899,7 +899,8 @@ class TestStartGate(_Panel):
         resolve0, room0, map0 = AC.resolve, AR.evidence_room, f.smart_patrol_map
         f.smart_patrol_map = lambda: (self.calls.append("map"), map0())[1]
         with mock.patch.object(AC, "resolve", lambda *a, **k: (self.calls.append("resolve"), resolve0(*a, **k))[1]), \
-                mock.patch.object(AR, "evidence_room", lambda root: (self.calls.append("evidence_room"), room0(root))[1]):
+                mock.patch.object(AR, "evidence_room", lambda root, **kw: (self.calls.append("evidence_room"),
+                                                                           room0(root, **kw))[1]):
             f.start_farm()
         self.assertEqual(self.warned.call_args[0][0], FEET_REFUSAL)
         self.assertEqual(self.calls, ["lab.verify", "S1", "map", "resolve", "resolve", "evidence_room"])

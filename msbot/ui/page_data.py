@@ -165,7 +165,31 @@ class PageData:
                 "profile": c.profile.name,
                 "character": self.character(),
                 "client": game_client.describe(),               # the Game client card (msbot.client)
-                "rb8": self.rb8()}
+                "rb8": self.rb8(),
+                "run_logs": self.run_logs()}                    # 0.1.6 D-2: the "Detailed run logs" switch
+
+    def run_logs(self):
+        """0.1.6 D-2, display only: the user's saved choice ("setting": true / false / null = never chosen), what the
+        NEXT Start uses by msbot.release.detailed_diagnostics ("on", "why"), the consent text the switch asks for, and
+        whether a run is going (it keeps the mode it started with). None when it cannot be read."""
+        from .. import release
+        try:
+            c = self.w.classic
+            f = c.store.root / "config.json"
+            try:
+                st = f.stat(); key = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                key = None
+            if getattr(self, "_diag_key", ()) != key:             # config.json read again only when it changed
+                self._diag_key, self._diag_setting = key, release.load_detailed(c.store)
+            setting = self._diag_setting
+            on, why = release.detailed_diagnostics(setting)
+            loop = c.farm.loop
+            return {"on": on, "why": why, "setting": setting, "consent": release.DETAILED_CONSENT,
+                    "running": bool(loop is not None and loop.snapshot().running)}
+        except Exception as e:
+            log.warning("detailed diagnostics state unreadable: %s", e)
+            return None
 
     def rb8(self):
         """R-B8 diagnostics state (lab only; None elsewhere): chosen, running, last map / status / references /
@@ -345,7 +369,8 @@ class PageData:
         return {"minutes": v.get("sp_minutes"), "capabilities": caps, "potion": potion, "potion_keys": list(POTION_KEY_NAMES),
                 "map_refusal": why, "mp_potions": AC.mp_text(),            # 0.1.6 C2: from MP_POTION_LIVE_APPROVED
                 "running": bool(loop is not None and loop.snapshot().running),
-                "max_minutes": int(AC.MAX_SECONDS // 60), "min_minutes": 1}
+                "max_minutes": int(AC.MAX_SECONDS // 60), "min_minutes": int(AC.MIN_SECONDS // 60),
+                "presets": list(AC.PRESET_MINUTES)}                # 0.1.6 D-1: the ONE preset list (app_config)
 
     def identity_values(self):
         """Step 7: the DISPLAYED map's own saved values (or its defaults) when they are not the values the bot holds -

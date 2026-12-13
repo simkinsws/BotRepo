@@ -6,7 +6,7 @@
 export interface SpCapability { name: string; label: string; on: boolean; approved: boolean }
 export interface SpPotion { key: string; pct: number; attackKey: string; source: string; map: string; label: string; mpPct: number | null }
 export interface SpSettings {
-  minutes: number; minMinutes: number; maxMinutes: number; capabilities: SpCapability[]; potion: SpPotion | null;
+  minutes: number; minMinutes: number; maxMinutes: number; presets: number[]; capabilities: SpCapability[]; potion: SpPotion | null;
   potionKeys: string[]; mapRefusal: string | null; mp: string; running: boolean;
 }
 
@@ -31,9 +31,13 @@ export function normalizeSmartPatrol(raw: unknown): SpSettings | null {
     potion = { key: p.key, pct: p.pct, attackKey: str(p.attack_key), source: str(p.source), map: p.map, label: str(p.label, p.map),
       mpPct: isNum(p.mp_pct) ? p.mp_pct : null };
   }
-  const lo = isNum(raw.min_minutes) ? raw.min_minutes : 1, hi = isNum(raw.max_minutes) ? raw.max_minutes : 40;
+  // 0.1.6 D-1: 1-300 whole minutes (app_config); the presets are the app's ONE list (app_config.PRESET_MINUTES) - only
+  // whole numbers inside the range, each once; without a list: none (the Custom box still works)
+  const lo = isNum(raw.min_minutes) ? raw.min_minutes : 1, hi = isNum(raw.max_minutes) ? raw.max_minutes : 300;
+  const presets = Array.isArray(raw.presets)
+    ? raw.presets.filter((m, i, a): m is number => isNum(m) && Number.isInteger(m) && m >= lo && m <= hi && a.indexOf(m) === i) : [];
   return {
-    minutes: raw.minutes, minMinutes: lo, maxMinutes: hi, capabilities, potion,
+    minutes: raw.minutes, minMinutes: lo, maxMinutes: hi, presets, capabilities, potion,
     potionKeys: Array.isArray(raw.potion_keys) ? raw.potion_keys.filter((k): k is string => typeof k === "string") : [],
     mapRefusal: typeof raw.map_refusal === "string" && raw.map_refusal ? raw.map_refusal : null,
     // the app's own text; anything else (missing, empty, not text) reads as not authorized - never as in use
@@ -65,6 +69,25 @@ export function minutesValue(v: string, s: Pick<SpSettings, "minMinutes" | "maxM
   if (!/^\s*\d+\s*$/.test(v)) return null;
   const n = Number(v);
   return n >= s.minMinutes && n <= s.maxMinutes ? n : null;
+}
+
+/* 0.1.6 D-1: a session length as the app's Start confirmation says it (app_config.duration_text): "5 minutes",
+   "1 minute", "2 h", "4 h 15 min". */
+export function durationText(minutes: number): string {
+  if (!Number.isInteger(minutes) || minutes < 0) return `${minutes} minutes`;
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+  const h = Math.floor(minutes / 60), m = minutes % 60;
+  return m ? `${h} h ${m} min` : `${h} h`;
+}
+
+/* The session length choice: the app's presets, then Custom (a whole number of minutes in the range, typed). The saved
+   length is its preset when it is one, otherwise Custom (the default 5 minutes is a custom value). */
+export const CUSTOM_MINUTES = "custom";
+export function durationOptions(s: Pick<SpSettings, "presets">): [string, string][] {
+  return [...s.presets.map((m): [string, string] => [String(m), durationText(m)]), [CUSTOM_MINUTES, "Custom"]];
+}
+export function durationChoice(minutes: number, s: Pick<SpSettings, "presets">): string {
+  return s.presets.includes(minutes) ? String(minutes) : CUSTOM_MINUTES;
 }
 
 /* The HP potion level the user typed (1-95 %, the bridge's own range); null = not acceptable. */

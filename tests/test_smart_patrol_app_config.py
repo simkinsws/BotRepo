@@ -56,7 +56,7 @@ class TestValidatedConfiguration(_Store):
         self.assertEqual({f.name: f.default for f in fields(AC.RunRequest)},
                          dict(combat=True, hp_potions=True, native=True, stand_jump_grab=True, located_walk=True,
                               seconds=300.0))
-        self.assertEqual((AC.DEFAULT_SECONDS, AC.MAX_SECONDS, AC.MIN_SECONDS), (300.0, 2400.0, 60.0))
+        self.assertEqual((AC.DEFAULT_SECONDS, AC.MAX_SECONDS, AC.MIN_SECONDS), (300.0, 18000.0, 60.0))   # 0.1.6 D-1
         with approvals(True):
             r = self.resolve()
         self.assertIsNone(r.refusal, r.notes)
@@ -190,8 +190,9 @@ class TestMpPotionsAndLength(_Store):
         """owner decision 2026-12-10 (option A): an app run has no session-wide climb TEST cap at any length (it ended a
         long run that was not stuck); the lab tool keeps its own (the executor.SessionLimits default)"""
         self.assertIsNone(AC.APP_CLIMB_CAP)
-        for asked, want in ((10, 60.0), (300, 300.0), (1830, 1830.0), (2400, 2400.0), (5000, 2400.0),
-                            (float("nan"), 300.0), (float("inf"), 2400.0)):
+        for asked, want in ((10, 60.0), (300, 300.0), (1830, 1830.0), (2400, 2400.0), (5000, 5000.0),   # 0.1.6 D-1:
+                            (18000, 18000.0), (20000, 18000.0), (float("nan"), 300.0),           # up to 300 min
+                            (float("inf"), 18000.0)):
             with self.subTest(asked=asked), approvals(True):
                 r = self.resolve(request=AC.RunRequest(seconds=asked))
             self.assertEqual((r.seconds, r.climb_cap), (want, None))

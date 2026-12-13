@@ -357,7 +357,8 @@ class TestStartChain(_Panel):
         resolve0, room0, map0 = AC.resolve, AR.evidence_room, w.farm.smart_patrol_map
         w.farm.smart_patrol_map = lambda: (self.calls.append("map"), map0())[1]
         with mock.patch.object(AC, "resolve", lambda *a, **k: (self.calls.append("resolve"), resolve0(*a, **k))[1]), \
-                mock.patch.object(AR, "evidence_room", lambda root: (self.calls.append("evidence_room"), room0(root))[1]):
+                mock.patch.object(AR, "evidence_room", lambda root, **kw: (self.calls.append("evidence_room"),
+                                                                           room0(root, **kw))[1]):
             run = self.started()
         # development: the early S1 stays, S1 again after begin; the map is checked again after the confirmation
         # (0.1.3 finding 6 re-check: the client setting can change while the question is open)
@@ -371,6 +372,7 @@ class TestStartChain(_Panel):
         self.assertEqual(run.map_id, FSOE); self.assertEqual(run.resolved.map_id, FSOE)
         self.assertIs(run.engine.kb, self.kbm)                         # the panel's InputEngine on the Win32Keyboard
         self.assertEqual(run.kw["log_root"], self.store.root / "smart_patrol_runs")
+        self.assertIs(run.kw["detailed"], True)                       # 0.1.6 D-2: a development checkout, no setting
         self.assertEqual(f._pin, (w.worker.source, HWND))
         guard = self.guards[-1]                                        # session keys UNION the farm keys
         self.assertEqual(set(guard.keys), set(run.resolved.session_keys) | set(guard_keys(f.cfg)))
@@ -382,6 +384,41 @@ class TestStartChain(_Panel):
                 mock.patch.object(inp, "environment_blocked_reason", return_value=None):
             self.assertFalse(auth())
         f.stop_farm()
+
+    def test_v016_the_run_logs_mode_is_decided_once_per_start(self):
+        """0.1.6 D-2 (owner option 1): each Start reads THE rule once (release.detailed_at_start) and logs ONE line with
+        the mode and its reason; a development checkout is always detailed, a saved Off included (review m-4); the run,
+        the evidence check and msbot.log's mode get that one answer. (Release: TestReleaseStart.)"""
+        from msbot import diagnostics, release
+        self.addCleanup(diagnostics.set_detailed_log, diagnostics.detailed_log())
+        w = self.make()
+        room0, seen = AR.evidence_room, []
+        for saved in (None, False, True):
+            if saved is not None:
+                release.save_detailed(self.store, saved)
+            with self.subTest(saved=saved), self.assertLogs("msbot.ui", "INFO") as cm, \
+                    mock.patch.object(AR, "evidence_room", lambda root, **kw: (seen.append(kw), room0(root, **kw))[1]):
+                run = self.started()
+                self.assertIs(run.kw["detailed"], True)
+                self.assertEqual(seen[-1], dict(detailed=True, seconds=300.0))
+                self.assertIs(diagnostics.detailed_log(), True)
+                lines = [r.getMessage() for r in cm.records if "run logs" in r.getMessage()]
+                self.assertEqual(lines, ["Smart Patrol run: detailed run logs: on (development checkout)"])
+                w.farm.stop_farm()
+
+    def test_v016_a_failed_mode_read_gives_standard(self):
+        """review m-3: _sp_detailed's exception path - the mode cannot be read -> standard, logged; the Start goes on."""
+        from msbot import diagnostics, release
+        self.addCleanup(diagnostics.set_detailed_log, diagnostics.detailed_log())
+        w = self.make()
+        with mock.patch.object(release, "detailed_at_start", side_effect=RuntimeError("config broken")), \
+                self.assertLogs("msbot.ui", "INFO") as cm:
+            self.assertIs(w.farm._sp_detailed(), False)
+            run = self.started()
+        self.assertIs(run.kw["detailed"], False); self.assertIs(diagnostics.detailed_log(), False)
+        self.assertIn("Smart Patrol run: standard run logs (the mode could not be read: RuntimeError)",
+                      [r.getMessage() for r in cm.records])
+        w.farm.stop_farm()
 
     def refused(self, text, **nb):
         self.assertEqual(self.warned.call_args[0][0], text)
@@ -1162,6 +1199,37 @@ class TestReleaseStart(_Panel):
         self.assertEqual((cfg.hp_potion_key, cfg.hp_potion_pct), ("insert", 40.0))
         f.stop_farm("stopped by user (STOP FARM)"); self.assert_stopped(run, "stopped by user (STOP FARM)")
 
+    def test_v016_m1_the_administrator_account_never_turns_detailed_logs_on(self):
+        """0.1.6 D-2 option 1 (review M-1 regression): the account wired AS PRODUCTION DOES (the shell's LV.set_account
+        with the administrator's facts - every input Start needs them) leaves a release Start STANDARD by default; the
+        user's saved On (Settings, with its consent) makes the next Start detailed and its log line names the consent."""
+        from msbot import diagnostics
+        from msbot.ui.page_data import PageData
+        from tests.test_lab_verification import admin
+        self.addCleanup(diagnostics.set_detailed_log, diagnostics.detailed_log())
+        LV.set_account(lambda: admin())                                # host.py's wiring (setUp's cleanup clears it)
+        self.assertIsNone(LV.verify(HWND, **{k: v for k, v in good().items() if k != "account"}))   # V2 passes with it
+        w = self.make(lab=InjectedLab(self.calls, **good())); f = w.farm
+        f.input_blocked = self.s1(inp.LAB_GAME_EXE)
+        pd = PageData(SimpleNamespace(classic=w), SimpleNamespace(catalog=SimpleNamespace(maps={})))
+        self.assertEqual({k: pd.run_logs()[k] for k in ("on", "why", "setting")},
+                         {"on": False, "why": "standard (default)", "setting": None})
+        with self.assertLogs("msbot.ui", "INFO") as cm:
+            run = self.started()
+        self.assertIs(run.kw["detailed"], False); self.assertIs(diagnostics.detailed_log(), False)
+        self.assertIn("Smart Patrol run: standard run logs (default)", [r.getMessage() for r in cm.records])
+        f.stop_farm("stopped by user (STOP FARM)"); self.assert_stopped(run, "stopped by user (STOP FARM)")
+        release.save_detailed(self.store, True)                        # the user's On, with the consent text
+        when = json.loads((self.store.root / "config.json").read_text(encoding="utf-8"))[release.DETAILED_KEY]["time"]
+        self.assertEqual({k: pd.run_logs()[k] for k in ("on", "why", "setting")},
+                         {"on": True, "why": "your setting", "setting": True})
+        with self.assertLogs("msbot.ui", "INFO") as cm:
+            run = self.started()
+        self.assertIs(run.kw["detailed"], True); self.assertIs(diagnostics.detailed_log(), True)
+        self.assertIn(f"Smart Patrol run: detailed run logs: on (your setting, consented {when})",
+                      [r.getMessage() for r in cm.records])
+        f.stop_farm("stopped by user (STOP FARM)"); self.assert_stopped(run, "stopped by user (STOP FARM)")
+
     def test_b22_a_release_run_at_the_panel_writes_no_image(self):
         """B22 in release, through start_farm with the REAL SmartPatrolRun (its start gate refuses on the synthetic
         scene, no key): the data folder's image files before the Start are only the profile's calibration templates
@@ -1184,7 +1252,10 @@ class TestReleaseStart(_Panel):
         self.assertEqual(self.downs(), [])
         self.assertEqual(images(), before)                            # no image file written by the start or the run
         root = self.store.root / "smart_patrol_runs"
-        self.assertTrue(list(root.glob("session_*/summary.json")))
+        self.assertIs(run.detailed, False)                             # 0.1.6 D-2: release, no saved choice
+        self.assertTrue(list(root.glob("run_*/summary.json")))        # 0.1.6 D-3: the standard run folder
+        self.assertTrue(list(root.glob("run_*/events.log")))
+        self.assertEqual(list(root.rglob("*.jsonl")), [])
         self.assertTrue(all(p.suffix in (".json", ".jsonl", ".log", ".txt", "") for p in root.rglob("*")
                             if p.is_file()), [p.name for p in root.rglob("*") if p.is_file()])
         self.assertFalse(LV.active())
@@ -1306,7 +1377,8 @@ class TestPageAndBridge(_Panel):
         w = self.make()
         pd = PageData(SimpleNamespace(classic=w), SimpleNamespace(catalog=SimpleNamespace(maps={})))
         sp = pd.smart_patrol()
-        self.assertEqual(sp["minutes"], 5); self.assertEqual(sp["max_minutes"], 40)
+        self.assertEqual(sp["minutes"], 5); self.assertEqual(sp["max_minutes"], 300)      # 0.1.6 D-1
+        self.assertEqual((sp["min_minutes"], sp["presets"]), (1, [15, 30, 60, 120, 180, 240, 300]))
         self.assertEqual([c["name"] for c in sp["capabilities"]],
                          ["sp_combat", "sp_hp_potions", "sp_native", "sp_stand_jump_grab", "sp_located_walk"])
         self.assertTrue(all(c["on"] and c["approved"] for c in sp["capabilities"]))
@@ -1317,8 +1389,10 @@ class TestPageAndBridge(_Panel):
         b = CommandBridge(SimpleNamespace(classic=w), None, lambda r: None)
         b._later = lambda fn, *a: fn(*a)
         b.settings_set({"name": "sp_minutes", "value": 20}); self.assertEqual(w.settings_model.sp_minutes, 20)
+        b.settings_set({"name": "sp_minutes", "value": 300}); self.assertEqual(w.settings_model.sp_minutes, 300)
         b.settings_set({"name": "sp_native", "value": False}); self.assertFalse(w.settings_model.sp_native)
-        for bad in ({"name": "sp_minutes", "value": 41}, {"name": "sp_minutes", "value": 0},
+        for bad in ({"name": "sp_minutes", "value": 301}, {"name": "sp_minutes", "value": 0},
+                    {"name": "sp_minutes", "value": 12.5}, {"name": "sp_minutes", "value": True},
                     {"name": "sp_combat", "value": 1}, {"name": "sp_mp_potions", "value": True}):
             with self.assertRaises(Rejected, msg=bad):
                 b.settings_set(bad)
@@ -1338,7 +1412,20 @@ class TestPageAndBridge(_Panel):
         with self.assertRaises(Rejected):
             b.farm_potion({"key": "delete", "pct": 50})
         self.assertFalse(w.farm.save_sp_potion("delete", 50))
+        from msbot import release                                       # 0.1.6 D-2: the switch is refused too
+        for args in ({"on": False}, {"on": True, "consent": release.DETAILED_CONSENT}):
+            with self.assertRaises(Rejected) as cm:
+                b.settings_diagnostics(args)
+            self.assertIn("stop farming first", str(cm.exception))
+        self.assertIsNone(release.load_detailed(self.store))            # nothing was saved
+        self.assertTrue(pd.run_logs()["running"])
         w.farm.stop_farm(); self.assertFalse(run.snapshot().running)
+        self.assertEqual(b.settings_diagnostics({"on": False}), "detailed run logs off saved")
+        self.assertIs(release.load_detailed(self.store), False)
+        d = pd.run_logs()
+        self.assertEqual((d["on"], d["why"], d["setting"], d["running"]),
+                         (True, "development checkout", False, False))       # m-4: development ignores a saved Off
+        self.assertIs(pd.settings()["run_logs"]["setting"], False)
 
     def test_k5_the_character_keys_in_the_smart_patrol_section(self):
         """Keyboard Mapping C-5 (spec 4.2 K-5): the Smart Patrol section shows the character's role keys while its
