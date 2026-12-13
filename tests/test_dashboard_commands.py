@@ -8,7 +8,9 @@
 - dash.state / dash.reset: strict arguments (Rejected, nothing done), reset by the provider's rule.
 - dash.readiness (WP2 review M1 / m1 / m3): the readiness line in the reply only, never pushed; an unknown verdict reads
   "could not be checked".
-- Privacy and input: no frame kept, no disk write, the controller is only read (worker, farm loop state, profile).
+- Privacy and input: no frame kept, no disk write (the session history is its only one: a controller without a store
+  writes none; tests/test_session_history.py covers it), the controller is only read (worker, farm loop state, profile,
+  store).
 No game, no input: a fake controller and worker, the provider's own test fixtures (painted HP / MP bars) and its
 stand-in status-bar reader."""
 import builtins
@@ -83,10 +85,11 @@ class Worker:
 class Controller:
     """Only what the module may read. Any other attribute (an input engine, a key method, ...) is recorded and fails."""
 
-    def __init__(self, vitals=LAB_VITALS):
+    def __init__(self, vitals=LAB_VITALS, store=None):
         self.profile = SimpleNamespace(vitals=vitals)
         self.farm = SimpleNamespace(loop=Loop())
         self.worker = Worker()
+        self.store = store          # the data folder (store.root) of the session history; None: no history written
         self.touched = []
 
     def __getattr__(self, name):
@@ -769,7 +772,7 @@ class TestPrivacyAndInput(unittest.TestCase):
             for p in patches:
                 p.stop()
         self.assertEqual(calls, [])
-        self.assertEqual(r.c.touched, [])                                # profile, farm.loop, worker only: no key path
+        self.assertEqual(r.c.touched, [])                         # profile, farm.loop, worker, store only: no key path
         self.assertEqual(r.d.errors, 0)
 
 
