@@ -207,28 +207,112 @@ class TestDelayedReadings(unittest.TestCase):
         self.assertEqual((s.exp_gained, s.levels_gained, s.level), (840 - 835 + 26, 1, 9))
 
     def test_first_reading_late(self):
-        # O-1's residual case, kept: the game in front (frames reach the reader, the bot may fight) with the EXP bar
-        # unread for more than GAP_MAX_S before the first reading: gains then are unknown, so the figures are a bound
-        for late, partial in ((4.0, False), (6.0, True)):
-            with self.subTest(late=late):
+        # O-1's residual case, kept: the game in front (frames reach the reader) and the bot fighting (an attack burst
+        # sent from the first update) with the EXP bar unread for more than GAP_MAX_S before the first reading: gains
+        # then are unknown, so the figures are a bound. An unknown attack count (None) counts the same (conservative).
+        # ADAPTED (owner, 2026-12-13): only the reason's wording changed, the figures are those of the earlier rule
+        for attacks, why in ((1, "after the bot's first attack"), (None, "with the bot's attack count unknown")):
+            for late, partial in ((4.0, False), (6.0, True)):
+                with self.subTest(attacks=attacks, late=late):
+                    dash, fake = synthetic()
+                    dash.start(0.0)
+                    t = 0.0
+                    while t < late:                      # the status bar not readable yet, the game in front
+                        dash.update(FRAME, t, attacks)
+                        t += 0.5
+                    for v in (at(1000, 10_000, 50), at(1200, 10_000, 50)):
+                        fake.value = v
+                        for _ in range(2):
+                            dash.update(FRAME, t, attacks)
+                            t += 0.5
+                    s = dash.snapshot()
+                    self.assertEqual(s.partial, partial)
+                    self.assertEqual(s.exp_gained_range, (200, None) if partial else (200, 200))
+                    self.assertEqual(s.exp_gained, None if partial else 200)
+                    self.assertEqual(s.levels_gained, None if partial else 0)
+                    self.assertEqual(s.levels_gained_min, 0)
+                    if partial:
+                        self.assertIn(f"EXP bar unread for 6.0 s {why}, before its first reading", s.unresolved)
+                        self.assertIsNone(s.exp_per_hour)
+                        self.assertIsNone(s.exp_per_hour_range[1])
+
+    def test_switching_to_the_game_before_the_first_attack(self):
+        # owner, 2026-12-13: the bot earns EXP only through the attack bursts it sends. The game in front (frames
+        # reach the reader) with the EXP bar unread for 20 s, no attack burst yet (count 0), then the first reading:
+        # exact, however late the reading. Bursts first seen at the reading's update add that one gap only (0.5 s)
+        for after in (0, 3):
+            with self.subTest(attacks_from_the_reading=after):
                 dash, fake = synthetic()
                 dash.start(0.0)
                 t = 0.0
-                while t < late:                          # the status bar not readable yet, the game in front
-                    dash.update(FRAME, t)
+                while t < 20.0:
+                    dash.update(FRAME, t, 0)
                     t += 0.5
-                play(dash, fake, [at(1000, 10_000, 50), at(1200, 10_000, 50)], t=t)
+                for v in (at(1000, 10_000, 50), at(1200, 10_000, 50)):
+                    fake.value = v
+                    for _ in range(2):
+                        dash.update(FRAME, t, after)
+                        t += 0.5
                 s = dash.snapshot()
-                self.assertEqual(s.partial, partial)
+                self.assertEqual((s.partial, s.exp_gained, s.exp_gained_range, s.unresolved),
+                                 (False, 200, (200, 200), None))
+                self.assertEqual((s.levels_gained, s.levels_gained_min, s.unknown), (0, 0, False))
+                self.assertEqual(s.session_s, t - 0.5)                   # the duration still runs from start()
+                self.assertAlmostEqual(s.exp_per_hour, 200 * 3600 / s.session_s)
+
+    def test_unread_time_counts_from_the_first_attack(self):
+        # 20 s in front without an attack (count 0), the first burst seen at the update of 20.0 s, the bar still
+        # unread: from then on the time counts, including the gap that ends at that update (the burst may have been
+        # sent at its start, 19.5 s). First read at 24.0 s -> 4.5 s (exact); at 26.0 s -> 6.5 s (a bound)
+        for first_read, partial in ((24.0, False), (26.0, True)):
+            with self.subTest(first_read=first_read):
+                dash, fake = synthetic()
+                dash.start(0.0)
+                t, n = 0.0, 0
+                while t < first_read:
+                    n = 1 if t >= 20.0 else 0
+                    dash.update(FRAME, t, n)
+                    t += 0.5
+                for v in (at(1000, 10_000, 50), at(1200, 10_000, 50)):
+                    fake.value = v
+                    for _ in range(2):
+                        dash.update(FRAME, t, n)
+                        t += 0.5
+                s = dash.snapshot()
+                self.assertEqual((s.partial, s.exp_gained), (partial, None if partial else 200))
                 self.assertEqual(s.exp_gained_range, (200, None) if partial else (200, 200))
-                self.assertEqual(s.exp_gained, None if partial else 200)
-                self.assertEqual(s.levels_gained, None if partial else 0)
-                self.assertEqual(s.levels_gained_min, 0)
                 if partial:
-                    self.assertIn("EXP bar unread for 6.0 s while game pictures were arriving, before its first reading",
+                    self.assertIn("EXP bar unread for 6.5 s after the bot's first attack, before its first reading",
                                   s.unresolved)
-                    self.assertIsNone(s.exp_per_hour)
-                    self.assertIsNone(s.exp_per_hour_range[1])
+                else:
+                    self.assertIsNone(s.unresolved)
+
+    def test_end_rule_needs_a_burst_that_may_have_landed_unmeasured(self):
+        # owner, 2026-12-13: the bar read until 10.0 s (4160 -> 4500), then unread to 20.0 s. The stale value is exact
+        # unless the attack count rose (or was unknown) at an update later than 10.0 - GAP_MAX_S = 5.0 s: a burst
+        # just before the last read may show its EXP after it
+        cases = ((None, False), (1.0, False), (5.0, False), (5.5, True), (15.0, True), ("unknown", True))
+        for rise, partial in cases:
+            with self.subTest(rise=rise):
+                dash, fake = synthetic()
+                dash.start(0.0)
+                t, n = 0.0, 0
+                while t <= 20.0:
+                    if t == rise:
+                        n += 1
+                    fake.value = None if t > 10.0 else (4160, 5, 100) if t < 2.0 else (4500, 5, 100)
+                    dash.update(FRAME, t, None if rise == "unknown" and t >= 19.0 else n)
+                    t += 0.5
+                s = dash.snapshot()
+                self.assertEqual((s.partial, s.exp_gained), (partial, None if partial else 340))
+                self.assertEqual(s.exp_gained_range, (340, None) if partial else (340, 340))
+                self.assertEqual(s.levels_gained, None if partial else 0)
+                if partial:
+                    self.assertIn("EXP not read for the last 10.0 s", s.unresolved)
+                else:
+                    self.assertIsNone(s.unresolved)
+                dash.stop(now=30.0)                      # stopped 20 s after the last read, no burst since: unchanged
+                self.assertEqual(dash.snapshot().partial, partial)
 
     def test_first_reading_after_the_game_came_to_the_front(self):
         # owner decision O-1 (2026-12-12): the EXP baseline is the first valid reading. 6 s (or 60 s) with the game

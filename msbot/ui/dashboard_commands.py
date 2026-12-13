@@ -12,7 +12,9 @@ timer on the UI thread every FEED_MS:
 - while it runs, the vision worker's newest frame (controller.worker.latest(), the same result the farm loop reads) is
   given to update(frame, obs.t) once per frame id. A frame taken while the game is NOT in front is given as None (the
   farm loop's B2 rule: unavailable information), so HP / MP read unknown instead of another window's pixels. The frame
-  is not kept: only its frame id (an int) is remembered;
+  is not kept: only its frame id (an int) is remembered. With each frame goes the run's count of sent attack bursts
+  (one snapshot of the session's farm loop: FarmStatus.attacks; None when it cannot be read), so that the provider
+  bounds the EXP only where a burst may have earned EXP unmeasured (owner, 2026-12-13);
 - the HP / MP regions follow the controller's profile (DashboardStats.vitals), so a recalibration applies at once;
 - channel "dash": the full state (payload()), at most once per PUSH_S and only while a map is open (phase "main"). A
   snapshot that cannot be taken or sent is skipped (logged once), never raised.
@@ -238,6 +240,16 @@ def _loop(c):
     return getattr(f, "loop", None) if f is not None else None
 
 
+def _attacks(loop):
+    """The run's attack bursts sent so far (FarmStatus.attacks: every burst its attack gate sent - the basic attack, a
+    skill, the jump attacks), from one loop snapshot; None (unknown: counted conservatively by the provider) when it
+    cannot be read."""
+    try:
+        return loop.snapshot().attacks
+    except Exception:
+        return None
+
+
 class Dashboard:
     """The open map's session statistics (one per shell; the handlers are its bound methods)."""
 
@@ -363,7 +375,7 @@ class Dashboard:
         if o is None or o.frame_id == self._fed:
             return
         self._fed = o.frame_id
-        self.stats.update(None if o.foreground is False else r.image, o.t)
+        self.stats.update(None if o.foreground is False else r.image, o.t, _attacks(self._loop))
 
     def _push(self, now):
         """True when the state was sent. Only while a map is open; skipped (never raised) when it cannot be taken."""

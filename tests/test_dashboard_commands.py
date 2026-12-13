@@ -63,11 +63,13 @@ class Clock:
 class Loop:
     def __init__(self, running=False):
         self.running, self.fail = running, False
+        self.attacks, self.snapshots = None, 0          # attacks None: the provider's conservative (unknown) case
 
     def snapshot(self):
+        self.snapshots += 1
         if self.fail:
             raise RuntimeError("farm state unreadable")
-        return SimpleNamespace(running=self.running)
+        return SimpleNamespace(running=self.running, attacks=self.attacks)
 
 
 class Worker:
@@ -448,6 +450,43 @@ class TestSession(unittest.TestCase):
         self.assertEqual(r.snap().state, "running")
         self.assertEqual(r.reader.calls, 4)                              # still fed
         self.assertEqual(r.d.errors, 0)
+
+    def test_the_runs_attack_count_goes_with_each_frame(self):
+        # owner, 2026-12-13: each frame is given with the run's count of sent attack bursts (the session's farm loop,
+        # FarmStatus.attacks), from at most one loop snapshot per frame fed; unreadable -> None (unknown)
+        r = Rig(farming=True)
+        r.step(value=(1000, 1000, 50))                                   # the session started: its provider exists
+        loop = r.c.farm.loop
+        with mock.patch.object(r.d.stats, "update", wraps=r.d.stats.update) as up:
+            loop.attacks, n = 3, loop.snapshots
+            r.step()
+            self.assertEqual((up.call_count, up.call_args.args[2]), (1, 3))
+            self.assertEqual(loop.snapshots - n, 2)                      # the session check (_sync) + this frame's
+            n = loop.snapshots
+            r.step(frame=False)                                          # no newer frame: nothing fed, no snapshot
+            self.assertEqual((up.call_count, loop.snapshots - n), (1, 1))
+            loop.fail = True                                             # the loop's state cannot be read
+            r.step()
+            self.assertEqual((up.call_count, up.call_args.args[2]), (2, None))
+            loop.fail = False
+            loop.snapshot = lambda: SimpleNamespace(running=True)        # no attack count in the snapshot
+            r.step()
+            self.assertEqual((up.call_count, up.call_args.args[2]), (3, None))
+        self.assertEqual(r.d.errors, 0)
+
+    def test_switching_to_the_game_before_the_first_attack_is_exact(self):
+        # through the host: 20 s with frames and the EXP bar unread before the first reading. No attack burst (count
+        # 0): exact. An attack burst from the start, or an unknown count (the earlier rule): a lower bound
+        for attacks, partial in ((0, False), (1, True), (None, True)):
+            with self.subTest(attacks=attacks):
+                r = Rig(farming=True)
+                r.c.farm.loop.attacks = attacks
+                for _ in range(40):
+                    r.step(value=None)
+                r.step(value=(1000, 1000, 50)); r.step(); r.step(value=(1200, 1200, 50)); r.step()
+                s = r.snap()
+                self.assertEqual((s.state, s.partial, s.exp_gained), ("running", partial, None if partial else 200))
+                self.assertEqual(s.exp_gained_range, (200, None) if partial else (200, 200))
 
     def test_map_change_is_a_new_session_object_sent_at_once(self):
         r = Rig(farming=True)
