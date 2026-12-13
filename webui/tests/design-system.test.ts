@@ -46,6 +46,10 @@ const DASHBOARD_CSS = ["src/screens/dashboard/dashboard.css"];
 // warning lines and the attack key note) and the development-only Farming area's legacy markup
 const FARMING = ["src/screens/farming.tsx"];
 const FARMING_CSS = ["src/screens/farming/farming.css"];
+// the Alerts page (v0.1.7 notification preferences; owner 2026-12-13: keep the purple / pink design system, no redesign
+// of the Alerts page): a legacy screen whose notification switches alone render in ONE switch-only DsScope (checked
+// below); nothing else of the page names the design system
+const ALERTS = "src/screens/alerts.tsx";
 const GUARDED_CSS = [...DS_CSS, ...SHOWCASE_CSS, ...MODULE_CSS, ...PREVIEW_CSS, ...ONBOARDING_CSS, ...UPDATE_CSS, ...APP_SHELL_CSS, ...DASHBOARD_CSS,
   ...FARMING_CSS];
 const SCRIPT = /\.tsx?$/;
@@ -349,7 +353,7 @@ test("(b) the stylesheets are imported only where allowed", () => {
   // card, the Dashboard screens and the app shell's navigation region (checked below) only; no other ui file imports it
   const scopes = who(/(?:^|\/)ds-scope$/);
   for (const f of scopes) assert.ok(f.startsWith(`${MODULE}/`) || f.startsWith("src/design-system/showcase/") || f.startsWith(`${ONBOARDING}/`)
-    || f.startsWith(`${UPDATE}/`) || f === APP_SHELL || DASHBOARD.includes(f) || FARMING.includes(f), `${f} imports ds-scope`);
+    || f.startsWith(`${UPDATE}/`) || f === APP_SHELL || DASHBOARD.includes(f) || FARMING.includes(f) || f === ALERTS, `${f} imports ds-scope`);
   for (const f of [...DASHBOARD, ...FARMING]) assert.ok(scopes.includes(f), `${f} renders inside a DsScope`);
   assert.ok(scopes.includes(`${ONBOARDING}/index.tsx`), "the wizard renders inside a DsScope");
   assert.ok(scopes.includes(`${UPDATE}/view.tsx`), "the update card renders inside a DsScope");
@@ -371,10 +375,17 @@ test("(b) production files do not reference the design system (incremental adopt
   const rest = shell.replace(/^import .*["'](?:@\/components\/ui\/(?:ds-scope|nav-item|product-mark)|\.\/styles\/appShell\.css)["'];\r?$/gm, "")
     .replace(/<\/?DsScope\b/g, "");
   assert.doesNotMatch(rest, /ds-scope|DsScope|design-system|--ds-|ds-root|keyboard-mapping/);
+  // the Alerts page: ONE switch-only DsScope (no tooltip layer) around the notification switch; apart from that scope
+  // and its import it names nothing of the design system
+  const alerts = scriptText(ALERTS);
+  assert.equal(alerts.match(/<DsScope\b/g)?.length, 1, "the Alerts page renders one DsScope");
+  assert.match(alerts, /<DsScope tooltips=\{false\} className="mt-0\.5 flex-none">\s*<Switch\b[^<]*?\/>\s*<\/DsScope>/);
+  assert.doesNotMatch(alerts.replace(/^import .*["']@\/components\/ui\/ds-scope["'];\r?$/gm, "").replace(/<\/?DsScope\b/g, ""),
+    /ds-scope|DsScope|design-system|--ds-|ds-root|keyboard-mapping/);
   const production = [
     ...walk("src").filter((f) => !f.startsWith("src/components/ui/") && !f.startsWith("src/design-system/") && !f.startsWith(`${MODULE}/`)
       && !f.startsWith(`${ONBOARDING}/`) && !f.startsWith(`${UPDATE}/`) && f !== KM_HOST && f !== APP_SHELL && !APP_SHELL_CSS.includes(f)
-      && !DASHBOARD.includes(f) && !DASHBOARD_CSS.includes(f) && !FARMING.includes(f) && !FARMING_CSS.includes(f)),
+      && !DASHBOARD.includes(f) && !DASHBOARD_CSS.includes(f) && !FARMING.includes(f) && !FARMING_CSS.includes(f) && f !== ALERTS),
     "index.html", "vite.config.ts",
   ];
   assert.ok(production.includes("src/index.css") && production.some((f) => f.startsWith("src/screens/")));

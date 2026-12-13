@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { Bell, BellRing, Clock, Copy, Eraser, Flag, KeyRound, MapPin, OctagonAlert, Play, Save, Send, ShieldAlert, Smartphone } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DsScope } from "@/components/ui/ds-scope";
 import { Switch } from "@/components/ui/switch";
 import { Section, type Icon } from "@/components/common";
 import { ActionButton, ReplyNote, useLatestMsg } from "@/components/controls";
@@ -83,7 +84,10 @@ function NotificationPrefs({ prefs, minutes, on }: { prefs: NotifyPrefs; minutes
       <div className="mt-2 flex flex-col">
         {ROWS.map(([name, title, text]) => (
           <div key={name} className="flex items-start gap-3 border-t border-border/60 py-2 first:border-t-0" data-pref={name}>
-            <Switch className="mt-0.5" checked={cur[name]} aria-label={title} onCheckedChange={(v) => void set(name, v === true)} />
+            {/* the design system's purple switch (owner: keep the purple / pink design), scoped to the switch only */}
+            <DsScope tooltips={false} className="mt-0.5 flex-none">
+              <Switch checked={cur[name]} aria-label={title} onCheckedChange={(v) => void set(name, v === true)} />
+            </DsScope>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2 text-[13.5px] font-semibold">{title}
                 <span className="text-[12px] font-medium text-muted">{cur[name] ? "On" : "Off"}</span></div>
