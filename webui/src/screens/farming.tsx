@@ -39,8 +39,8 @@ import { Choice } from "@/screens/calibration/shared";
 import { keyText } from "@/features/keyboard-mapping/state/characterKeys";
 import {
   CUSTOM_MINUTES, LEVEL_UNSET, NO_SKILL, RANGE_AUTOMATIC, basicRangeNote, capabilityLine, combatSaveArgs, durationChoice,
-  durationOptions, hpSourceText, levelOptions, minutesValue,
-  mpLevelText, normalizeCombatSkill, normalizeSmartPatrol, rangeFor, saveReplyText, skillLine, skillOptions, type CombatSkill,
+  durationOptions, hpSourceText, levelOptions, minutesValue, MP_LEVEL_MAX, MP_LEVEL_MIN, MP_LEVEL_REFUSED, mpLevelArg, mpLevelBox,
+  mpLevelSourceText, mpLevelText, normalizeCombatSkill, normalizeSmartPatrol, rangeFor, saveReplyText, skillLine, skillOptions, type CombatSkill,
   type SpCapability, type SpPotion, type SpSettings,
 } from "./farming-model";
 import { CAP_LABELS } from "./onboarding/model";
@@ -106,7 +106,7 @@ const TIP = {
   attackKey: "Your basic attack key. Change it in Keyboard Mapping.",
   duration: "A run stops by itself after this time. A preset is saved at once; a custom length is saved with Set.",
   hp: "Drinks your HP potion when HP falls below the level. The key and the level are set in Keyboard Mapping.",
-  mp: "Drinks your MP potion when MP falls below the level, while HP potions are on. The key is set in Keyboard Mapping, the level in the map's settings.",
+  mp: "Drinks your MP potion when MP falls below the level, while HP potions are on. The key is set in Keyboard Mapping. The level is your character's, the same on every map; until you save one, the map's level applies.",
   attackRange: "Set automatically for the basic attack.",
   attackRangeDev: "How close a monster must be for a basic attack, in pixels.",
   tolerance: "How far above or below your character's feet a monster may stand and still count as on your level, in pixels.",
@@ -184,7 +184,8 @@ function Toggle({ label, on, disabled, inert, onChange }: { label: string; on: b
    the form's reset.
    0.1.6 settings: the jump attack switch (one, on by default) and the MP potion switch, with the app's own lines for the
    SAVED setting; ONE Save sends everything (combatSaveArgs). `mpPotion`: the Smart Patrol map's potion data (its MP potion
-   level); `mpRaw`: the app's MP potion lookup (its key, for the keycap).
+   level: 0.1.6 key scope P2, the fallback while the character has none saved); `mpRaw`: the app's MP potion lookup (its
+   key, for the keycap).
    Farming UI: the form builds its parts and `layout` places them on the page (the reset by key reloads only the parts;
    the page's other edited values are held above it, in FarmingBody). */
 function CombatSkillForm({ cs, running, msg, setMsg, mpPotion, mpRaw, layout }: { cs: CombatSkill; running: boolean; msg: Reply | null;
@@ -195,14 +196,18 @@ function CombatSkillForm({ cs, running, msg, setMsg, mpPotion, mpRaw, layout }: 
   const [level, setLevel] = useState<number | null>(cs.passiveLevel);
   const [jump, setJump] = useState<boolean>(cs.jumpAttacks === true);
   const [mp, setMp] = useState<boolean>(cs.mpPotions === true);
+  const [mpBox, setMpBox] = useState<string>(mpLevelBox(cs));       // 0.1.6 key scope P2: the MP potion level typed
   const choice = cs.choices.find((c) => c.id === skill) ?? null;
   const range = rangeFor(choice, level);
   const line = skillLine(cs);
   const none = skill === NO_SKILL;
   const inert = inertOf(cs);
-  const dirty = skill !== first || on !== cs.enabled || level !== cs.passiveLevel || jump !== (cs.jumpAttacks === true) || mp !== (cs.mpPotions === true);
+  const mpLevel = mpLevelArg(cs, mpBox);
+  const dirty = skill !== first || on !== cs.enabled || level !== cs.passiveLevel || jump !== (cs.jumpAttacks === true) || mp !== (cs.mpPotions === true)
+    || !mpLevel.ok || mpLevel.value !== cs.mpLevel;
   const save = async () => {
-    const r = await send("combat.save", combatSaveArgs(cs, skill, on, level, jump, mp));
+    if (!mpLevel.ok) { setMsg(local(MP_LEVEL_REFUSED)); return; }         // refused on the page: nothing sent
+    const r = await send("combat.save", combatSaveArgs(cs, skill, on, level, jump, mp, mpLevel.value));
     setMsg({ ...r, detail: saveReplyText(r.ok, r.detail) });
   };
   /* the line under the skill: the app's line whenever it says something the user must see (a problem, nothing chosen,
@@ -247,15 +252,26 @@ function CombatSkillForm({ cs, running, msg, setMsg, mpPotion, mpRaw, layout }: 
     </div>);
   const key = mpKeyParts(mpRaw, cs.mpText);
   const mpLine = appLine(inert.mp, cs.mpText, NOT_USED.mp);
+  /* 0.1.6 key scope P2: the character's MP potion level, beside the switch's key; saved with Save combat settings. Not
+     enabled in this build (inert): the box is disabled like the switch, and its value is sent back unchanged. Until one
+     is saved the box is empty and shows the map's level (the fallback a run uses) as its placeholder. An app that sends
+     no level keeps the former read-only line (the map's level). */
+  const fallback = mpPotion && mpPotion.mpPct != null ? String(mpPotion.mpPct) : undefined;
   const mpRow = cs.mpPotions === null ? null : {
     tip: capTip(TIP.mp, inert.mp, mpLine),
     toggle: <Toggle label="Use MP potions" on={mp} disabled={running} inert={inert.mp} onChange={setMp} />,
     details: <>
-      {key
-        ? <span className="farming-potion-key"><span className="farming-help-text">MP potion key</span><span className="farming-keycap">{key.key}</span>
-          <span className="farming-value">{mpLevelText(mpPotion)}</span></span>
-        : <span className="farming-potion-key"><span className="farming-help-text">MP potion level</span><span className="farming-value">{mpLevelText(mpPotion)}</span></span>}
-      {mpPotion && mpPotion.mpPct != null && <div className="farming-help-text">For {mpPotion.label} (its map settings).</div>}
+      {key && <span className="farming-potion-key"><span className="farming-help-text">MP potion key</span><span className="farming-keycap">{key.key}</span>
+        {!cs.mpLevelSent && <span className="farming-value">{mpLevelText(mpPotion)}</span>}</span>}
+      {cs.mpLevelSent
+        ? <label className="farming-potion-key"><span className="farming-help-text">MP potion level</span>
+          <Input type="number" min={MP_LEVEL_MIN} max={MP_LEVEL_MAX} step="any" disabled={running || inert.mp} aria-label="MP potion level (%)"
+            className="farming-number" value={mpBox} placeholder={cs.mpLevel == null ? fallback : undefined} onChange={(e) => setMpBox(e.target.value)} />
+          <span className="farming-minutes__unit">% MP</span></label>
+        : !key && <span className="farming-potion-key"><span className="farming-help-text">MP potion level</span><span className="farming-value">{mpLevelText(mpPotion)}</span></span>}
+      {cs.mpLevelSent
+        ? <div className="farming-help-text">{mpLevelSourceText(cs, mpPotion)}</div>
+        : mpPotion && mpPotion.mpPct != null && <div className="farming-help-text">For {mpPotion.label} (its map settings).</div>}
       {/* without the keycap the app's line names the key or the problem: shown; with it, the rest is in the (i) */}
       {!key && mpLine && <div className="farming-setting-description">{mpLine}</div>}
     </>,
@@ -271,7 +287,7 @@ function CombatSkillForm({ cs, running, msg, setMsg, mpPotion, mpRaw, layout }: 
 function CombatSkillSection({ cs, running, mpPotion, mpRaw, layout }: { cs: CombatSkill; running: boolean; mpPotion: SpPotion | null; mpRaw: unknown;
   layout: (p: CombatParts | null) => ReactNode }) {
   const [msg, setMsg] = useLatestMsg();
-  return <CombatSkillForm key={`${cs.skill}|${cs.enabled}|${cs.passiveLevel}|${cs.jumpAttacks}|${cs.mpPotions}|${cs.choices.map((c) => c.label).join(",")}`}
+  return <CombatSkillForm key={`${cs.skill}|${cs.enabled}|${cs.passiveLevel}|${cs.jumpAttacks}|${cs.mpPotions}|${cs.mpLevel}|${cs.choices.map((c) => c.label).join(",")}`}
     cs={cs} running={running} mpPotion={mpPotion} mpRaw={mpRaw} layout={layout} msg={msg} setMsg={setMsg} />;
 }
 

@@ -218,6 +218,8 @@ def effective_config(store, map_id, combat, potions, guard_keys, hp_only=False, 
 
 MAP_MP_OFF = "MP potions off: only HP potions are approved"    # effective_config's note (hp_only) of an unused map key
 MP_SWITCHED_OFF = "MP potions off: switched off on the Farming page"   # 0.1.6 settings: the saved MP switch is off
+MP_LEVEL_OWN = "your character's level"                                 # 0.1.6 key scope P2: which MP potion level
+MP_LEVEL_MAP = "this map's level, none saved for your character"        # ... a run uses (combat_extras' note)
 
 
 def no_authorization(cap):
@@ -247,7 +249,9 @@ def combat_extras(store, cfg, combat, potions, notes, guard_keys, attack_key=Non
         note and the basic attack is used (fail closed: the skill only, never combat).
       - MP potions (M6.3): only in a potions session while MP_POTION_LIVE_APPROVED is True AND the run's authorization
         names skill.CAPABILITY_MP: the ONE key whose Keyboard Mapping item is an MP potion (skill.resolve_mp_potion)
-        becomes mp_potion_key (the map's saved mp_potion_pct is the level); it must pass session_keys.problems and be
+        becomes mp_potion_key (0.1.6 key scope P2: the character's saved MP potion level, skill.mp_level, is the
+        level; without one the map's saved mp_potion_pct, as before; the note names which: MP_LEVEL_OWN /
+        MP_LEVEL_MAP); it must pass session_keys.problems (FarmConfig.validate's level rule included) and be
         released by the guard, else MP potions are off with a note (HP potions unchanged). A map MP key
         effective_config dropped stays unused. 0.1.6 settings: and only when the character's SAVED combat setting
         switches them on (skill.mp_switched_on; fail closed: missing, unreadable or off = off with MP_SWITCHED_OFF;
@@ -271,7 +275,8 @@ def combat_extras(store, cfg, combat, potions, notes, guard_keys, attack_key=Non
         if key and not ok:
             notes.append(f"MP potions off: {refused}")
         elif key:
-            trial = replace(cfg, mp_potion_key=key)
+            own = SKILL.mp_level(store.root)        # 0.1.6 key scope P2: the character's level, else the map's
+            trial = replace(cfg, mp_potion_key=key, **({} if own is None else {"mp_potion_pct": float(own)}))
             bad = SK.problems(ExecConfig(allow_attack=combat, **xkw), trial, combat=False, potions=True)
             missing = [] if key in guard_keys else [key]
             if missing:
@@ -280,7 +285,8 @@ def combat_extras(store, cfg, combat, potions, notes, guard_keys, attack_key=Non
                 notes.append("MP potions off: " + "; ".join(bad))
             else:
                 notes = [n for n in notes if not n.startswith(MAP_MP_OFF)]
-                notes.append(f"MP potions: Keyboard Mapping key {key!r} below {cfg.mp_potion_pct:g} % MP")
+                which = MP_LEVEL_OWN if own is not None else MP_LEVEL_MAP
+                notes.append(f"MP potions: Keyboard Mapping key {key!r} below {trial.mp_potion_pct:g} % MP ({which})")
                 cfg = trial
         elif why:
             notes.append(f"MP potions off: {why}")

@@ -228,8 +228,10 @@ test("Potions: the HP row with its switch, the saved key on a keycap and its lev
   // MP: the key from the app's own MP potion lookup (state "ok", one key), the rest of the app's line in the (i)
   const mp = between(h, "farming-potion-row farming-potion-row--mp", ADVANCED);
   assert.match(mp, /class="lucide[^"]* farming-mp-icon"/);
-  assert.match(mp, /<span class="farming-keycap">End<\/span><span class="farming-value">below 20 % MP<\/span>/);
-  assert.match(text(mp), /MP potions Not enabled in this build MP potion key End below 20 % MP For FSoE \(100040000\) \(its map settings\)\./);
+  assert.match(mp, /<span class="farming-keycap">End<\/span><\/span>/);
+  // 0.1.6 key scope P2: the character's level (none saved here: the box is empty, the map's level its placeholder)
+  assert.match(text(mp), /MP potions Not enabled in this build MP potion key End MP potion level % MP This map's level \(20 %\): none saved for your character\./);
+  assert.doesNotMatch(text(mp), /FSoE|100040000|its map settings/);
   assert.ok(tips(mp).some((t) => t.endsWith("not enabled in this build. Blue Potion on key End.")));
   // never the same fact twice (M4): the Smart Patrol MP line only where the combat settings show no MP row
   assert.doesNotMatch(text(mp), /MP potions: /);
@@ -237,7 +239,53 @@ test("Potions: the HP row with its switch, the saved key on a keycap and its lev
   // not exactly one key: no keycap, the app's whole line (it names the problem)
   const several = between(c["customer, MP potion on several keys"], "farming-potion-row farming-potion-row--mp", ADVANCED);
   assert.doesNotMatch(several, /farming-keycap/);
-  assert.match(text(several), /MP potion level below 20 % MP For FSoE \(100040000\) \(its map settings\)\. MP potions are on several keys \(End, 1\)\./);
+  assert.match(text(several), /MP potion level % MP This map's level \(20 %\): none saved for your character\. MP potions are on several keys \(End, 1\)\./);
+});
+
+/* 0.1.6 key scope P2 (owner-approved): the MP potion level is the character's (combat.json "mp_potion_pct"), edited beside
+   the MP potion switch and saved with Save combat settings; none saved = the map's level, said so; release builds: the
+   box is disabled like the switch ("Not enabled in this build") and its value is kept. */
+const MP_BOX = /<input[^>]*aria-label="MP potion level \(%\)"[^>]*\/>/;
+test("P2: the MP potion level control - the character's level, the map's as the fallback, disabled where not enabled", async () => {
+  const c = await render();
+  const row = (k: string) => between(c[k], "farming-potion-row farming-potion-row--mp", ADVANCED);
+  // release, none saved: disabled, empty, the map's level as its placeholder, the source said
+  let box = row("customer").match(MP_BOX)![0];
+  assert.match(box, /disabled=""/); assert.match(box, /value=""/); assert.match(box, /placeholder="20"/);
+  assert.match(box, /min="1"/); assert.match(box, /max="95"/); assert.match(box, /class="ds-input farming-number"/);
+  // release, saved: the character's level shown (kept, never changed by the page)
+  box = row("customer, character MP level saved").match(MP_BOX)![0];
+  assert.match(box, /disabled=""/); assert.match(box, /value="30"/); assert.doesNotMatch(box, /placeholder=/);
+  assert.match(text(row("customer, character MP level saved")), /MP potion level % MP Your character's level, the same on every map\./);
+  assert.doesNotMatch(text(row("customer, character MP level saved")), /This map's level|FSoE|100040000/);
+  // the test build: editable, with its saved state
+  box = row("customer, enabled in this build").match(MP_BOX)![0];
+  assert.doesNotMatch(box, /disabled=""/); assert.match(box, /value=""/); assert.match(box, /placeholder="20"/);
+  assert.match(text(row("customer, enabled in this build")), /MP potions Enabled MP potion key End MP potion level % MP This map's level \(20 %\): none saved for your character\./);
+  box = row("customer, enabled in this build, character MP level saved").match(MP_BOX)![0];
+  assert.doesNotMatch(box, /disabled=""/); assert.match(box, /value="30"/);
+  assert.match(row("customer, enabled in this build, running").match(MP_BOX)![0], /disabled=""/);      // a run: no change
+  // the map's settings not available: no placeholder guessed, the fact said
+  box = row("customer, enabled in this build, map settings not available").match(MP_BOX)![0];
+  assert.doesNotMatch(box, /placeholder=/);
+  assert.match(text(row("customer, enabled in this build, map settings not available")),
+    /This map's level: none saved for your character\. The map's settings are not available\./);
+  // an app that sends no level: the former read-only line (the map's level genuinely applies there)
+  const old = row("customer, an app that sends no MP level");
+  assert.doesNotMatch(old, MP_BOX);
+  assert.match(text(old), /MP potion key End below 20 % MP For FSoE \(100040000\) \(its map settings\)\./);
+  // the (i): where the level is set and which applies; never "the level in the map's settings"
+  assert.ok(tips(row("customer, enabled in this build")).some((t) => t.startsWith(
+    "Drinks your MP potion when MP falls below the level, while HP potions are on. The key is set in Keyboard Mapping. The level is your character's, the same on every map; until you save one, the map's level applies.")));
+  for (const [k, x] of Object.entries(c)) assert.doesNotMatch(dec(x), /the level in the map's settings/, k);
+  // the source: the box is part of the ONE combat save, dirty while it differs, refused on the page when not acceptable
+  const s = src("../src/screens/farming.tsx");
+  assert.match(s, /const mpLevel = mpLevelArg\(cs, mpBox\);/);
+  assert.match(s, /\|\| !mpLevel\.ok \|\| mpLevel\.value !== cs\.mpLevel;/);
+  assert.match(s, /if \(!mpLevel\.ok\) \{ setMsg\(local\(MP_LEVEL_REFUSED\)\); return; \}/);
+  assert.match(s, /combatSaveArgs\(cs, skill, on, level, jump, mp, mpLevel\.value\)/);
+  assert.match(s, /disabled=\{running \|\| inert\.mp\} aria-label="MP potion level \(%\)"/);
+  assert.match(s, /\$\{cs\.mpPotions\}\|\$\{cs\.mpLevel\}\|/);                    // a saved level reloads the form
 });
 
 test("the MP / HP note only when MP potions are on and HP potions are off (the code's dependency: combat_config MP_USED)", async () => {

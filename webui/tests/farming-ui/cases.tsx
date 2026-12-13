@@ -37,7 +37,10 @@ const SKILL = {
   jump_use_text: "This version does not use jump attacks yet. When the bot attacks, it attacks standing.",
   mp_potions: true, mp_use_text: "MP potions are not used in this version.",
   mp_potion: { ...MP_KEY, text: "Blue Potion on key End. MP potions are not used in this version." },
+  mp_potion_pct: null,                          // 0.1.6 key scope P2: none saved for the character (the map's level applies)
 };
+/* an app before 0.1.6 key scope P2: no "mp_potion_pct" (the former read-only level line) */
+const { mp_potion_pct: _p2, ...SKILL_NO_LEVEL } = SKILL;
 /* the test build (USED_TEXT, JUMP_USED, MP_USED; app_config.mp_text's live line) */
 const JUMP_USED = "When Smart Patrol attacks with combat on, it may jump while attacking (the jump key Alt) where the platform leaves room; otherwise it attacks standing.";
 const LIVE = {
@@ -81,6 +84,13 @@ export function cases(): Record<string, string> {
     "customer, not enabled, MP potions on and HP potions off": html(<FarmingScreen d={farming({ smart_patrol: { ...SP, capabilities: caps("sp_hp_potions", false) } })} release />),
     "customer, custom session length": html(<FarmingScreen d={farming({ smart_patrol: { ...SP, minutes: 255 } })} release />),
     "customer, first run (5 minutes)": html(<FarmingScreen d={farming({ smart_patrol: { ...SP, minutes: 5 } })} release />),
+    /* 0.1.6 key scope P2: the character's MP potion level */
+    "customer, character MP level saved": html(<FarmingScreen d={farming({ combat_skill: { ...SKILL, mp_potion_pct: 30 } })} release />),
+    "customer, enabled in this build, character MP level saved": html(<FarmingScreen d={farming({ smart_patrol: SP_LIVE,
+      combat_skill: { ...LIVE, mp_potion_pct: 30 } })} release />),
+    "customer, enabled in this build, map settings not available": html(<FarmingScreen d={farming({ smart_patrol: { ...SP_LIVE, potion: null },
+      combat_skill: LIVE })} release />),
+    "customer, an app that sends no MP level": html(<FarmingScreen d={farming({ combat_skill: SKILL_NO_LEVEL })} release />),
     "development": html(<FarmingScreen d={farming()} release={false} />),
   };
 }

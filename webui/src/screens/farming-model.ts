@@ -113,6 +113,10 @@ export interface CombatSkill {
   /* 0.1.6 Farming UI: what an app run does with the combat skill now (combat_config.page "skill_use_text"), sent with
      or without a saved skill; "" when the app did not send it */
   skillUseText: string;
+  /* 0.1.6 key scope P2: the character's saved MP potion level (combat_config.page "mp_potion_pct"; null = none saved:
+     a run uses the Smart Patrol map's level, SpPotion.mpPct, the fallback); mpLevelSent: the app sent the field (else
+     no level control, and a save never carries it - the saved level is left unchanged) */
+  mpLevel: number | null; mpLevelSent: boolean;
 }
 export const NO_SKILL = "none";                       // the select's value for "no combat skill" (Radix: never "")
 export const LEVEL_UNSET = "unset";
@@ -151,7 +155,33 @@ export function normalizeCombatSkill(raw: unknown): CombatSkill | null {
     mpPotions: typeof raw.mp_potions === "boolean" ? raw.mp_potions : null,
     mpText: mpLook || str(raw.mp_use_text),
     skillUseText: str(raw.skill_use_text),
+    mpLevel: isNum(raw.mp_potion_pct) && raw.mp_potion_pct >= MP_LEVEL_MIN && raw.mp_potion_pct <= MP_LEVEL_MAX ? raw.mp_potion_pct : null,
+    mpLevelSent: "mp_potion_pct" in raw,
   };
+}
+
+/* 0.1.6 key scope P2: the MP potion level the user typed, for combat.save. ok: false = not acceptable (a refusal on the
+   page, nothing sent); value null = not sent (the app did not send the field, or none is saved and the box is left
+   empty: the saved state - the map's level - stays). A saved level cannot be cleared (combat.json keeps it; the app's
+   rule): an empty box then is not acceptable. The range is the app's own (combat_config.mp_pct_ok, FarmConfig.validate). */
+export const MP_LEVEL_MIN = 1, MP_LEVEL_MAX = 95;
+export const MP_LEVEL_REFUSED = `Enter an MP potion level from ${MP_LEVEL_MIN} to ${MP_LEVEL_MAX} %.`;
+export function mpLevelArg(cs: CombatSkill, text: string): { ok: true; value: number | null } | { ok: false } {
+  if (!cs.mpLevelSent) return { ok: true, value: null };
+  if (!text.trim()) return cs.mpLevel == null ? { ok: true, value: null } : { ok: false };
+  const n = potionPct(text);
+  return n == null ? { ok: false } : { ok: true, value: n };
+}
+/* the box's text of the saved level ("" when none is saved) */
+export const mpLevelBox = (cs: CombatSkill) => (cs.mpLevel == null ? "" : String(cs.mpLevel));
+
+/* 0.1.6 key scope P2: which MP potion level applies, said as the run's note says it (assembly.combat_extras: "your
+   character's level" / "this map's level, none saved for your character"); a description of the SAVED setting, never a
+   claim that MP potions are used (their switch and its state say that). */
+export function mpLevelSourceText(cs: CombatSkill, potion: SpPotion | null): string {
+  if (cs.mpLevel != null) return "Your character's level, the same on every map.";
+  const map = potion && potion.mpPct != null ? `This map's level (${potion.mpPct} %)` : "This map's level";
+  return `${map}: none saved for your character.${potion && potion.mpPct != null ? "" : " The map's settings are not available."}`;
 }
 
 /* 0.1.6 settings: the jump attack kinds (msbot/smart_patrol/jump_attack.KINDS), all sent when the one switch is on
@@ -159,13 +189,16 @@ export function normalizeCombatSkill(raw: unknown): CombatSkill | null {
 export const JUMP_KIND_IDS = ["in_place", "advance", "retreat"];
 
 /* The ONE combat.save request of the Combat section: the skill, on / off and the passive level as before, plus the jump
-   attack switch (on: every kind; off: []) and the MP potion switch - each only when the app sent its saved value. */
-export function combatSaveArgs(cs: CombatSkill, skill: string, on: boolean, level: number | null, jump: boolean, mp: boolean): Record<string, unknown> {
+   attack switch (on: every kind; off: []) and the MP potion switch - each only when the app sent its saved value - and
+   (0.1.6 key scope P2) the MP potion level, mpLevelArg's value, only when there is one (never a guessed level). */
+export function combatSaveArgs(cs: CombatSkill, skill: string, on: boolean, level: number | null, jump: boolean, mp: boolean,
+  mpLevel: number | null = null): Record<string, unknown> {
   const none = skill === NO_SKILL;
   const choice = cs.choices.find((c) => c.id === skill) ?? null;
   const args: Record<string, unknown> = { skill: none ? null : skill, enabled: !none && on, passive_level: choice?.passive ? level : null };
   if (cs.jumpAttacks !== null) args.jump_attack = jump ? [...JUMP_KIND_IDS] : [];
   if (cs.mpPotions !== null) args.mp_potions = mp;
+  if (cs.mpLevelSent && mpLevel != null) args.mp_potion_pct = mpLevel;
   return args;
 }
 
@@ -180,7 +213,8 @@ export function hpSourceText(p: SpPotion): string {
   return `For ${p.label} (${p.source}).`;
 }
 
-/* The MP potion level row: the level a run uses (the map's saved MP potion level), or why it is not shown. */
+/* The MP potion level row of an app that sends no character level (CombatSkill.mpLevelSent false): the map's saved MP
+   potion level, or why it is not shown. 0.1.6 key scope P2: otherwise the page shows the level control. */
 export function mpLevelText(potion: SpPotion | null): string {
   return potion && potion.mpPct != null ? `below ${potion.mpPct} % MP` : "not shown (the map's settings are not available)";
 }

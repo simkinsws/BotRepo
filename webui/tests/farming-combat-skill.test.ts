@@ -222,6 +222,13 @@ test("0.1.6 settings: ONE save carries all five fields; a field the app did not 
     { skill: null, enabled: false, passive_level: null, jump_attack: [], mp_potions: true });
   assert.deepEqual(combatSaveArgs(normalizeCombatSkill(RAW)!, "skill_4001344", true, 8, true, true),
     { skill: "skill_4001344", enabled: true, passive_level: 8 });
+  // 0.1.6 key scope P2: the MP potion level only when the app sent the field and there is a level to send
+  const lv = normalizeCombatSkill({ ...SETTINGS, mp_potion_pct: null })!;
+  assert.deepEqual(combatSaveArgs(lv, NO_SKILL, false, null, true, true, 35),
+    { skill: null, enabled: false, passive_level: null, jump_attack: ["in_place", "advance", "retreat"], mp_potions: true, mp_potion_pct: 35 });
+  assert.equal("mp_potion_pct" in combatSaveArgs(lv, NO_SKILL, false, null, true, true, null), false);   // none: not sent
+  assert.equal("mp_potion_pct" in combatSaveArgs(lv, NO_SKILL, false, null, true, true), false);
+  assert.equal("mp_potion_pct" in combatSaveArgs(cs, NO_SKILL, false, null, true, true, 35), false);       // app sent none
 });
 
 test("0.1.6 settings: the MP potion level row", () => {
@@ -245,10 +252,12 @@ test("render: 0.1.6 settings - one jump switch, the MP switch, the app's lines a
   // its "not used" sentence, beside "not enabled in this build"
   assert.match(t, /Jump attacks Not enabled in this build Attack while jumping where the platform leaves room\./);
   assert.match(dec(h), /data-ds-tip="[^"]*is not enabled in this build\. When the bot attacks, it attacks standing\."/);
-  assert.match(t, /MP potions Not enabled in this build/); assert.match(t, /\(its map settings\)\. Blue Potion on key End\./);
+  assert.match(t, /MP potions Not enabled in this build/);
+  assert.match(t, /none saved for your character\. Blue Potion on key End\./);           // P2: the character's level
   assert.match(dec(h), /data-ds-tip="[^"]*is not enabled in this build\. Blue Potion on key End\."/);
   assert.doesNotMatch(dec(h), /data-ds-tip="[^"]*(does not use jump attacks yet|MP potions are not used in this version)/);
-  assert.match(t, /MP potion level below 20 % MP For FSoE \(100040000\) \(its map settings\)\./);
+  assert.match(t, /MP potion level % MP This map's level \(20 %\): none saved for your character\./);
+  assert.doesNotMatch(t, /its map settings/);
   assert.equal((t.match(/Save combat settings/g) ?? []).length, 1); assert.doesNotMatch(t, /Save combat skill/);
   assert.equal((h.match(/role="switch"/g) ?? []).length, 1 + 1 + 1 + 1);   // Smart Patrol's, the skill's, jumps, MP
   assert.ok(!claims(t), t);

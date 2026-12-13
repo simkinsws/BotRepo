@@ -59,6 +59,12 @@ Lookup (pure functions; D-7: an ambiguity is shown, never guessed):
   (assembly.combat_extras: the saved switch, fail closed), on top of everything app_config.mp_live() needs.
   mp_use_text(switch) / the MP lookup's ending never say MP potions are used while the saved switch is off
   (MP_SWITCHED_OFF); without a live MP capability the texts are the C2 ones.
+0.1.6 key scope P2 (owner 2026-12-13: the MP potion level per character, consistent with HP): an OPTIONAL number field
+  "mp_potion_pct" (1 to 95, the FarmConfig.validate rule), exactly the "mp_potions" pattern: written only when saved (a
+  file without it stays byte-identical), Config.mp_potion_pct None = none saved / keep, check_args takes it only when
+  the request carries it, save keeps the file's own when the request does not. Missing = none saved for the character:
+  a run uses the Smart Patrol map's saved mp_potion_pct exactly as before (assembly.combat_extras); saved = the
+  character's level, used on every map. 0.1.5 never reads combat.json; keys.json is unchanged.
 skill_range: base range + the passive's bonus at the chosen level, WITH its source label (an estimate stays one; a
 level whose bonus the data lacks shows the base only, with a note: never interpolated)."""
 import json
@@ -109,7 +115,9 @@ JUMP_USED = ("When Smart Patrol attacks with combat on, it may jump while attack
              "platform leaves room; otherwise it attacks standing.")
 JUMP_OFF = "Jump attacks are switched off: when the bot attacks, it attacks standing."
 MP_FIELD = "mp_potions"             # 0.1.6 settings: the optional MP potion switch (module docstring)
-OPTIONAL_FIELDS = frozenset({JUMP_FIELD, MP_FIELD})
+MP_PCT_FIELD = "mp_potion_pct"      # 0.1.6 key scope P2: the optional MP potion level of the character (docstring)
+MP_PCT_MIN, MP_PCT_MAX = 1, 95      # FarmConfig.validate's potion level rule (msbot/farm/config.py)
+OPTIONAL_FIELDS = frozenset({JUMP_FIELD, MP_FIELD, MP_PCT_FIELD})
 MP_SWITCHED_OFF = "MP potions are switched off on the Farming page."
 _KEY_NAMES = {"ControlLeft": "L Ctrl", "ControlRight": "R Ctrl", "AltLeft": "L Alt", "AltRight": "R Alt",
               "ShiftLeft": "L Shift", "ShiftRight": "R Shift", "ArrowUp": "Up", "ArrowDown": "Down",
@@ -132,6 +140,7 @@ class Config:
     jump_attack: tuple = None       # 0.1.6 C3 / settings: None = no field (ON by default) / keep; () = off ([] in the
     #                                 file); a non-empty tuple = ON (the saved list; a run uses every kind: jump_on)
     mp_potions: bool = None         # 0.1.6 settings: True = switched on; None = none saved (off) / keep; False = off
+    mp_potion_pct: float = None     # 0.1.6 key scope P2: the character's MP potion level; None = none saved / keep
 
     def to_json(self):
         d = {"format": FORMAT, "skill": self.skill, "enabled": self.enabled, "passive_level": self.passive_level}
@@ -139,6 +148,8 @@ class Config:
             d[JUMP_FIELD] = list(self.jump_attack)
         if self.mp_potions:                                     # only when switched on (missing = off)
             d[MP_FIELD] = True
+        if self.mp_potion_pct is not None:                      # only when saved (missing = the map's level)
+            d[MP_PCT_FIELD] = self.mp_potion_pct
         return d
 
 
@@ -164,6 +175,12 @@ def stamp(data_root):
 
 def _level_ok(x):
     return x is None or (type(x) is int and 0 <= x <= 99)
+
+
+def mp_pct_ok(x):
+    """0.1.6 key scope P2: an MP potion level as stored or requested - a number (int or float, never bool, finite)
+    from MP_PCT_MIN to MP_PCT_MAX, the FarmConfig.validate rule."""
+    return type(x) in (int, float) and MP_PCT_MIN <= x <= MP_PCT_MAX
 
 
 def kept(note):
@@ -200,7 +217,10 @@ def parse(raw):
     mp = doc.get(MP_FIELD, False)
     if type(mp) is not bool:
         raise ConfigError("the MP potion setting is damaged")
-    return Config(skill, on, level, kinds, True if mp else None)
+    pct = doc.get(MP_PCT_FIELD)                             # P2: no field = none saved (the map's level)
+    if MP_PCT_FIELD in doc and not mp_pct_ok(pct):
+        raise ConfigError("the MP potion level is damaged")
+    return Config(skill, on, level, kinds, True if mp else None, pct)
 
 
 def jump_on(cfg, note):
@@ -259,7 +279,8 @@ def save(data_root, cfg):
     cfg.jump_attack None keeps the file's own setting (no field - ON - when there is none or it is damaged); () switches
     them off (written as []); a list is written as it is; the reply carries the field whenever the file has it.
     0.1.6 settings: cfg.mp_potions None keeps the file's own switch; False switches it off, stored as no field; the
-    reply carries it only when on."""
+    reply carries it only when on. 0.1.6 key scope P2: cfg.mp_potion_pct None keeps the file's own level (none when
+    there is none or the file is damaged); a number is written as it is; the reply carries it whenever it is saved."""
     path = combat_path(data_root)
     try:
         try:
@@ -288,6 +309,8 @@ def save(data_root, cfg):
         if cfg.mp_potions is None:                      # a request without it keeps the file's MP potion switch
             cfg = replace(cfg, mp_potions=None if old is None else old.mp_potions)
         cfg = replace(cfg, mp_potions=True if cfg.mp_potions else None)        # False = off: stored as no field
+        if cfg.mp_potion_pct is None:                   # P2: a request without it keeps the file's MP potion level
+            cfg = replace(cfg, mp_potion_pct=None if old is None else old.mp_potion_pct)
         data = (json.dumps(cfg.to_json(), indent=1) + "\n").encode("utf-8")
         why = None
         try:
@@ -581,11 +604,13 @@ def check_args(a, prof, cat):
     """The Config of a combat.save request ({skill, enabled, passive_level}, exactly; 0.1.6 C3: optionally also
     "jump_attack", a list of kinds - [] switches them off, any kind switches them on (a run uses every kind);
     without it save keeps the saved setting; 0.1.6 settings:
-    optionally also "mp_potions", true or false - without it save keeps the saved switch), the skill stored by its
-    canonical id; raises character_keys.Refusal."""
+    optionally also "mp_potions", true or false - without it save keeps the saved switch; 0.1.6 key scope P2:
+    optionally also "mp_potion_pct", the character's MP potion level, a number from 1 to 95 - without it save keeps
+    the saved level), the skill stored by its canonical id; raises character_keys.Refusal."""
     if not isinstance(a, dict) or set(a) - OPTIONAL_FIELDS != set(ARGS):
-        raise CK.Refusal("args", f"expected exactly {list(ARGS)} (and optionally {JUMP_FIELD!r}, {MP_FIELD!r})")
-    jump = mp = None
+        raise CK.Refusal("args", f"expected exactly {list(ARGS)} (and optionally {JUMP_FIELD!r}, {MP_FIELD!r}, "
+                                 f"{MP_PCT_FIELD!r})")
+    jump = mp = pct = None
     if JUMP_FIELD in a:
         jump, why = _jump_kinds(a[JUMP_FIELD])
         if why is not None:
@@ -594,7 +619,11 @@ def check_args(a, prof, cat):
         if type(a[MP_FIELD]) is not bool:
             raise CK.Refusal("args", "MP potions must be true or false")
         mp = a[MP_FIELD]
-    return replace(_check_skill(a, prof, cat), jump_attack=jump, mp_potions=mp)
+    if MP_PCT_FIELD in a:
+        if not mp_pct_ok(a[MP_PCT_FIELD]):
+            raise CK.Refusal("args", f"the MP potion level must be a number from {MP_PCT_MIN} to {MP_PCT_MAX} %")
+        pct = a[MP_PCT_FIELD]
+    return replace(_check_skill(a, prof, cat), jump_attack=jump, mp_potions=mp, mp_potion_pct=pct)
 
 
 def _check_skill(a, prof, cat):
@@ -644,7 +673,9 @@ def page(data_root, prof, cat, order=()):
     ("jump_text", jump_page_text), the MP potion switch ("mp_potions") and the live texts ("jump_use_text",
     "mp_use_text": what an app run does with them now, never the constants alone). 0.1.6 Farming UI: also
     "skill_use_text" (skill_use_text), the same for the combat skill, sent with or without a saved skill (the status of
-    no saved skill is "off" with no text)."""
+    no saved skill is "off" with no text). 0.1.6 key scope P2: also "mp_potion_pct", the character's saved MP potion
+    level, or None (none saved: a run uses the Smart Patrol map's level, which the page shows from
+    page_data.smart_patrol's "mp_pct", the fallback)."""
     from . import combat_profile as P
     cfg, note = read(data_root)
     keys = read_keys(data_root)
@@ -665,7 +696,7 @@ def page(data_root, prof, cat, order=()):
            "mp_potion": mp_potion_lookup(cat, keys, order, switch=cfg.mp_potions is True).to_json(),
            "jump_attacks": jump_on(cfg, note), "jump_text": jump_page_text(jump_on(cfg, note)),
            "skill_use_text": skill_use_text(), "jump_use_text": jump_use_text(), "mp_potions": cfg.mp_potions is True,
-           "mp_use_text": mp_use_text(cfg.mp_potions is True)}
+           "mp_use_text": mp_use_text(cfg.mp_potions is True), "mp_potion_pct": cfg.mp_potion_pct}
     return out
 
 

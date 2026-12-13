@@ -2,8 +2,9 @@
    Run: npm test. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CUSTOM_MINUTES, HP_FROM_CHARACTER, MP_TEXT, capabilityLine, capabilityText, durationChoice, durationOptions, durationText,
-  hpSourceText, minutesValue, normalizeSmartPatrol, potionPct } from "../src/screens/farming-model.ts";
+import { CUSTOM_MINUTES, HP_FROM_CHARACTER, MP_LEVEL_REFUSED, MP_TEXT, capabilityLine, capabilityText, durationChoice, durationOptions,
+  durationText, hpSourceText, minutesValue, mpLevelArg, mpLevelBox, mpLevelSourceText, normalizeCombatSkill, normalizeSmartPatrol,
+  potionPct } from "../src/screens/farming-model.ts";
 
 /* the provider's shape (tests/test_f13_app_wiring.py builds the same) */
 const RAW = {
@@ -41,6 +42,34 @@ test("0.1.6 key scope P1: the HP potion line names no map while the character's 
     "From the settings of FSoE (100040000) until you save your keys in Keyboard Mapping.");
   // an earlier version's set-up (read only): the former line
   assert.equal(hpSourceText({ ...p, source: "linked set-up (read only)" }), "For FSoE (100040000) (linked set-up (read only)).");
+});
+
+/* 0.1.6 key scope P2: the character's MP potion level (combat_config.page "mp_potion_pct"; none saved = the map's level) */
+const CS = { skill: null, enabled: false, passive_level: null, status: { state: "off", text: "" }, choices: [], mp_potions: false };
+test("P2: the MP potion level - read as sent, the box's value checked on the page, which level applies said", () => {
+  const none = normalizeCombatSkill({ ...CS, mp_potion_pct: null })!, own = normalizeCombatSkill({ ...CS, mp_potion_pct: 30 })!;
+  assert.deepEqual([none.mpLevel, none.mpLevelSent, own.mpLevel, own.mpLevelSent], [null, true, 30, true]);
+  const old = normalizeCombatSkill(CS)!;                                    // an app that does not send it
+  assert.deepEqual([old.mpLevel, old.mpLevelSent], [null, false]);
+  for (const bad of [0, 96, "30", true, [30]]) assert.equal(normalizeCombatSkill({ ...CS, mp_potion_pct: bad })!.mpLevel, null, String(bad));
+  assert.equal(normalizeCombatSkill({ ...CS, mp_potion_pct: 12.5 })!.mpLevel, 12.5);
+  // the box: its saved text; a typed level 1..95 sent; none saved and left empty: nothing sent; a saved one never cleared
+  assert.deepEqual([mpLevelBox(none), mpLevelBox(own)], ["", "30"]);
+  assert.deepEqual(mpLevelArg(none, ""), { ok: true, value: null });
+  assert.deepEqual(mpLevelArg(none, " 25 "), { ok: true, value: 25 });
+  assert.deepEqual(mpLevelArg(own, "30"), { ok: true, value: 30 });
+  assert.deepEqual(mpLevelArg(own, "12.5"), { ok: true, value: 12.5 });
+  for (const t of ["", "0", "96", "-1", "x", "1e2"]) assert.deepEqual(mpLevelArg(own, t), { ok: false }, t);
+  for (const t of ["0", "96", "abc"]) assert.deepEqual(mpLevelArg(none, t), { ok: false }, t);
+  assert.deepEqual(mpLevelArg(old, "40"), { ok: true, value: null });         // the app sent none: never sent
+  assert.equal(MP_LEVEL_REFUSED, "Enter an MP potion level from 1 to 95 %.");
+  // which level applies (the run's note says the same: assembly.MP_LEVEL_OWN / MP_LEVEL_MAP)
+  const p = { key: "delete", pct: 50, attackKey: "ctrl", source: "character keys", map: "100040000", label: "FSoE (100040000)", mpPct: 20 };
+  assert.equal(mpLevelSourceText(own, p), "Your character's level, the same on every map.");
+  assert.equal(mpLevelSourceText(none, p), "This map's level (20 %): none saved for your character.");
+  assert.equal(mpLevelSourceText(none, { ...p, mpPct: null }), "This map's level: none saved for your character. The map's settings are not available.");
+  assert.equal(mpLevelSourceText(none, null), "This map's level: none saved for your character. The map's settings are not available.");
+  for (const x of [mpLevelSourceText(own, p), mpLevelSourceText(none, p)]) assert.doesNotMatch(x, /FSoE|100040000|used|drinks/i);
 });
 
 test("MP potions are never settable here: the app's own line; anything else reads as not enabled", () => {
