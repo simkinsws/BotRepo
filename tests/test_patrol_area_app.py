@@ -1,5 +1,6 @@
 """Restricted Patrol Area in the app's start chain (0.1.7; owner OD-3, OD-9, OD-10 of 2026-12-14):
-  - app_config.APP_PATROL_AREA_APPROVED is committed False: nothing is read, no note, no refusal (tests inject True);
+  - app_config.APP_PATROL_AREA_APPROVED is committed True for the 0.1.7 release (owner, 2026-12-14); False (tests
+    inject it): nothing is read, no note, no refusal;
   - readiness (review F3): an area refusal is also Resolved.refusal, so readiness is "not ready" with its text;
   - with it True: no file / cleared = the whole map; a valid area = its rectangle, a note and the Start-confirmation
     line; a changed map (pin_changed), an invalid area, a damaged file or a newer version's file REFUSE the Start with
@@ -67,8 +68,9 @@ class Base(unittest.TestCase):
 
 
 class TestResolve(Base):
-    def test_the_committed_constant_is_false(self):
-        self.assertIs(AC.APP_PATROL_AREA_APPROVED, False)
+    def test_the_committed_constant_is_true_and_test_build_is_none(self):
+        self.assertIs(AC.APP_PATROL_AREA_APPROVED, True)                 # 0.1.7 release (owner, 2026-12-14)
+        self.assertIsNone(AC.TEST_BUILD)                                  # never a test-build marker on this line
         self.assertIsNone(PROFILE.product(combat=True)[0].patrol_area)    # every other caller: the whole map
 
     def test_without_the_approval_nothing_is_read(self):
@@ -77,7 +79,8 @@ class TestResolve(Base):
             res = self.resolve(approved=False)
         self.assertEqual((res.patrol_area, res.area_refusal, res.area_platforms), (None, None, ()))
         self.assertFalse([n for n in res.notes if "patrol area" in n])
-        f = res.as_features()
+        with mock.patch.object(AC, "APP_PATROL_AREA_APPROVED", False):    # (read when the summary is written)
+            f = res.as_features()
         self.assertEqual((f["patrol_area"], f["patrol_area_approved"], f["patrol_area_refusal"]), (None, False, None))
 
     def test_no_area_or_a_cleared_one_is_the_whole_map(self):

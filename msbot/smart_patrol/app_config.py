@@ -51,8 +51,9 @@ APP_EXPLORE_UNSEEN_APPROVED = True       # 0.1.6 release (owner D-a, 2026-12-13)
 EXPLORE_NOTE = "exploration of platforms out of view (INV-80): on"
 # Restricted Patrol Area (0.1.7, SmartPatrolConfig.patrol_area, area.py; owner OD-10, 2026-12-14): the run uses the map's
 # saved area (msbot.patrol_area) only while this is True. False: nothing is read, no note, no refusal - the whole map, as
-# before. Stays False until the owner accepts it (tests inject it).
-APP_PATROL_AREA_APPROVED = False
+# before. 0.1.7 release (owner, 2026-12-14: acceptance closed on lab sessions PA1 + PA3, C1 merged): True. No saved
+# area (or a cleared one) = the whole map, unchanged.
+APP_PATROL_AREA_APPROVED = True
 AREA_FIX = "open Patrol area on the Farming page, then save the area again or clear it"
 
 MAX_SECONDS = 18000.0                    # 0.1.6 D-1 (owner, 2026-12-12): the longest app session, 300 minutes (was P4's

@@ -103,7 +103,8 @@ class TestPatrolAreaCommands(unittest.TestCase):
         ok, d = self.cmd("get", {"map_id": MID})
         self.assertTrue(ok)
         self.assertEqual((d["state"], d["note"], d["rect"], d["validation"], d["review"], d["running"], d["used"]),
-                         ("none", None, None, None, False, False, False))   # used: the committed constant (False)
+                         ("none", None, None, None, False, False, True))    # used: the committed constant (True
+                                                                            # since the 0.1.7 release, owner 2026-12-14)
         g = d["geometry"]
         self.assertEqual(g["extent"], [0.0, 0.0, 100.0, 60.0])
         self.assertEqual(g["min"], [PA.MIN_W, PA.MIN_H])
@@ -125,6 +126,11 @@ class TestPatrolAreaCommands(unittest.TestCase):
         self.assertIn("pin_changed", [f["code"] for f in d["validation"]["findings"]])
 
     def test_get_cleared_unreadable_and_newer_schema(self):
+        """The texts while the area is NOT used (APP_PATROL_AREA_APPROVED injected False; committed True since 0.1.7)."""
+        from msbot.smart_patrol import app_config as AC
+        p = mock.patch.object(AC, "APP_PATROL_AREA_APPROVED", False)
+        p.start()
+        self.addCleanup(p.stop)
         self.path.parent.mkdir(parents=True)
         self.path.write_text(json.dumps({"schema": 1, "map_id": MID, "rect": None}), encoding="utf-8")
         self.assertEqual(self.cmd("get", {"map_id": MID})[1]["state"], "cleared")
@@ -152,7 +158,8 @@ class TestPatrolAreaCommands(unittest.TestCase):
             ok, d = self.cmd("get", {"map_id": MID})
         self.assertEqual((ok, d["state"], d["note"]), (True, "other_schema", CMD.OTHER_SCHEMA_USED))   # (review M4)
         self.assertNotIn("ignores", CMD.OTHER_SCHEMA_USED)
-        self.assertIs(self.cmd("get", {"map_id": MID})[1]["used"], False)
+        with mock.patch.object(AC, "APP_PATROL_AREA_APPROVED", False):
+            self.assertIs(self.cmd("get", {"map_id": MID})[1]["used"], False)
 
     def test_get_no_geometry(self):
         self.held = {"id": OTHER, "label": "No geometry"}
