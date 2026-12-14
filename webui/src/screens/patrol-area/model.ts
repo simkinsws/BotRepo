@@ -20,6 +20,8 @@ export type SavedState = "none" | "cleared" | "ok" | "unreadable" | "other_schem
 export interface Loaded {
   state: SavedState; note: string | null; rect: Rect | null; validation: Validation | null; review: boolean; running: boolean;
   geometry: GeometryInfo | null;
+  /** Smart Patrol uses a saved area in this build (the app's APP_PATROL_AREA_APPROVED); the texts follow it */
+  used: boolean;
 }
 export type Mode = "draw" | "move" | "select";
 export type Handle = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
@@ -65,7 +67,7 @@ export function asLoaded(x: unknown): Loaded | null {
   const state = geometry ? x.state as SavedState : "no_geometry";
   return { state, note: typeof x.note === "string" ? x.note : null, rect: state === "ok" ? asRect(x.rect) : null,
     validation: state === "ok" ? asValidation(x.validation) : null, review: state === "ok" && x.review === true,
-    running: x.running === true, geometry };
+    running: x.running === true, geometry, used: x.used === true };
 }
 
 /* ------------------------------------------------------------------------------------------------ pointer -> map */
@@ -266,6 +268,9 @@ export const zoomLabel = (z: number) => `${Math.round(z * 100)} %`;
 export const TITLE = "Patrol area";
 /** The runtime notice (owner: the dialog says clearly that Smart Patrol does not use the area yet). */
 export const NOT_USED = "Not used by Smart Patrol yet. A saved area is kept for a later version; until then Smart Patrol patrols the whole map.";
+/** ... once it does (owner OD-2 / OD-9: other platforms are only crossed on the way; outside the area it returns first). */
+export const USED = "Smart Patrol farms only inside the saved area. Other platforms are only crossed on the way, and outside the area it returns first. Without a saved area it uses the whole map.";
+export const notice = (l: Loaded | null) => (l?.used ? USED : NOT_USED);
 export const WHOLE_MAP = "Whole map";
 export const WHOLE_MAP_TEXT = "No patrol area is saved, so Smart Patrol uses the whole map.";
 /** A saved file exists but is not used (never "no area is saved" for it). */
@@ -273,6 +278,13 @@ export const NOT_USED_FILE_TEXT: Partial<Record<SavedState, string>> = {
   unreadable: "The saved area cannot be read, so Smart Patrol uses the whole map.",
   other_schema: "An area saved by a newer version is kept but not used here, so Smart Patrol uses the whole map.",
 };
+/** ... once Smart Patrol uses the area (owner OD-3: such a file stops the Start, never the whole map in its place). */
+export const USED_FILE_TEXT: Partial<Record<SavedState, string>> = {
+  unreadable: "The saved area cannot be read, so Smart Patrol does not start on this map. Save an area again or clear it.",
+  other_schema: "An area saved by a newer version is kept, so Smart Patrol does not start on this map in this version.",
+};
+const NOT_STARTING = "Until then Smart Patrol does not start on this map.";
+const NEWER_NOT_STARTING = "Smart Patrol does not start on this map in this version.";
 export const REVIEW_TITLE = "Map data changed - review the area";
 export const REVIEW_TEXT = "The map's data was updated after this area was saved. Check which platforms are inside and save the area again.";
 export const RUNNING_TEXT = "Smart Patrol is running - stop it to change the patrol area.";
@@ -297,8 +309,9 @@ export function stateBanner(l: Loaded): { tone: Tone; title: string; text: strin
   switch (l.state) {
     case "no_geometry": return { tone: "warning", title: "Not available for this map", text: l.note ?? "This map has no map geometry, so a patrol area cannot be used on it." };
     case "unreadable": return { tone: "warning", title: "The saved area cannot be read", text: l.note ?? "The saved patrol area cannot be read, so it is ignored." };
-    case "other_schema": return { tone: "info", title: "Saved by a newer version", text: `${l.note ?? "The patrol area was saved by a newer version of the bot."} ${READ_ONLY}` };
-    case "ok": return l.review ? { tone: "warning", title: REVIEW_TITLE, text: REVIEW_TEXT } : null;
+    case "other_schema": return { tone: l.used ? "warning" : "info", title: "Saved by a newer version",
+      text: `${l.note ?? "The patrol area was saved by a newer version of the bot."} ${l.used ? `${NEWER_NOT_STARTING} ` : ""}${READ_ONLY}` };
+    case "ok": return l.review ? { tone: "warning", title: REVIEW_TITLE, text: l.used ? `${REVIEW_TEXT} ${NOT_STARTING}` : REVIEW_TEXT } : null;
     default: return null;
   }
 }
@@ -309,27 +322,29 @@ export function entrySummary(l: Loaded | null, failed: boolean): { text: string;
   if (!l) return { text: "Loading...", tone: null };
   switch (l.state) {
     case "no_geometry": return { text: "Not available for this map.", tone: null };
-    case "unreadable": return { text: "The saved area cannot be read - the whole map is used.", tone: "warning" };
-    case "other_schema": return { text: "Saved by a newer version - the whole map is used.", tone: "info" };
-    case "ok": return l.review ? { text: "Map data changed - review the area.", tone: "warning" }
-      : { text: "Area saved - not used by Smart Patrol yet.", tone: "success" };
+    case "unreadable": return l.used ? { text: "The saved area cannot be read - Smart Patrol does not start until you fix it.", tone: "warning" }
+      : { text: "The saved area cannot be read - the whole map is used.", tone: "warning" };
+    case "other_schema": return l.used ? { text: "Saved by a newer version - Smart Patrol does not start on this map.", tone: "warning" }
+      : { text: "Saved by a newer version - the whole map is used.", tone: "info" };
+    case "ok": return l.review ? { text: l.used ? "Map data changed - review and save the area again." : "Map data changed - review the area.", tone: "warning" }
+      : { text: l.used ? "Area saved - Smart Patrol farms inside it." : "Area saved - not used by Smart Patrol yet.", tone: "success" };
     default: return { text: "Whole map.", tone: null };
   }
 }
 
 /** The status of the edited area beside the map: the validation's findings (Python's words), or the whole-map text. */
 export function areaLines(edited: Rect | null, v: Validation | null, vFor: Rect | null, checkFailed = false,
-                          state: SavedState | null = null): { level: Level | "info"; text: string }[] {
-  if (!edited) return [{ level: "info", text: (state && NOT_USED_FILE_TEXT[state]) || WHOLE_MAP_TEXT }];
+                          state: SavedState | null = null, used = false): { level: Level | "info"; text: string }[] {
+  if (!edited) return [{ level: "info", text: (state && (used ? USED_FILE_TEXT : NOT_USED_FILE_TEXT)[state]) || WHOLE_MAP_TEXT }];
   if (!v || !sameRect(vFor, edited)) return [{ level: "info", text: checkFailed ? CHECK_FAILED : CHECKING }];
   return v.findings.map((f) => ({ level: f.level, text: f.text }));
 }
 
 /** The answer to Save / Clear in plain words (never "saved" unless the app read the file back). */
-export function outcomeMessage(ok: boolean, detail: string, what: "save" | "clear"): Message {
+export function outcomeMessage(ok: boolean, detail: string, what: "save" | "clear", used = false): Message {
   const d = parseDetail(detail);
   if (ok && d?.outcome === "verified") {
-    return what === "save" ? { tone: "success", text: "Saved. Smart Patrol does not use the area yet." }
+    return what === "save" ? { tone: "success", text: used ? "Saved. Smart Patrol farms inside this area from the next Start." : "Saved. Smart Patrol does not use the area yet." }
       : { tone: "success", text: "The patrol area is removed. Smart Patrol uses the whole map." };
   }
   const reason = typeof d?.reason === "string" && d.reason ? d.reason : null;

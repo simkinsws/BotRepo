@@ -318,9 +318,10 @@ class TestClosedLoop(unittest.TestCase):
 
     def test_a_narrow_clip_stays_put(self):
         """an area 4 px wide on the long ground (OD-8, widened to 2 x 3 + 1 = 7 px): the bot walks into it and patrols
-        there - no leg, no level change, never beyond the widened clip. MEASURED, not asserted: the two turn points are
-        one marker pixel apart, so this clip turns on almost every tick (398 of 399 walk ticks; a 9-px clip 80, today's
-        7.8-px platform 13 100) - reported to the owner with the PROVISIONAL value, unchanged here."""
+        there - no leg, no level change, never beyond the widened clip. Measured in this mock, not asserted: the two
+        turn points are one marker pixel apart, so this clip turns on almost every walk tick (398 turns in 399 walk
+        ticks over 40 s; a 9-px clip 80; today's 7.8-px platform 13 100) - reported with the PROVISIONAL value,
+        unchanged here."""
         w = World(J.GEO)
         c, recs = M.run_combat(J.Body(0, 80.0), 90.0, cfg=combat((100.0, 152.8, 104.0, 158.0)))
         self.assertFalse(J.changes(recs))

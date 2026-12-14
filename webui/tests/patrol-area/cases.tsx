@@ -29,7 +29,7 @@ const V_DRAWN: Validation = { status: "warning", rect: DRAWN, platforms: [{ id: 
 const V_ERR: Validation = { status: "error", rect: [1, 1, 3, 2], platforms: [],
   findings: [{ level: "error", code: "too_small", text: "The rectangle is too small. Draw a larger one, or click a platform to select just that platform." }] };
 
-const L = (over: Partial<Loaded> = {}): Loaded => ({ state: "none", note: null, rect: null, validation: null, review: false, running: false, geometry: GEO, ...over });
+const L = (over: Partial<Loaded> = {}): Loaded => ({ state: "none", note: null, rect: null, validation: null, review: false, running: false, geometry: GEO, used: false, ...over });
 const html = (initial: Initial) => renderToStaticMarkup(
   <DsScope className="km-editor patrol-area-scope"><PatrolAreaEditor map={MAP} onClose={() => {}} initial={{ picture: PICTURE, box: [600, 360], ...initial }} /></DsScope>);
 
@@ -53,6 +53,11 @@ export function cases(): Record<string, string> {
       msg: { tone: "danger", text: "Not saved: the patrol area could not be written. The saved area is unchanged." } }),
     "saved message": html({ loaded: L({ state: "ok", rect: AREA, validation: V_OK }), mode: "move", msg: { tone: "success", text: "Saved. Smart Patrol does not use the area yet." } }),
     "zoomed": html({ loaded: L({ state: "ok", rect: AREA, validation: V_OK }), zoom: 8 }),
+    // once Smart Patrol uses the area (app_config.APP_PATROL_AREA_APPROVED; owner OD-3 / OD-9)
+    "used, saved area": html({ loaded: L({ state: "ok", rect: AREA, validation: V_OK, used: true }), mode: "move" }),
+    "used, map data changed": html({ loaded: L({ state: "ok", rect: AREA, validation: V_PIN, review: true, used: true }), mode: "move" }),
+    "used, unreadable": html({ loaded: L({ state: "unreadable", used: true, note: "The saved patrol area for this map cannot be read. Smart Patrol does not start on this map until you save the area again or clear it." }) }),
+    "used, newer version": html({ loaded: L({ state: "other_schema", used: true, note: "The patrol area was saved by a newer version of the bot; this version does not overwrite it." }) }),
     "entry": renderToStaticMarkup(<DsScope><PatrolAreaEntry map={MAP} label={<span>Patrol area</span>} /></DsScope>),
     "entry, no map": renderToStaticMarkup(<DsScope><PatrolAreaEntry map={null} label={<span>Patrol area</span>} /></DsScope>),
   };

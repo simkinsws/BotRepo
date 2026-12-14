@@ -102,8 +102,8 @@ class TestPatrolAreaCommands(unittest.TestCase):
     def test_get_no_area(self):
         ok, d = self.cmd("get", {"map_id": MID})
         self.assertTrue(ok)
-        self.assertEqual((d["state"], d["note"], d["rect"], d["validation"], d["review"], d["running"]),
-                         ("none", None, None, None, False, False))
+        self.assertEqual((d["state"], d["note"], d["rect"], d["validation"], d["review"], d["running"], d["used"]),
+                         ("none", None, None, None, False, False, False))   # used: the committed constant (False)
         g = d["geometry"]
         self.assertEqual(g["extent"], [0.0, 0.0, 100.0, 60.0])
         self.assertEqual(g["min"], [PA.MIN_W, PA.MIN_H])
@@ -135,6 +135,19 @@ class TestPatrolAreaCommands(unittest.TestCase):
         ok, d = self.cmd("get", {"map_id": MID})
         self.assertEqual((ok, d["state"], d["note"], d["rect"]), (True, "other_schema", PA.OTHER_SCHEMA_NOTE, None))
         self.assertIsNotNone(d["geometry"])                                  # shown, read only (the page's rule)
+
+    def test_get_once_smart_patrol_uses_the_area(self):
+        """owner OD-3 / OD-9: with app_config.APP_PATROL_AREA_APPROVED the page is told ("used") and an unreadable file
+        says the Start is refused, never "the whole map is used"."""
+        from msbot.smart_patrol import app_config as AC
+        with mock.patch.object(AC, "APP_PATROL_AREA_APPROVED", True):
+            self.assertIs(self.cmd("get", {"map_id": MID})[1]["used"], True)
+            self.path.parent.mkdir(parents=True)
+            self.path.write_text("{ not json", encoding="utf-8")
+            ok, d = self.cmd("get", {"map_id": MID})
+        self.assertEqual((ok, d["state"], d["note"], d["used"]), (True, "unreadable", CMD.UNREADABLE_USED, True))
+        self.assertNotIn("whole map", CMD.UNREADABLE_USED)
+        self.assertIs(self.cmd("get", {"map_id": MID})[1]["used"], False)
 
     def test_get_no_geometry(self):
         self.held = {"id": OTHER, "label": "No geometry"}
