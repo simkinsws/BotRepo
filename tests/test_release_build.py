@@ -261,9 +261,9 @@ class TestInstallerScript(unittest.TestCase):
         self.assertEqual(self.setup["AppMutex"], single_instance.NAME)
 
     def test_the_shown_name_is_the_brand_and_the_identifiers_are_unchanged(self):
-        """Owner, 2026-12-14: VORQETIX is the DISPLAY name (wizard, Add/Remove Programs, folder-page messages). The
-        AppId, the default folder, the shortcut file names, the EXE and the setup file name keep the former names, so
-        an upgrade finds and replaces the existing installation and leaves no second shortcut behind."""
+        """Owner, 2026-12-14: VORQETIX is the DISPLAY name (wizard, Add/Remove Programs, folder-page messages, and the
+        Start-menu / desktop shortcuts: no existing installation is migrated). The AppId, the default folder, the EXE
+        and the setup file name keep the former names, so an upgrade and Auto Update find the existing installation."""
         from msbot.branding import PRODUCT_NAME
         self.assertEqual(self.defines["AppDisplayName"], PRODUCT_NAME)
         for key in ("AppName", "UninstallDisplayName"):
@@ -274,7 +274,7 @@ class TestInstallerScript(unittest.TestCase):
         self.assertEqual(self.expand(self.setup["DefaultDirName"]), r"{userpf}\MS Farm Bot")
         self.assertEqual(self.expand(self.setup["DefaultGroupName"]), "MS Farm Bot")
         self.assertEqual([i.split(";", 1)[0] for i in map(self.expand, self.sec["Icons"])],
-                         [r'Name: "{autoprograms}\MS Farm Bot"', r'Name: "{autodesktop}\MS Farm Bot"'])
+                         [r'Name: "{autoprograms}\VORQETIX"', r'Name: "{autodesktop}\VORQETIX"'])
         self.assertEqual((self.defines["AppExe"], self.setup["SetupMutex"]), ("MSFarmBot.exe", "MSFarmBotSetup"))
         self.assertEqual(self.setup["OutputBaseFilename"], "MSFarmBot-Setup-{#AppVersion}{#Label}")
         self.assertIn(f'Description: "Start {PRODUCT_NAME}"', self.expand(self.sec["Run"][0]))

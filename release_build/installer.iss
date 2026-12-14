@@ -43,11 +43,12 @@
 #endif
 
 ; AppName is an IDENTIFIER: the default install folder {userpf}\<AppName> (msbot.release.APP_DIR_NAME,
-; msbot.install_layout.install_root) and the Start-menu / desktop shortcut FILE names (an upgrade overwrites them in
-; place; a new name would leave the old shortcut behind). Never derive a name from AppDisplayName.
+; msbot.install_layout.install_root). Never derive an identifier from AppDisplayName.
 ; AppDisplayName is DISPLAY ONLY (owner, 2026-12-14; msbot.branding.PRODUCT_NAME): the wizard's window titles and
-; texts, the Add/Remove Programs name and the folder-page messages. AppId below stays the same, so upgrades and the
-; uninstall entry are unchanged.
+; texts, the Add/Remove Programs name, the folder-page messages and the Start-menu / desktop shortcut names (owner,
+; 2026-12-14: no existing installation is migrated - there are no installs other than the owner's; a full install over
+; an older one leaves its "MS Farm Bot" shortcut, which still works). AppId below stays the same, so upgrades, Auto Update
+; and the uninstall entry are unchanged.
 #define AppName "MS Farm Bot"
 #define AppDisplayName "VORQETIX"
 #define AppExe "MSFarmBot.exe"
@@ -115,8 +116,8 @@ Source: "{#NoticesDir}\*"; DestDir: "{app}\{#VersionsDir}\{#AppVersion}\{#Licenc
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Icons]
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autoprograms}\{#AppDisplayName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"
+Name: "{autodesktop}\{#AppDisplayName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Start {#AppDisplayName}"; Flags: nowait postinstall skipifsilent
