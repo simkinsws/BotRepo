@@ -98,5 +98,21 @@ class StartGate(_Base):
             qw.assert_called_once_with(w.farm, "Farming", "Press START (capture) first.")
 
 
+# 0.1.7 Classic compatibility: a 1366x768 fake game window identifies the Classic client (msbot.client keeps it in a
+# process global); later test modules start with the identification found before this one (the combat data and the
+# session EXP rules follow the identified client)
+_CLIENT = []
+
+
+def setUpModule():
+    from msbot import client
+    _CLIENT.append((client.measured(), client.manual()))
+
+
+def tearDownModule():
+    from msbot import client
+    client.observe(_CLIENT[-1][0]); client.set_manual(_CLIENT[-1][1])
+
+
 if __name__ == "__main__":
     unittest.main()
