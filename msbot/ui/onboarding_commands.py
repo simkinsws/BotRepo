@@ -116,9 +116,10 @@ def effective(rec, head):
 
 
 # ---------------------------------------------------------------------------------------------- state
-def profile_report(profile):
-    """Outside "main": readiness of the profile items only (no picture, no map), each marked scope "profile"."""
-    rep = RD.evaluate(profile, obs=None, connected=None)
+def profile_report(profile, client=None):
+    """Outside "main": readiness of the profile items only (no picture, no map), each marked scope "profile".
+    client: msbot.client.describe() (0.1.7 C1: the identified client's own bars and minimap area), or None."""
+    rep = RD.evaluate(profile, obs=None, connected=None, client=client)
     items = [dict(i, scope="profile") for i in rep["items"] if i["id"] in PROFILE_ITEMS]
     blocking = [i["id"] for i in items if i["level"] == RD.MANDATORY and i["status"] == RD.ACTION]
     return {"items": items, "start_ok": None, "blocking": blocking, "scope": "profile"}
@@ -258,7 +259,7 @@ class Onboarding:
             if self.phase() == "main":
                 rep = dict(self.ctx.controller.farm.sp_readiness(check_input=True), scope="full")   # M-3: + input
             else:
-                rep = profile_report(self.profile())
+                rep = profile_report(self.profile(), self._client())
             return rep, None
         except Exception as e:
             log.exception("onboarding: the readiness report failed")

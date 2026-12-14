@@ -31,7 +31,8 @@ from dataclasses import replace
 import cv2
 import numpy as np
 
-from .config import NAME_RE, MonsterConfig, character_key, crop, head_print, monster_key, validate
+from .config import (LEGACY_CLIENT, NAME_RE, MonsterConfig, character_key, crop, for_client, from_client, head_print,
+                     monster_key, validate)
 from .engine import NAME_WIN_DOWN, NAME_WIN_UP, NAME_WIN_X
 from .observation import Status
 from .perception.auto_template import FEET_RANGE, MAX_HITS, hits
@@ -225,9 +226,16 @@ def short_name(key):
 
 
 class CalibrationFlow:
-    def __init__(self, profile, frame, grab_frame=None):
-        """frame: BGR ndarray to calibrate on; grab_frame: optional callable returning a newer frame (or None)."""
-        self.profile, self.frame, self.grab_frame = profile, frame, grab_frame
+    def __init__(self, profile, frame, grab_frame=None, client=None):
+        """frame: BGR ndarray to calibrate on; grab_frame: optional callable returning a newer frame (or None).
+        client (0.1.7 C1): the game client the frame's window was identified as (msbot.client.calibration_client(), the
+        React screen passes it); None = not known: the profile's own values, exactly as before. For another client than
+        Cosmic the flow edits the profile as that client sees it (config.for_client): the HP / MP bars, the minimap area
+        and the character search area are its own; collect() puts them back in place (config.from_client), so
+        calibrating Classic never changes the Cosmic values. Cosmic works exactly as before (the profile itself)."""
+        self.client = client or LEGACY_CLIENT
+        self.base = profile
+        self.profile, self.frame, self.grab_frame = for_client(profile, self.client), frame, grab_frame
         self.view = frame                    # what to show: the frame, or the drawing of the last Test (display only)
         self.marked = None                   # a rectangle outlined on the view (the fixed minimap), display only
         self.sel = None; self.point = None
@@ -569,10 +577,10 @@ class CalibrationFlow:
             return f"Monster '{m.name}' feet offset = {off}px."
         if key in ("hp", "mp"):
             self.profile = replace(p, vitals=replace(p.vitals, **{f"{key}_rect": tuple(self.sel)}))
-            return f"{key.upper()} bar region set to {self.sel}."
+            return f"{key.upper()} bar region set to {self.sel}{self._for_text()}."
         if key == "minimap":
             self.profile = replace(p, minimap=replace(p.minimap, manual_rect=tuple(self.sel), mode="manual"))
-            return f"Manual minimap rectangle {self.sel}; minimap mode switched to manual."
+            return f"Manual minimap rectangle {self.sel}{self._for_text()}; minimap mode switched to manual."
         if key == "marker":
             x, y = self.point
             patch = f[max(0, y - 1):y + 2, max(0, x - 1):x + 2].reshape(-1, 1, 3)
@@ -630,8 +638,14 @@ class CalibrationFlow:
         if m is not None:
             p = replace(p, monsters=tuple(replace(x, threshold=s["monster_threshold"]) if x.name == m.name else x
                                           for x in p.monsters))
+        p = from_client(self.base, p, self.client)      # 0.1.7 C1: this client's values back in their place
         validate(p)
         return p
+
+    def _for_text(self):
+        """0.1.7 C1: ' for the Classic client' when the values are another client's than Cosmic; '' for Cosmic."""
+        from .client import NAMES
+        return "" if self.client == LEGACY_CLIENT else f" for the {NAMES.get(self.client, self.client)} client"
 
     result_profile = collect
 
@@ -649,7 +663,7 @@ class CalibrationFlow:
         st, det = check_image(self.frame)
         eng = PerceptionEngine(p)
         for _ in range(3):           # a frozen frame = a still screen; the minimap lock needs 3 identical detections
-            o = eng.process(_frame(self.frame, st, det, None, "calibration frame"))
+            o = eng.process(_frame(self.frame, st, det, None, "calibration frame", self.client))   # C1: client
         lines = [f"Capture: {o.capture.value} {o.capture_detail}",
                  f"Character: {o.player_status.value} {o.player_detail}" +
                  (f" -> x={o.player.x:.0f} feet_y={o.player.feet_y:.0f}" if o.player else ""),

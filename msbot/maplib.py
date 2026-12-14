@@ -324,7 +324,7 @@ def build_profile(store, pack, enabled=None, old_store=None):
     if src is not None:
         tpl.update({k: v for k, v in src.templates.items() if k.startswith("character_")})
         base = dict(character=src.character, minimap=src.minimap, vitals=src.vitals,
-                    monster_interval_s=src.monster_interval_s)
+                    monster_interval_s=src.monster_interval_s, clients=src.clients)   # 0.1.7 C1: + other clients
     else:
         base = dict(character=CharacterConfig(), minimap=MinimapConfig(), vitals=VitalsConfig())
     if pack.minimap_roi is not None and base["minimap"].mode == "auto":     # this map's own minimap window only

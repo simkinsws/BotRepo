@@ -107,6 +107,25 @@ class VitalsConfig:
 
 
 @dataclass(frozen=True)
+class ClientCalibration:
+    """0.1.7 C1: the calibration values that are ABSOLUTE window pixels, for one game client other than Cosmic (the
+    windows differ: Cosmic 800x600, Classic 1366x768). Same meaning as the profile fields they stand for."""
+    hp_rect: tuple = None             # VitalsConfig.hp_rect
+    mp_rect: tuple = None             # VitalsConfig.mp_rect
+    minimap_mode: str = "auto"        # MinimapConfig.mode (manual needs minimap_rect)
+    minimap_rect: tuple = None        # MinimapConfig.manual_rect
+    search_rect: tuple = None         # CharacterConfig.search_rect
+
+
+# 0.1.7 C1 (per-client calibration). The profile's existing fields (vitals.hp_rect / mp_rect, minimap.mode /
+# manual_rect, character.search_rect) ARE the Cosmic values: exactly what every build before 0.1.7 saved and read, so a
+# 0.1.6 rollback reads them unchanged. Every other client keeps its own in Profile.clients[<client>] (a 0.1.6 build
+# ignores that key). Which client applies is msbot.client.calibration_client(); for_client() gives the readers' view.
+LEGACY_CLIENT = "cosmic"
+OTHER_CLIENTS = ("classic",)
+
+
+@dataclass(frozen=True)
 class Profile:
     name: str = "default"
     character: CharacterConfig = field(default_factory=CharacterConfig)
@@ -115,6 +134,7 @@ class Profile:
     vitals: VitalsConfig = field(default_factory=VitalsConfig)
     monster_interval_s: float = 0.2   # monsters are matched at most this often; cached results are labelled
     templates: dict = field(default_factory=dict, compare=False, hash=False)   # key -> BGR(A) ndarray (not in JSON)
+    clients: dict = field(default_factory=dict, hash=False)   # 0.1.7 C1: {client: ClientCalibration}; {} = Cosmic only
 
     def template(self, key):
         return self.templates.get(key)
@@ -133,7 +153,7 @@ def copy_base_profile(store, src, name):
     farm settings that belong to the character (attack key, range, HP limit) are copied; monsters, edges, map scale
     and HP-bar heights are per map and start empty / unmeasured."""
     p = Profile(name=name, character=src.character, minimap=src.minimap, vitals=src.vitals,
-                monster_interval_s=src.monster_interval_s,
+                monster_interval_s=src.monster_interval_s, clients=src.clients,
                 templates={k: v for k, v in src.templates.items() if k.startswith("character_")})
     store.save_profile(p)
     from .farm.config import FarmConfig, load_farm, save_farm      # farm settings live next to the profile
@@ -169,7 +189,24 @@ def _build(cls, d):
 def profile_to_dict(p):
     d = asdict(p)
     d.pop("templates")
+    if not d.get("clients"):                 # 0.1.7 C1: a Cosmic-only profile is written exactly as before
+        d.pop("clients", None)
     return d
+
+
+def _clients(raw):
+    """profile.json "clients" -> {client: ClientCalibration}; an unknown client name is ignored with a warning."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("clients must be an object")
+    out = {}
+    for name, v in raw.items():
+        if name not in OTHER_CLIENTS:
+            log.warning("ignoring calibration of unknown game client %r", name)
+            continue
+        out[name] = _build(ClientCalibration, v if isinstance(v, dict) else {})
+    return out
 
 
 def profile_from_dict(d):
@@ -179,9 +216,38 @@ def profile_from_dict(d):
                 character=_build(CharacterConfig, d.pop("character", {})),
                 minimap=_build(MinimapConfig, d.pop("minimap", {})),
                 vitals=_build(VitalsConfig, d.pop("vitals", {})),
-                monsters=mons, **{k: v for k, v in d.items() if k in ("monster_interval_s",)})
+                monsters=mons, clients=_clients(d.pop("clients", None)),
+                **{k: v for k, v in d.items() if k in ("monster_interval_s",)})
     validate(p)
     return p
+
+
+def for_client(p, client):
+    """0.1.7 C1: the profile as the readers use it for game client `client` (engine, readiness, calibration). Cosmic
+    (config.LEGACY_CLIENT) or None: `p` itself, unchanged. Another client: its own ClientCalibration in place of the
+    profile's Cosmic fields - None / auto where it has none yet, never the Cosmic values."""
+    if p is None or client in (None, LEGACY_CLIENT):
+        return p
+    c = p.clients.get(client) or ClientCalibration()
+    return replace(p, vitals=replace(p.vitals, hp_rect=c.hp_rect, mp_rect=c.mp_rect),
+                   minimap=replace(p.minimap, mode=c.minimap_mode, manual_rect=c.minimap_rect),
+                   character=replace(p.character, search_rect=c.search_rect))
+
+
+def from_client(base, view, client):
+    """0.1.7 C1, the reverse of for_client: the profile to SAVE after `view` (for_client(base, client), then edited).
+    Cosmic / None: `view`. Another client: view's per-client values go to view.clients[client]; the Cosmic fields keep
+    base's values, so calibrating one client never overwrites the other."""
+    if client in (None, LEGACY_CLIENT):
+        return view
+    c = ClientCalibration(hp_rect=view.vitals.hp_rect, mp_rect=view.vitals.mp_rect, minimap_mode=view.minimap.mode,
+                          minimap_rect=view.minimap.manual_rect, search_rect=view.character.search_rect)
+    clients = {k: v for k, v in view.clients.items() if k != client}
+    if c != ClientCalibration():
+        clients[client] = c
+    return replace(view, vitals=replace(view.vitals, hp_rect=base.vitals.hp_rect, mp_rect=base.vitals.mp_rect),
+                   minimap=replace(view.minimap, mode=base.minimap.mode, manual_rect=base.minimap.manual_rect),
+                   character=replace(view.character, search_rect=base.character.search_rect), clients=clients)
 
 
 def validate(p):
@@ -208,7 +274,14 @@ def validate(p):
             raise ValueError(f"monster {m.name}: group {m.group!r}: use letters, digits, space, - or _")
     if p.minimap.mode not in ("auto", "manual"):
         raise ValueError("minimap mode must be 'auto' or 'manual'")
-    for r in (p.minimap.manual_rect, p.vitals.hp_rect, p.vitals.mp_rect, p.character.search_rect, p.minimap.search_roi):
+    rects = [p.minimap.manual_rect, p.vitals.hp_rect, p.vitals.mp_rect, p.character.search_rect, p.minimap.search_roi]
+    for name, c in p.clients.items():                       # 0.1.7 C1
+        if name not in OTHER_CLIENTS or not isinstance(c, ClientCalibration):
+            raise ValueError(f"invalid calibration for game client {name!r}")
+        if c.minimap_mode not in ("auto", "manual"):
+            raise ValueError(f"{name}: minimap mode must be 'auto' or 'manual'")
+        rects += [c.hp_rect, c.mp_rect, c.minimap_rect, c.search_rect]
+    for r in rects:
         if r is not None and (len(r) != 4 or r[2] <= r[0] or r[3] <= r[1]):
             raise ValueError(f"invalid rectangle {r}: expected (x1, y1, x2, y2) with x2 > x1 and y2 > y1")
 
@@ -374,7 +447,10 @@ def character_fingerprint(p):
         h.update(k.encode()); h.update(p.templates[k].tobytes()); h.update(str(p.templates[k].shape).encode())
     d = profile_to_dict(p)
     c = {k: v for k, v in (d.get("character") or {}).items() if k not in PROVENANCE}   # the same print as 0.1.4
-    h.update(json.dumps({"character": c, "vitals": d.get("vitals")}, sort_keys=True).encode())
+    s = {"character": c, "vitals": d.get("vitals")}
+    if d.get("clients"):                # 0.1.7 C1: another client's bars are calibration too (Cosmic-only: as before)
+        s["clients"] = d["clients"]
+    h.update(json.dumps(s, sort_keys=True).encode())
     return h.hexdigest()
 
 

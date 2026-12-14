@@ -96,6 +96,14 @@ def is_cosmic():
     return variant() == COSMIC
 
 
+def calibration_client():
+    """0.1.7 C1: whose calibration (msbot.config per-client values: HP / MP bars, minimap area, character search
+    area - absolute window pixels) the readers use: client(), or Cosmic (config.LEGACY_CLIENT: the profile's own fields,
+    exactly what every build before 0.1.7 used) while the client is not known. Unlike variant() it never picks Classic
+    by default: a not-identified client keeps the earlier values, an identified Classic client gets ONLY its own."""
+    return client() or COSMIC
+
+
 def describe():
     """For status displays: the identified client, where it came from, the user's choice and the measured size."""
     c, size = client(), _size

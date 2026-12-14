@@ -20,7 +20,7 @@ from .perception.map_learn import BarHeightLearner, MapScaleMeter
 from .perception.monster_bar import find_bars
 from .perception.monsters import detect_monsters, merge_species
 from .perception.vitals import bar_percent
-from .config import UNKNOWN_MAP_ID, character_key, monster_key
+from .config import LEGACY_CLIENT, UNKNOWN_MAP_ID, character_key, for_client, monster_key
 from .perception.name_tag import centre as name_centre, find_name
 from .scheduler import LookScheduler
 from .diag_record import DiagRecorder
@@ -142,7 +142,7 @@ class PerceptionEngine:
             self.coarse_ok, self._mon_runs = True, 0
             self.scale_meter.reset(); self.bar_learner = BarHeightLearner()     # another profile = another map
             self._last_marker = None
-        p = self._profile
+        p = self._for_client(frame)
         base = dict(frame_id=frame.frame_id, t=frame.t, capture=frame.status, capture_detail=frame.detail,
                     foreground=frame.foreground)
         if not frame.ok:
@@ -279,7 +279,7 @@ class PerceptionEngine:
             if fid == frame.frame_id and raw_bars:
                 self.bar_learner.feed(raw_bars, mons)
 
-        r = run("minimap", lambda: self._minimap(img, now))
+        r = run("minimap", lambda: self._minimap(img, now, p.minimap))
         if isinstance(r, Exception):
             out.update(minimap_status=Status.ERROR, minimap_detail=f"{type(r).__name__}: {r}",
                        marker_status=Status.SKIPPED, marker_detail="minimap failed")
@@ -458,8 +458,20 @@ class PerceptionEngine:
                         "from now on for this profile", len(fast[0]), len(exact[0]))
         return exact
 
-    def _minimap(self, img, now):
-        cfg = self._profile.minimap
+    def _for_client(self, frame):
+        """0.1.7 C1: the profile for the client of THIS frame's window (capture.Frame.client, msbot.client at the grab;
+        config.for_client): the profile itself for Cosmic, a file / test picture or a client not identified (exactly as
+        before); else its view with that client's own absolute-pixel values, cached per (profile, client) so the
+        identity-keyed caches keep working."""
+        p, c = self._profile, getattr(frame, "client", None) or LEGACY_CLIENT
+        if c == LEGACY_CLIENT:
+            return p
+        k = getattr(self, "_client_view", None)
+        if k is None or k[0] is not p or k[1] != c:
+            k = self._client_view = (p, c, for_client(p, c))
+        return k[2]
+
+    def _minimap(self, img, now, cfg):
         if cfg.mode == "manual":
             if cfg.manual_rect is None:
                 return dict(minimap_status=Status.NOT_CONFIGURED, minimap_detail="manual minimap rectangle not set",
