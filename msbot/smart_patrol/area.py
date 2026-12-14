@@ -42,10 +42,17 @@ class AreaPolicy:
     def allowed(self, p):
         return p in self.allowed_set
 
+    def inside(self, p, a, b):
+        """the walkable piece (a, b) of platform p is inside the area: p is allowed and its clip meets this piece (a
+        platform whose separate pieces are only partly inside: the other pieces are outside - review M1)."""
+        c = self.clip.get(p)
+        return c is not None and max(a, c[0]) <= min(b, c[1])
+
     def span(self, p, a, b, margin):
         """the patrol span on platform p whose walkable span here is (a, b): its inside part, at least WIDEN_K x margin
         + 1 px wide (symmetric, shifted into (a, b)), never beyond (a, b). Not allowed, or no inside part on THIS span
-        (a platform whose walkable pieces are separate and only another piece counts): (a, b) unchanged."""
+        (a platform whose walkable pieces are separate and only another piece counts; the controller then treats this
+        piece as outside, inside()): (a, b) unchanged."""
         c = self.clip.get(p)
         if c is None:
             return a, b
@@ -63,12 +70,14 @@ class AreaPolicy:
             lo, hi = max(lo, a), min(hi, b)
         return lo, hi
 
-    def plan_return(self, start, fwd, feasible=None, prefer=None):
+    def plan_return(self, start, fwd, feasible=None, prefer=None, avoid=None):
         """the way back into the area: dict(goal, first=(to, kind, edge), transitions) or None. Breadth-first over fwd
         ({p: [(to, kind, edge)]}: the goal transitions of sightings.edges plus the dead-end exits) from start to an
-        allowed platform: `prefer` (the target of a goal route in progress) when reachable, else the nearest (fewest
-        transitions, then the lowest id). Outside platforms are crossed (transit, OD-2). feasible(kind, edge) checks the
-        FIRST transition only - the others are checked where they start, as for every goal route."""
+        allowed platform: `prefer` (the target of a goal route or of the rope round in progress) when reachable, else
+        the nearest (fewest transitions, then the lowest id) - never `avoid` (the platform just left) while another one
+        is reachable (review F1: no ping-pong through an outside platform). Outside platforms are crossed (transit,
+        OD-2). feasible(kind, edge) checks the FIRST transition only - the others are checked where they start, as for
+        every goal route."""
         prev, dq = {start: None}, deque([start])
         while dq:
             u = dq.popleft()
@@ -85,7 +94,8 @@ class AreaPolicy:
         found = {q: len(path(q)) for q in prev if q != start and q in self.allowed_set}
         if not found:
             return None
-        goal = prefer if prefer in found else min(found, key=lambda q: (found[q], q))
+        pool = [q for q in found if q != avoid] or list(found)
+        goal = prefer if prefer in found else min(pool, key=lambda q: (found[q], q))
         first = path(goal)[-1]
         return dict(goal=goal, first=(first,) + prev[first][1:], transitions=found[goal])
 

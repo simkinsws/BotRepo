@@ -30,6 +30,8 @@ class Leg:
 class Navigator:
     targets = None           # Restricted Patrol Area (area.py, set by the controller): the platforms the round may target;
     #                          None = every platform. Routes (plan) still cross any platform: the others are transit
+    aim = None               # ... with targets: the target of the round's last leg (the controller keeps going there
+    #                          when a leg ends on a platform outside the area; never set without targets)
 
     def __init__(self, world, grab_reach_px=1.0, jump_reach_px=7.0, jump_grab=False):
         self.w = world; self.platform = None; self.reached = set(); self.visited = set()
@@ -116,5 +118,7 @@ class Navigator:
         if not todo:
             self.visited = {p}; todo = plans
         q, legs = min(todo, key=lambda t: (len(t[1]), t[0]))
+        if self.targets is not None:
+            self.aim = q
         rope, d, nxt = legs[0]; r = self.w.links[rope]
         return Leg(rope, r["x"], d, p, nxt, self.entry(rope, d))

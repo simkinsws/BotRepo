@@ -27,6 +27,7 @@ from msbot.farm.planner import Decision, State  # noqa: E402
 from msbot.observation import MonsterObs  # noqa: E402
 from msbot.smart_patrol import area as AREA  # noqa: E402
 from msbot.smart_patrol import geograph as GG  # noqa: E402
+from msbot.smart_patrol import jumps as JM  # noqa: E402
 from msbot.smart_patrol import map_data  # noqa: E402
 from msbot.smart_patrol import policy as P  # noqa: E402
 from msbot.smart_patrol import sightings as SG  # noqa: E402
@@ -122,6 +123,28 @@ class TestPolicy(unittest.TestCase):
         self.assertIsNone(a.plan_return(0, fwd, feasible=lambda kind, e: False))
         self.assertIsNone(a.plan_return(5, fwd))
 
+    def test_the_way_back_never_returns_to_the_platform_just_left_while_another_is_reachable(self):
+        """review F1: from an outside X between A and Q, the nearest is A (just left): Q instead; A only when nothing
+        else is reachable; a goal's or the round's target (prefer) first."""
+        a = AREA.AreaPolicy(World(J.GEO), RECTS["24+26"][0]); a.allowed_set = frozenset({0, 14})   # (a pure search)
+        fwd = {9: [(0, "drop", "d90"), (13, "jump", "e913")], 13: [(14, "jump", "e1314"), (0, "drop", "d130")]}
+        self.assertEqual(a.plan_return(9, fwd)["goal"], 0)                                   # nearest
+        r = a.plan_return(9, fwd, avoid=0)
+        self.assertEqual((r["goal"], r["first"], r["transitions"]), (14, (13, "jump", "e913"), 2))
+        self.assertEqual(a.plan_return(9, {9: [(0, "drop", "d90")]}, avoid=0)["goal"], 0)  # the only one: still
+        self.assertEqual(a.plan_return(9, fwd, prefer=0, avoid=0)["goal"], 0)             # an explicit target wins
+
+    def test_a_piece_the_clip_misses_is_outside(self):
+        """review M1: inside() is per walkable piece - the clip must meet the piece the character stands on."""
+        w = World(J.GEO)
+        a = AREA.AreaPolicy(w, RECTS["ground"][0])                                         # ground x 80..120
+        lo, hi = w.spans[0][0]
+        self.assertTrue(a.inside(0, lo, hi))
+        self.assertTrue(a.inside(0, 100.0, 130.0)); self.assertTrue(a.inside(0, 120.0, 130.0))
+        self.assertFalse(a.inside(0, 130.0, hi))                                           # a piece beyond the clip
+        self.assertEqual(a.span(0, 130.0, hi, 3.0), (130.0, hi))                           # (span: unchanged there)
+        self.assertFalse(a.inside(13, *w.spans[13][0]))                                    # not allowed
+
     def test_the_editor_and_the_run_number_the_platforms_alike_on_every_catalog_map(self):
         """R7: the ids the editor saves the area on (patrol_area.geometry_for) are the run's (map_data.load, the file
         assembly.build gives the controller): the same walkable spans per platform id on all catalog maps."""
@@ -190,6 +213,31 @@ class TestHooks(unittest.TestCase):
         self.assertIsNone(c._start_jump(13, SimpleNamespace(x=60.0), 0.0))
         two = ready(ctl(RECTS["13+14"][0]), 13)                   # the escape's target in the area: unchanged
         self.assertIsNotNone(two._start_jump(13, SimpleNamespace(x=60.0), 0.0))
+
+    def test_a_t1_escape_never_crosses_a_rope_platform_outside_the_area(self):
+        """review F2: area {8, 13} (13 rope-less, 8 its rope home); 13 -> 14 is a side jump onto a rope platform
+        OUTSIDE the area. With a jump 14 -> 8 (added here: FSoE has none) the escape would cross 14 - out of the area.
+        With the area, edges from rope platforms are not searched: no escape (OD-7, the bot stays on 13)."""
+        rect = (57.9, 119.0, 65.7, 153.4)
+        e = next(e for e in J.ctl().jump_edges[8] if e.to == 5)
+        extra = replace(e, start=14, to=8)
+        off = ready(ctl(), 13); off.jump_edges = {**off.jump_edges, 14: [extra]}
+        self.assertEqual(off._t1_edges(), off.jump_edges)                                   # OFF: unchanged
+        c = ready(ctl(rect), 13); c.jump_edges = {**c.jump_edges, 14: [extra]}
+        self.assertEqual(c.area.allowed_set, {8, 13})
+        self.assertEqual(JM.escape(13, c.jump_edges, c._homes()).to, 14)                  # the search the fix removes
+        self.assertIsNone(JM.escape(13, c._t1_edges(), c._homes()))
+        self.assertIsNone(c._start_jump(13, SimpleNamespace(x=60.0), 0.0))
+        self.assertFalse(any(u in c.rope_platforms for u in c._t1_edges()))
+
+    def test_the_rope_round_remembers_its_target_with_an_area_only(self):
+        """review F1: Navigator.aim - the target of the round's last leg (set only with targets)."""
+        off = ctl()
+        off.nav.next_leg(14, 0.0)
+        self.assertIsNone(off.nav.aim)
+        c = ctl(RECTS["8+14"][0])
+        self.assertEqual(c.nav.next_leg(14, 0.0).to, 8)
+        self.assertEqual(c.nav.aim, 8)
 
     def test_t2_drops_land_in_the_area_only(self):
         loc = SimpleNamespace(x=140.0)                           # 26: drop-through to the ground, walk-off to 24
@@ -283,6 +331,55 @@ class TestOutside(unittest.TestCase):
         it = farm(c, 0, 150.0, 40.0)
         self.assertNotEqual(it.state, "LATCHED"); self.assertEqual(c._outside_t, 150.0)
 
+    def test_the_rope_rounds_target_is_the_way_back(self):
+        """review F1: a round leg that ends outside goes on to the round's target (Navigator.aim), not the nearest."""
+        c = ready(ctl(RECTS["9+13"][0]), 0)
+        c.nav.aim = 13
+        with mock.patch.object(c.area, "plan_return", wraps=c.area.plan_return) as pr:
+            farm(c, 0, 5.0, 40.0)
+        self.assertEqual(pr.call_args.kwargs["prefer"], 13)
+        self.assertEqual(c.goal, (13, 5.0, "return"))
+        c.mode = "FARM"; c.platform = 13
+        farm(c, 13, 9.0, 60.0)
+        self.assertEqual((c.nav.aim, c._area_last, c.goal), (None, 13, None))           # inside: the aim is spent
+
+    def test_a_piece_of_an_allowed_platform_outside_the_clip_is_outside(self):
+        """review M1 (a platform with separate pieces; FSoE has none, so the clip is set here): outside -> way back."""
+        c = ready(ctl(RECTS["9+13"][0]), 13)
+        c.area.clip[13] = (200.0, 210.0)                         # (a clip on another piece of 13)
+        it = farm(c, 13, 5.0, 60.0)
+        self.assertEqual(c._outside_t, 5.0)
+        self.assertIn("outside the patrol area", it.reason)
+
+    def test_a_located_tick_inside_resets_the_outside_timer(self):
+        """review M2: the OD-4 time counts wall-clock time from the first outside tick; a recognized FARM tick or a
+        LOCATED tick inside the area ends it."""
+        c = ready(ctl(pick(13)), 0)
+        farm(c, 0, 5.0, 40.0)
+        self.assertEqual(c._outside_t, 5.0)
+        c.mode, c.platform = "FARM", 0
+        c.snap = SimpleNamespace(identity=P.LOCATED)
+        with mock.patch.object(c, "_located_walk", return_value=Intent("LOCATED", "left", "located", 0)):
+            farm(c, 0, 20.0, 40.0)                               # located OUTSIDE: still counting
+            self.assertEqual(c._outside_t, 5.0)
+            c.platform = 13
+            farm(c, 13, 30.0, 60.0)                              # located INSIDE: ended
+        self.assertIsNone(c._outside_t)
+
+    def test_an_exploration_trip_the_area_replaces_is_not_a_miss(self):
+        """review M3: outside, an INV-80 trip whose target cannot be reached is replaced by a return - its trip is
+        dropped, never booked as unseen."""
+        c = ready(ctl(RECTS["24+26"][0]), 13)
+        c.goal = c._trip = (26, 1.0, "explore")
+        d = next(e for e in c.drop_edges[13] if e.to == 0)
+        with mock.patch.object(c.area, "plan_return", return_value=dict(goal=24, first=(0, "drop", d), transitions=2)), \
+                mock.patch.object(c.sightings, "explored") as booked:
+            farm(c, 13, 5.0, 60.0)
+            c._book_trip(5.0)
+        self.assertEqual(c.goal, (24, 5.0, "return"))
+        self.assertIsNone(c._trip)
+        booked.assert_not_called()
+
     def test_a_pending_jump_attack_lands_first(self):
         c = ready(ctl(pick(13)), 0)
         with mock.patch.object(c, "_airborne", return_value=True):
@@ -315,6 +412,21 @@ class TestClosedLoop(unittest.TestCase):
         self.assertTrue(first(recs, "outside the patrol area - returning to platform 13"))
         self.assertFalse([r for r in recs if r["state"] in ("LATCHED", "ATTACK")])
         self.assertTrue(recs[-1]["t"] - t > 120.0)                # long enough for M5 to have tried
+
+    def test_a_t1_chain_through_outside_platforms_reaches_the_area_without_ping_pong(self):
+        """review F1, movement-only: area {ground (x 66..104), 14} - the only link from the ground to 14 is the T1
+        chain 0 -> 9 -> 13 -> 14, with 9 and 13 outside. Before the fix the bot went 0 -> 9 -> 0 -> 9 ... (the
+        nearest platform of the area from 9 is the ground). Now every crossing goes on to 14."""
+        rect = (66.0, 140.0, 104.0, 158.0)
+        self.assertEqual({h.id for h in PA.platforms_in(rect, GEO)}, {0, 14})
+        c, recs, _ = J.run(J.Body(0, 80.0), 120.0, cfg=replace(J.CFG, patrol_area=rect))
+        ch = J.changes(recs)
+        self.assertEqual([tuple(x) for x, _ in ch[:3]], [(0, 9), (9, 13), (13, 14)], ch)
+        self.assertTrue(all(v for _, v in ch))
+        back = [x for x, _ in ch if x[0] in (9, 13) and x[1] not in (13, 14)]
+        self.assertFalse(back, ch)                               # never back from a crossing
+        self.assertTrue(first(recs, "outside the patrol area - in transit"))
+        self.assertFalse([r for r in recs if r["state"] == "LATCHED"])
 
     def test_a_narrow_clip_stays_put(self):
         """an area 4 px wide on the long ground (OD-8, widened to 2 x 3 + 1 = 7 px): the bot walks into it and patrols
