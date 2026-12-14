@@ -612,9 +612,9 @@ class TestConfirmation(_Panel):
             self.assertNotIn("TEST BUILD", text)
         for part in ("Smart Patrol WITH GAME INPUT on The Forest South of Ellinia (Victoria Road) (100040000) for 5 "
                      "minutes.", "Movement keys: ", f"Combat: ON - attack key '{key}'",
-                     "HP potions: ON - key 'delete' below 50 % HP.", "Native R-B8 pre-pass: ON (approved for the lab).",
-                     "Standing jump-grab (J2): ON (approved for the lab).",
-                     "Located walk (occlusion recovery): ON (approved for the lab).", self.MP_OFF,
+                     "HP potions: ON - key 'delete' below 50 % HP.", "Native R-B8 pre-pass: ON.",
+                     "Standing jump-grab (J2): ON.",
+                     "Located walk (occlusion recovery): ON.", self.MP_OFF,
                      "It stops by itself after 5 minutes. F12 or the red button stops it at once and sends a release "
                      "for every held key.", "Start?"):
             self.assertIn(part, text)
@@ -649,9 +649,9 @@ class TestConfirmation(_Panel):
         "Movement keys: alt, down, left, right, up.\n"
         "Combat: ON - attack key 'ctrl', monsters from R-B8 (with monster goals, rope jumps and progress goals).\n"
         "HP potions: ON - key 'delete' below 50 % HP.\n"
-        "Native R-B8 pre-pass: ON (approved for the lab).\n"
-        "Standing jump-grab (J2): ON (approved for the lab).\n"
-        "Located walk (occlusion recovery): ON (approved for the lab).\n"
+        "Native R-B8 pre-pass: ON.\n"
+        "Standing jump-grab (J2): ON.\n"
+        "Located walk (occlusion recovery): ON.\n"
         "MP potions: off (not authorized - outstanding V1 requirement).\n"
         "It stops by itself after 5 minutes. F12 or the red button stops it at once and sends a release for every held "
         "key.\n"

@@ -1134,7 +1134,7 @@ class FarmPanel(QGroupBox):
             elif cap == "hp_potions":
                 text = (f"ON - key '{fc.hp_potion_key}' below {fc.hp_potion_pct:.0f} % HP" if on else why_off(label))
             else:
-                text = "ON (approved for the lab)" if on else why_off(label)
+                text = "ON" if on else why_off(label)          # BL-07 (0.1.7): no "approved for the lab" claim
             lines.append(f"{label[0].upper() + label[1:]}: {text}.")
         if skill is not None:                                                      # 0.1.6 C2: only when resolved
             lines.append(f"Combat skill: ON - {skill.name} on key '{skill.key}', range {skill.range_text}; the attack "

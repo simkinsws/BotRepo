@@ -173,5 +173,22 @@ class CharacterKeysShown(unittest.TestCase):
         self.assertEqual(self.shown()[:4], (combo, None, combo, None))
 
 
+@unittest.skipUnless(HAVE, "QFluentWidgets not installed")
+class SetupProfileRow(unittest.TestCase):
+    """BL-07 (0.1.7): Settings' "Setup (profile)" names what the Dashboard's "Map settings" names."""
+
+    def test_smart_patrol_names_the_held_map_other_modes_keep_the_legacy_profile(self):
+        from unittest import mock
+        c = mock.Mock(); c.profile.name = "unknown_map"
+        c.settings_map.return_value = {"id": "104040000", "label": "Henesys Hunting Ground I"}
+        row = PageData._setup_profile
+        for mode in ("smart_patrol", "smart_patrol_dry"):
+            self.assertEqual(row(None, c, {"mode": mode}), "Henesys Hunting Ground I")   # never "No farming setup"
+        self.assertEqual(SS._setup_for(c, "smart_patrol", None)["name"], row(None, c, {"mode": "smart_patrol"}))
+        c.settings_map.return_value = None
+        self.assertIsNone(row(None, c, {"mode": "smart_patrol"}))                          # no map held: "—"
+        self.assertEqual(row(None, c, {"mode": "dry_run"}), "unknown_map")                # legacy modes unchanged
+
+
 if __name__ == "__main__":
     unittest.main()

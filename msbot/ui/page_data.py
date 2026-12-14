@@ -163,11 +163,23 @@ class PageData:
                                    if isinstance(x, (int, float, str, bool, type(None))) and k not in hide},
                 "capture": {"source": c.source_box.currentText(), "window_title": c.title_edit.text(),
                             "file": bool(getattr(c, "file_path", None))},
-                "profile": c.profile.name,
+                "profile": self._setup_profile(c, v),          # BL-07 (0.1.7): the Dashboard's "Map settings" name
                 "character": self.character(),
                 "client": game_client.describe(),               # the Game client card (msbot.client)
                 "rb8": self.rb8(),
                 "run_logs": self.run_logs()}                    # 0.1.6 D-2: the "Detailed run logs" switch
+
+    def _setup_profile(self, c, v):
+        """BL-07 (0.1.7): Settings' "Setup (profile)" row names the same setup as the Dashboard's "Map settings" row. In a
+        Smart Patrol mode that is the map whose settings the window holds (status_service._setup_for), never the legacy
+        "unknown_map" setup, which read "No farming setup"; None (shown "—") when no map is held. Other modes: the
+        legacy profile, unchanged. Display only."""
+        from ..settings_model import SMART_PATROL_MODES
+        if v.get("mode") not in SMART_PATROL_MODES:
+            return c.profile.name
+        from .status_service import _setup_for
+        s = _setup_for(c, v["mode"], None)
+        return s["name"] if s else None
 
     def run_logs(self):
         """0.1.6 D-2, display only: the user's saved choice ("setting": true / false / null = never chosen), what the
