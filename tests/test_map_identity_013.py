@@ -268,7 +268,8 @@ class TestM2CatalogChooser(Base):
         self.assertIn("windowed 800x600", self.prompts[-1][3])                      # no window: the Cosmic size
 
     def test_a_pack_chooser_switches_to_the_catalog_once_a_picture_identifies_cosmic(self):
-        s = self.session([], size=None)            # no game, no start-up check (as after Change map): pack chooser
+        other = (1024, 768)                        # a picture of a client not identified: pack chooser (0.1.7: with
+        s = self.session([game(size=other)], size=other)   # NO picture it is the catalog, tests/test_start_chooser_017)
         rows = s.chooser_rows()
         self.assertTrue(all("kind" not in r for r in rows)); self.assertIsNone(s.chooser_summary())
         frames = [game(img("hhg2_a")), game(img("hhg2_b"))]

@@ -4,8 +4,8 @@
    - 0.1.3 catalog (a Cosmic client): a searchable list of the geometry catalog's maps (name, street, id), each with its
      four facts in words - map geometry, automatic recognition, monster data, lab validation - and "My map is not
      listed". A map chosen by hand is always shown as not verified.
-   - 0.1.7: opened without a game picture (app.no_game): the same catalog list; the note says so (its banner), and the
-     "not recognised right now" line is not shown. */
+   - 0.1.7: rows built without a game picture (app.no_game; the catalog for a Cosmic client, else the setups): the note
+     says so (its banner), and the "not recognised right now" line is not shown. */
 import { useEffect, useMemo, useState } from "react";
 import { Check, Info, LogOut, MapPin, Minus, Play, Search, Swords } from "lucide-react";
 import { Badge } from "@/components/ui/badge";

@@ -21,9 +21,10 @@ the map's identity is recorded as CHOSEN BY HAND, NOT VERIFIED, and its own sett
 Smart Patrol's identity rules and the registration start gate decide at Start. Classic, an unidentified client and
 the lab launcher keep the pack chooser above, unchanged.
 
-0.1.7 (owner): NO game picture at all at start-up (outside the lab launcher, with the catalog) - the same catalog
-chooser, for the client of the Settings choice or else Cosmic, with the NO_GAME notice; never the pack list. Only that
-first chooser: Change map keeps its rule above. A map chosen there is recorded as CHOSEN BY HAND, as above."""
+0.1.7 (owner): NO game picture (start-up or Change map; outside the lab launcher) - the chooser shows the NO_GAME
+notice, and its rows are the catalog above when the client resolves to Cosmic (the Settings choice, or Automatic, which
+is Cosmic here); a Settings choice of Classic keeps the pack chooser. A map chosen there is recorded as CHOSEN BY HAND,
+as above. With a game picture nothing changes."""
 import logging
 
 from ... import maplib
@@ -49,22 +50,14 @@ class ShellSession(MapSession):
         self._found = None                           # 0.1.3: the catalog map the rows' detection recognised
         self._last_catalog = None                    # 0.1.3: the row last opened (this process; preselected)
         self._summary = None
-        self._no_game_start = False                  # 0.1.7: the start-up check had no game picture (the next rows)
-        self._rows_no_game = False                   # 0.1.7: the rows shown are that no-game catalog chooser
-
-    def _not_recognised(self, pictures, detail):
-        """MapSession's rule; 0.1.7 (owner): no game picture at all, outside the lab launcher, with the catalog - the
-        NO_GAME notice, and the next chooser shows the catalog rows (chooser_rows), never the pack list."""
-        out = super()._not_recognised(pictures, detail)
-        if pictures == 0 and self.catalog is not None and not maplib.lab_mode():
-            self._no_game_start, self.start_note = True, NO_GAME
-            log.info("startup map check: no game picture - the catalog chooser with the no-game notice")
-        return out
+        self._rows_no_game = False                   # 0.1.7: the rows shown were built without a game picture
 
     # ------------------------------------------------------------ the chooser (phase "choose_map")
     def choose(self, note=None):
         self.identity = None                         # chosen by hand: no recognised catalog identity (step 5)
         self._ticks = {}                             # every opening starts from the saved choice (as the Qt dialog)
+        if note is None and not maplib.lab_mode() and (self.grab() if self.grab else None) is None:
+            note = NO_GAME                           # 0.1.7 (owner): start-up or Change map without a game picture
         self.shell.show_chooser(note)
         return True                                  # the page answers later (map.choose / app.quit)
 
@@ -90,14 +83,16 @@ class ShellSession(MapSession):
                 for name, label, pic, on in monster_rows(self.store, pack)]
 
     def chooser_rows(self):
-        no_game, self._no_game_start = self._no_game_start, False          # 0.1.7: the start-up chooser only
-        self._rows_catalog, self._summary, self._rows_no_game = self.cosmic_catalog() or no_game, None, no_game
+        """The catalog rows for a Cosmic client (0.1.3: identified by the picture or the Settings choice; 0.1.7: no game
+        picture and the client resolves to Cosmic - not identified, Automatic), else the pack rows."""
+        from ... import client as game_client
+        frame = self.grab() if self.grab else None
+        self._summary, self._rows_no_game = None, frame is None and not maplib.lab_mode()
+        self._rows_catalog = self.cosmic_catalog() or (self._rows_no_game and self.catalog is not None
+                                                       and game_client.client() is None)
         if self._rows_catalog:
             return self.catalog_rows()
-        found = self.detect()
-        if self.cosmic_catalog():                    # that picture identified a Cosmic client (0.1.3): the catalog rows
-            self._rows_catalog = True
-            return self.catalog_rows()
+        found = self.detect(frame)
         self.catalog_flow = False                    # the pack chooser: its own texts, unchanged
         return [{"id": p.id, "name": p.shown_name, "region": p.region, "draft": bool(p.draft),
                  "picture": self._picture(p.id, p.preview, PICTURE_W, PICTURE_H), "detected": p.id == found,
@@ -107,13 +102,12 @@ class ShellSession(MapSession):
         """0.1.3: the catalog chooser's rows - every VALID catalog map (sorted by name), then "My map is not listed".
         Each map row: id (the catalog map id), name, region (street), detected (the title check of catalog_seen, the
         start-up rule), kind "catalog" and its four facts in words (map_facts.fact_texts; never one merged label). No
-        picture and no monster list (nothing to tick). Client: the identified one (Cosmic for the rows of a Cosmic
-        client; 0.1.7, no game picture: the Settings choice), else Cosmic."""
+        picture and no monster list (nothing to tick)."""
         from ... import client as game_client
         from ... import map_facts as MF
         from ... import title_check as TC
         cat = self.catalog
-        self.client = game_client.client() or game_client.COSMIC
+        self.client = self.client or game_client.COSMIC
         self.catalog_flow = True
         titled, rb8 = MF.recognition_ids(cat, self.client), MF.rb8_maps()
         self._found, _ = self.catalog_seen(TC.CONFIRMATIONS)
@@ -138,8 +132,8 @@ class ShellSession(MapSession):
         return self._summary if self._rows_catalog else None
 
     def chooser_no_game(self):
-        """0.1.7: True while the chooser shows the start-up rows opened without a game picture (the page then shows
-        only the NO_GAME notice, not its "not recognised right now" line)."""
+        """0.1.7: True while the chooser shows rows built without a game picture (the page then shows only the
+        NO_GAME notice, not its "not recognised right now" line)."""
         return self._rows_no_game
 
     def set_ticks(self, pack_id, names):
@@ -151,9 +145,8 @@ class ShellSession(MapSession):
             return self._last_catalog
         return self.store.load_app().get("active_profile")
 
-    def detect(self):
-        """The id of the pack whose minimap title the game shows now (the chooser's "Find my map"), or None."""
-        frame = self.grab() if self.grab else None
+    def detect(self, frame):
+        """The id of the pack whose minimap title the game picture `frame` shows (the pack rows' detection), or None."""
         if frame is None:
             return None
         found = maplib.recognised(frame, self.packs)

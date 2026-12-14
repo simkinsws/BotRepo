@@ -1,8 +1,9 @@
-"""0.1.7 (owner): the start-up chooser when NO game is on screen - the full catalog chooser (the one a Cosmic
-identification uses) with the no-game notice, never the legacy pack list; its client = the Settings choice, else Cosmic.
-Unchanged: a recognised picture opens directly, a Cosmic picture with an unrecognised title gives the catalog chooser with
-its own note, a Classic picture keeps the packs, the lab launcher keeps its path, Change map keeps its rule. A map chosen
-there is recorded as CHOSEN BY HAND, never verified.
+"""0.1.7 (owner + lead): the chooser when NO game is on screen (start-up and Change map) - the no-game notice, and the
+full catalog chooser (the one a Cosmic identification uses) when the client resolves to Cosmic (Settings Cosmic, or
+Automatic), never the legacy pack list; a Settings choice of Classic keeps the packs (with the notice). Unchanged: a
+recognised picture opens directly, a Cosmic picture with an unrecognised title gives the catalog chooser with its own
+note, a Classic picture keeps the packs, the lab launcher keeps its path, Change map with a picture keeps its rule. A map
+chosen there is recorded as CHOSEN BY HAND, never verified.
 
 OFFLINE: no game, no input, no web page - the session and fake shell of tests/test_map_identity_013 (release
 configuration patched there, so maplib.lab_mode() is False)."""
@@ -47,23 +48,37 @@ class TestNoGameAtStartUp(Base):
         s.detect_map()                                      # "Find my map" (map.detect) on these rows: no window
         self.assertIn("windowed 800x600", self.prompts[-1][3])
 
-    def test_the_settings_client_is_used(self):
-        for choice in (game_client.COSMIC, game_client.CLASSIC):
-            game_client.set_manual(choice)                  # Settings > Game client (a new session and shell each)
-            s, rows = self.start_without_game()
-            self.assert_catalog_chooser(s, rows)
-            self.assertEqual(s.client, choice, choice)
-            titled = MF.recognition_ids(s.catalog, choice)
-            for r in rows[:-1]:                             # the recognition fact is that client's
-                self.assertEqual(r["facts"][1]["ok"], r["id"] in titled, (choice, r["id"]))
+    def test_settings_cosmic_gives_the_cosmic_catalog_chooser(self):
+        game_client.set_manual(game_client.COSMIC)          # Settings > Game client = Cosmic
+        s, rows = self.start_without_game()
+        self.assert_catalog_chooser(s, rows)
+        self.assertEqual(s.client, "cosmic")
 
-    def test_change_map_keeps_its_rule(self):
+    def test_settings_classic_keeps_the_pack_chooser_with_the_notice(self):
+        game_client.set_manual(game_client.CLASSIC)         # never a Classic identity on a Cosmic catalog id
+        s, rows = self.start_without_game()                 # the notice is shown (start_without_game)
+        self.assertEqual([r["id"] for r in rows], [p.id for p in self.packs])
+        self.assertTrue(all("kind" not in r for r in rows))
+        self.assertTrue(s.chooser_no_game())                # the page shows the notice, not "not recognised right now"
+        self.assertIsNone(s.chooser_summary()); self.assertFalse(s.catalog_flow); self.assertIsNone(s.client)
+
+    def test_change_map_without_a_game_uses_the_same_rule(self):
         s, _ = self.start_without_game()
         s.choose()                                          # what change_map calls once the bot window is closed
-        self.assertEqual(self.chooser_notes(), [NO_GAME, None])
-        rows = s.chooser_rows()                             # still no game: the pack chooser, as before
-        self.assertEqual([r["id"] for r in rows], [p.id for p in self.packs])
-        self.assertFalse(s.chooser_no_game()); self.assertIsNone(s.chooser_summary())
+        self.assertEqual(self.chooser_notes(), [NO_GAME, NO_GAME])
+        self.assert_catalog_chooser(s, s.chooser_rows())
+
+    def test_change_map_with_a_picture_is_unchanged(self):
+        s, _ = self.start_without_game()
+        for size, catalog in (((1024, 768), False), (CLASSIC, False), (COSMIC, True)):
+            s.grab = lambda size=size: (game_client.observe(size), game(size=size))[1]
+            s.choose()
+            self.assertIsNone(self.chooser_notes()[-1], size)                       # a picture: no notice
+            rows = s.chooser_rows()
+            self.assertEqual(all(r.get("kind") in ("catalog", "unknown") for r in rows), catalog, size)
+            self.assertFalse(s.chooser_no_game(), size)
+            if not catalog:
+                self.assertEqual([r["id"] for r in rows], [p.id for p in self.packs], size)
 
     def test_a_hand_choice_is_recorded_chosen_never_verified(self):
         s, _ = self.start_without_game()
