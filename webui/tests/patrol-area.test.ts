@@ -171,6 +171,17 @@ test("Save / Clear outcomes: 'saved' only when the app read the file back; every
   for (const t of [ns.text, M.NOT_USED, M.WHOLE_MAP_TEXT, M.REVIEW_TEXT]) assert.doesNotMatch(t, /\d|\.json|pin|code/);
 });
 
+test("a saved but unused file is never described as 'no area is saved'", () => {
+  assert.equal(M.areaLines(null, null, null)[0].text, M.WHOLE_MAP_TEXT);
+  assert.equal(M.areaLines(null, null, null, false, "none")[0].text, M.WHOLE_MAP_TEXT);
+  for (const s of ["unreadable", "other_schema"] as const) {
+    const t = M.areaLines(null, null, null, false, s)[0].text;
+    assert.doesNotMatch(t, /No patrol area is saved/);
+    assert.match(t, /whole map/);
+    assert.doesNotMatch(t, /\d|\.json|pin|code/);
+  }
+});
+
 test("the Farming row's line and the state banners say what is true for each state", () => {
   const L = (over: Partial<M.Loaded>): M.Loaded => ({ state: "none", note: null, rect: null, validation: null, review: false, running: false, geometry: G, ...over });
   assert.deepEqual(M.entrySummary(L({}), false), { text: "Whole map.", tone: null });

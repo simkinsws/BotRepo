@@ -299,7 +299,7 @@ export function PatrolAreaEditor({ map, onClose, initial }: EditorProps) {
   const blocked = M.viewReason(loaded, !!picture);
   const saveWhy = busy ? "Please wait." : M.saveReason(loaded, !!picture, edited, v, vFor);
   const clearOk = !busy && M.canClear(loaded, !!picture, edited);
-  const lines = loaded?.geometry ? M.areaLines(edited, v, vFor, checkFailed) : [];
+  const lines = loaded?.geometry ? M.areaLines(edited, v, vFor, checkFailed, loaded.state) : [];
   const badge = M.areaBadge(loaded, dirty);
   const states = M.floorStates(g, current, floors.length);
   const hovered = M.platformFloors(g, mode === "select" && canEdit ? hover : null, floors.length);

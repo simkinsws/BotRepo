@@ -268,6 +268,11 @@ export const TITLE = "Patrol area";
 export const NOT_USED = "Not used by Smart Patrol yet. A saved area is kept for a later version; until then Smart Patrol patrols the whole map.";
 export const WHOLE_MAP = "Whole map";
 export const WHOLE_MAP_TEXT = "No patrol area is saved, so Smart Patrol uses the whole map.";
+/** A saved file exists but is not used (never "no area is saved" for it). */
+export const NOT_USED_FILE_TEXT: Partial<Record<SavedState, string>> = {
+  unreadable: "The saved area cannot be read, so Smart Patrol uses the whole map.",
+  other_schema: "An area saved by a newer version is kept but not used here, so Smart Patrol uses the whole map.",
+};
 export const REVIEW_TITLE = "Map data changed - review the area";
 export const REVIEW_TEXT = "The map's data was updated after this area was saved. Check which platforms are inside and save the area again.";
 export const RUNNING_TEXT = "Smart Patrol is running - stop it to change the patrol area.";
@@ -313,8 +318,9 @@ export function entrySummary(l: Loaded | null, failed: boolean): { text: string;
 }
 
 /** The status of the edited area beside the map: the validation's findings (Python's words), or the whole-map text. */
-export function areaLines(edited: Rect | null, v: Validation | null, vFor: Rect | null, checkFailed = false): { level: Level | "info"; text: string }[] {
-  if (!edited) return [{ level: "info", text: WHOLE_MAP_TEXT }];
+export function areaLines(edited: Rect | null, v: Validation | null, vFor: Rect | null, checkFailed = false,
+                          state: SavedState | null = null): { level: Level | "info"; text: string }[] {
+  if (!edited) return [{ level: "info", text: (state && NOT_USED_FILE_TEXT[state]) || WHOLE_MAP_TEXT }];
   if (!v || !sameRect(vFor, edited)) return [{ level: "info", text: checkFailed ? CHECK_FAILED : CHECKING }];
   return v.findings.map((f) => ({ level: f.level, text: f.text }));
 }
