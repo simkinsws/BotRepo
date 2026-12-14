@@ -596,7 +596,8 @@ class SmartPatrolRun:
         from ..farm.config import FarmConfig
         from ..farm.input import InputEngine
         from . import profile as PROFILE
-        _, self._reg = assembly.registration(self.catalog, self.map_id)
+        from .. import client as game_client
+        _, self._reg = assembly.registration(self.catalog, self.map_id, client=game_client.client())   # 0.1.7
         self.engine = InputEngine(assembly.RecordingKeyboard(maxlen=EVENTS_MAX), lambda: True, self.estop,
                                   clock=self.clock)
         sp_cfg, ex_cfg, limits = PROFILE.product(combat=False)
@@ -654,7 +655,8 @@ class SmartPatrolRun:
             raise ValueError(f"{NATIVE_FAULT_STOP} before the start ({rb8.fatal}) - nothing was built")
         from . import profile as PROFILE
         from ..stage_profile import StageProfiler
-        _, reg = assembly.registration(self.catalog, self.map_id)
+        from .. import client as game_client
+        _, reg = assembly.registration(self.catalog, self.map_id, client=game_client.client())   # 0.1.7: Classic rule
         sp_cfg, ex_cfg, limits = PROFILE.product(combat=resolved.combat, stand_jump_grab=resolved.stand_jump_grab,
                                                  located_walk=resolved.located_walk, seconds=resolved.seconds,
                                                  explore_unseen=explore, patrol_area=area)

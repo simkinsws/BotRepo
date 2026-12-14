@@ -142,15 +142,27 @@ class TestReadiness(RT._Store):
             return self.report(RT.development())
 
     def test_an_area_the_run_cannot_use_is_not_ready(self):
-        base = RT.item(self.report_with(), "keys")
-        self.assertNotEqual(base["status"], RD.ACTION)
+        """0.1.7 integration: the refusal is its own "Patrol area" item (never under Keys, no Setup link)."""
+        base = self.report_with()
+        self.assertNotEqual(RT.item(base, "keys")["status"], RD.ACTION)
+        self.assertNotIn("patrol_area", [i["id"] for i in base["items"]])
         rep = self.report_with({"schema": 1, "map_id": FSOE, "rect": list(PA.area_for_platform(GEO, 13)),
                                 "geometry_pin": "g1:changed"})
-        k = RT.item(rep, "keys")
-        self.assertEqual(k["status"], RD.ACTION)
-        self.assertIn(f"the map data changed since the patrol area was saved - {FIX}", k["reason"])
-        self.assertIn("keys", rep["blocking"]); self.assertFalse(rep["start_ok"])
-        self.assertIn("the map data changed since the patrol area was saved", RD.refusal(rep)[0])
+        a = RT.item(rep, "patrol_area")
+        self.assertEqual((a["label"], a["level"], a["status"], a["fix"]), ("Patrol area", RD.MANDATORY, RD.ACTION, None))
+        self.assertIn(f"the map data changed since the patrol area was saved - {FIX}", a["reason"])
+        self.assertEqual(RT.item(rep, "keys"), RT.item(base, "keys"))        # Keys untouched by the area
+        self.assertIn("patrol_area", rep["blocking"]); self.assertFalse(rep["start_ok"])
+        text, fix = RD.refusal(rep)
+        self.assertIn("the map data changed since the patrol area was saved", text)
+        self.assertNotIn("Setup > Keys", text); self.assertIsNone(fix)
+
+    def test_a_keys_refusal_stays_under_keys_next_to_an_area_refusal(self):
+        res = mock.Mock(refusal="attack key missing; the area is outdated", area_refusal="the area is outdated")
+        self.assertEqual(RD._without_area(res), "attack key missing")
+        self.assertIsNone(RD._without_area(mock.Mock(refusal="the area is outdated", area_refusal="the area is outdated")))
+        self.assertEqual(RD._without_area(mock.Mock(refusal="other layout", area_refusal="x")), "other layout")  # fails closed
+        self.assertEqual(RD._without_area(mock.Mock(refusal="keys", area_refusal=None)), "keys")
 
     def test_a_valid_area_changes_nothing_in_readiness(self):
         base = self.report_with()

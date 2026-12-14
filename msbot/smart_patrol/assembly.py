@@ -45,13 +45,15 @@ class NoGeometry(LookupError):
     not this - it propagates as before)."""
 
 
-def registration(catalog, map_id):
-    """(catalog entry, RegistrationOffset) of catalog map `map_id`; NoGeometry if the catalog has no valid geometry."""
+def registration(catalog, map_id, client=None):
+    """(catalog entry, RegistrationOffset) of catalog map `map_id`; NoGeometry if the catalog has no valid geometry.
+    0.1.7: `client` = the identified game client (msbot.client), passed to the provider. Only 'classic' adds the
+    PROVISIONAL Classic confirmation (localize.CLASSIC_ART_MARGIN_OK); None and 'cosmic' keep today's rule exactly."""
     from .localize import RegistrationOffset
     if not catalog.has(map_id):
         raise NoGeometry(f"map {map_id} has no catalog geometry")
     e = catalog.maps[map_id]
-    return e, RegistrationOffset(catalog.root / e["json"], catalog.root / e["png"])
+    return e, RegistrationOffset(catalog.root / e["json"], catalog.root / e["png"], client=client)
 
 
 def register(obs, image, reg, minimap_cfg=None, timed=None):

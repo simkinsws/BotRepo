@@ -478,6 +478,29 @@ KEYS_NOT_SAVED = "Keys not saved yet - check your keys and Save them"
 KEYS_MAP_UNREADABLE = "The saved settings of this map could not be read - check your keys and Save them"
 
 
+def _without_area(resolved):
+    """0.1.7: resolve's refusal without the patrol-area part. app_config appends the area refusal LAST (review F3), and
+    the Patrol area item reports it under its own label. Fails closed: any other layout keeps the whole text here."""
+    ref, area = resolved.refusal, getattr(resolved, "area_refusal", None)
+    if not (ref and area):
+        return ref
+    if ref == area:
+        return None
+    return ref[: -len(area) - 2] if ref.endswith("; " + area) else ref
+
+
+def _patrol_area(resolved):
+    """0.1.7 Restricted Patrol Area (OD-3): a saved area this version cannot use refuses the Start until the user saves
+    it again or clears it. Its own mandatory item, never folded into Keys. No Setup step fixes it (the area is edited on
+    the Farming page, which the reason names), so fix is None. None = no item (no area refusal; always while the
+    release gate APP_PATROL_AREA_APPROVED is False)."""
+    area = getattr(resolved, "area_refusal", None) if resolved is not None else None
+    if not area:
+        return None
+    return _item("patrol_area", "Patrol area", MANDATORY, ACTION, str(area),
+                 "app_config.resolve: the saved patrol area cannot be used", None)
+
+
 def _keys(resolved, unreadable=False, no_data=False):
     """The Keys item. unreadable (review M3): no configuration resolved because the character's keys file cannot be read
     while a map with Smart Patrol data is chosen - only the reason text says so; the item is the same otherwise.
@@ -489,8 +512,9 @@ def _keys(resolved, unreadable=False, no_data=False):
         return _item("keys", "Keys", MANDATORY, NOT_VERIFIED, KEYS_UNREADABLE if unreadable else
                      KEYS_NO_MAP_DATA if no_data else KEYS_UNCHECKED,
                      "no map configuration resolved", "keys")
-    if resolved.refusal:
-        return _item("keys", "Keys", MANDATORY, ACTION, f"Key or potion settings: {resolved.refusal}",
+    key_refusal = _without_area(resolved)
+    if key_refusal:
+        return _item("keys", "Keys", MANDATORY, ACTION, f"Key or potion settings: {key_refusal}",
                      "app_config.resolve refused", "keys")
     keys = list(resolved.session_keys)
     reserved = [k for k in keys if str(k).lower() == "f12"]
@@ -880,6 +904,9 @@ def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id
               _bar(view, obs, now, "hp", slot), _bar(view, obs, now, "mp", slot),
               _with_advisory(_keys(resolved, unreadable, bool(map_id) and not map_geometry), keys_root),
               _monster_data(map_id if map_geometry else None, combat, rb8, index)]
+    pa = _patrol_area(resolved)                         # 0.1.7: its own item, after Keys and the monster data
+    if pa is not None:
+        items.append(pa)
     items += _caps(request, resolved, items, native_fault, native_test)
     cs = _combat_skill(keys_root)                       # 0.1.6 C1: optional and informational, last
     if cs is not None:

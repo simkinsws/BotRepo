@@ -115,5 +115,15 @@ class TestOnTheStoredClassicRecordings(unittest.TestCase):
         self.assertEqual(reg.registrations, 1)                     # one full search, then tracking / the vote
 
 
+class TestWiring(unittest.TestCase):
+    """0.1.7 integration: the app's registration gets the identified client; the default stays today's provider."""
+
+    def test_assembly_passes_the_client(self):
+        from msbot.smart_patrol import assembly
+        self.assertIsNone(assembly.registration(CAT, "104040000")[1].client)
+        self.assertEqual(assembly.registration(CAT, "104040000", client="classic")[1].client, "classic")
+        self.assertEqual(assembly.registration(CAT, "104040000", client="cosmic")[1].client, "cosmic")
+
+
 if __name__ == "__main__":
     unittest.main()
