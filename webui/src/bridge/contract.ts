@@ -81,5 +81,5 @@ export function normalizeApp(raw: unknown): AppInfo | null {
   // release fails closed (F-13 review minor 2): only an explicit false (development / lab) is not the customer build
   return { phase: raw.phase as AppPhase, title: str(raw.title), version: str(raw.version), lab: raw.lab === true,
            release: raw.release !== false, maps, current_map: current, note: optStr(raw.note),
-           summary: optStr(raw.summary) };
+           summary: optStr(raw.summary), no_game: raw.no_game === true };
 }
