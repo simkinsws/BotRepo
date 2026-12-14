@@ -45,8 +45,16 @@ function useTick(active: boolean): number {
   return now;
 }
 
+/** a figure; a range may break after its hyphen in a narrow column (the text itself unchanged) */
 function Figure({ v, className }: { v: Shown; className?: string }) {
-  return <span className={className} data-unknown={v.unknown || undefined} title={v.why ?? undefined}>{v.text}</span>;
+  const range = v.text.split(/(?<=\d)-(?=\d)/);
+  return (
+    <span className={className} data-unknown={v.unknown || undefined} title={v.why ?? undefined}>
+      {range.length === 2
+        ? <><span className="history-nw">{range[0]}-</span><wbr /><span className="history-nw">{range[1]}</span></>
+        : <span className="history-nw">{v.text}</span>}
+    </span>
+  );
 }
 
 function StatusTag({ st }: { st: Status }) {

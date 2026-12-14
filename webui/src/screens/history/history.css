@@ -107,22 +107,24 @@
   gap: 16px;
   align-items: start;
 }
-.history-main[data-details="true"] { grid-template-columns: minmax(0, 1fr) 320px; }
+.history-main[data-details="true"] { grid-template-columns: minmax(0, 1fr) 300px; }
 
 .history-table-wrap {
   overflow-x: auto;
   min-width: 0;
 }
+/* the table fits its card: the Map column takes what is left (ellipsis; the full name is its tooltip and in the
+   details) and a range may break after its hyphen; only below its minimum width does the table scroll sideways */
 .history-table {
   width: 100%;
-  min-width: 720px;
+  min-width: 640px;
   border-collapse: separate;
   border-spacing: 0;
   font-size: var(--ds-fs-md);
   color: var(--ds-text-primary);
 }
 .history-table th {
-  padding: 10px var(--ds-space-3);
+  padding: 10px var(--ds-space-2);
   border-bottom: 1px solid var(--ds-border-default);
   background: rgba(var(--ds-white-rgb), 0.03);
   font-weight: var(--ds-fw-medium);
@@ -131,19 +133,24 @@
   white-space: nowrap;
 }
 .history-table td {
-  padding: 9px var(--ds-space-3);
+  padding: 9px var(--ds-space-2);
   border-bottom: 1px solid var(--ds-border-subtle);
   vertical-align: middle;
   white-space: nowrap;
 }
+.history-table :is(th, td):first-child { padding-left: var(--ds-space-3); }
+.history-table :is(th, td):last-child { padding-right: var(--ds-space-3); }
 .history-table .history-fig {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+.history-table td.history-fig { white-space: normal; }
+.history-nw { white-space: nowrap; }
 .history-table .history-act { text-align: right; }
 .history-table .history-num { color: var(--ds-text-secondary); font-variant-numeric: tabular-nums; }
 .history-table .history-map {
-  max-width: 240px;
+  width: 30%;
+  max-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }

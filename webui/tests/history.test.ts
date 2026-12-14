@@ -351,7 +351,10 @@ test("format: durations, live time, levels, reset, times and the plain status wo
   assert.equal(F.levelText(S()).text, "31 (as of the end)");
   assert.equal(F.levelText(S({ status: "running", ended_at: null, duration_s: null })).text, "31 (as of last update)");
   assert.equal(F.resetText(S()), "No");
-  assert.equal(F.resetText(S({}, { scope: "since_reset", reset_at: "2026-12-13T08:03:10+00:00" })), "Yes (since 08:03 UTC)");
+  const r = new Date("2026-12-13T08:03:10+00:00"), p2 = (n: number) => String(n).padStart(2, "0");
+  assert.equal(F.resetText(S({}, { scope: "since_reset", reset_at: "2026-12-13T08:03:10+00:00" })),
+    `Yes (since ${p2(r.getHours())}:${p2(r.getMinutes())})`);                // local time, like the start times
+  assert.equal(F.resetText(S({}, { scope: "since_reset", reset_at: null })), "Yes");
   assert.equal(F.localText("2026-12-14T11:42:05+02:00"), "14/12/2026 11:42");
   assert.equal(F.localText(null), null);
   assert.equal(F.modeText("smart_patrol"), "Smart Patrol");

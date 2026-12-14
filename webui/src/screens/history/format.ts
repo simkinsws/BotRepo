@@ -152,11 +152,13 @@ export function levelText(s: Session): Shown {
   return known(`${lv} (${s.status === "running" || s.status === "interrupted" ? "as of last update" : "as of the end"})`);
 }
 
-/** Dashboard Reset during the run: "Yes (since 11:50)" / "No". */
+/** Dashboard Reset during the run: "Yes (since 11:50)" (this PC's local time, like the start times) / "No". */
 export function resetText(s: Session): string {
   if (s.stats?.scope !== "since_reset") return "No";
-  const t = timeText(s.stats.resetAt);
-  return t ? `Yes (since ${t} UTC)` : "Yes";
+  const t = s.stats.resetAt ? Date.parse(s.stats.resetAt) : NaN;
+  if (!Number.isFinite(t)) return "Yes";
+  const d = new Date(t), p = (n: number) => String(n).padStart(2, "0");
+  return `Yes (since ${p(d.getHours())}:${p(d.getMinutes())})`;
 }
 
 /* ------------------------------------------------------------------------------------------------ the summary cards */
