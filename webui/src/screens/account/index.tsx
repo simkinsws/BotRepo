@@ -202,7 +202,7 @@ function VerifyEmail({ a }: { a: Account }) {
   return (
     <Frame title="Confirm your email" icon={MailCheck}
       subtitle={<>We sent a link to <b className="text-foreground">{a.email ?? "your email address"}</b>. Open it, then come back here.</>}>
-      <Note>Not there? Check the spam folder. The link comes from the MS Farm Bot account service (Firebase).</Note>
+      <Note>Not there? Check the spam folder. The link comes from the {PRODUCT_NAME} account service (Firebase).</Note>
       <Problem text={local ?? a.error?.message} />
       <Busy a={a} />
       <Button variant="primary" disabled={a.busy} onClick={async () => setLocal(refused(await send("account.check_verified")))}>

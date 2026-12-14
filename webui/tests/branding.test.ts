@@ -33,9 +33,9 @@ test("the former name is left only where it is an identifier or an outside fact"
   const rel = (f: string) => path.relative(WEBUI, f).replace(/\\/g, "/");
   const left = sources(path.join(WEBUI, "src")).filter((f) => rel(f) !== "src/lib/brand.ts")    // its comment names it
     .flatMap((f) => read(rel(f)).split("\n").filter((l) => l.includes("MS Farm Bot")).map((l) => `${rel(f)}: ${l.trim()}`));
+  // (the Firebase sign-in note now names the brand: owner decision 2026-12-14, the console's sender name = VORQETIX)
+  assert.match(read("src/screens/account/index.tsx"), /The link comes from the \{PRODUCT_NAME\} account service \(Firebase\)/);
   assert.deepEqual(left.sort(), [
-    // the Firebase emails' sender: the name set in the Firebase console (owner action), not by this page
-    "src/screens/account/index.tsx: <Note>Not there? Check the spam folder. The link comes from the MS Farm Bot account service (Firebase).</Note>",
     // 0.1.4's published release notes, quoted as a preview fixture
     'src/screens/update/preview/fixtures.ts: "This version improves how MS Farm Bot updates itself.",',
     'src/screens/update/preview/fixtures.ts: "  MS Farm Bot goes back to the previous version by itself and tells you.",',
