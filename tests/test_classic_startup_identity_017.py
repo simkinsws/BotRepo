@@ -61,8 +61,9 @@ class TestClassicStartUp(Base):
             self.assertEqual((s.pack.id, s.identity, s.identity_chosen), (pid, ("classic", mid, LABEL[mid], pid), False))
             self.assertIsNone(s.client); self.assertFalse(s.catalog_flow)           # not the Cosmic catalog flow
             w = s.window
-            self.assertIsNone(w.map_id); self.assertIsNone(w.startup_map)         # no map settings, no Cosmic display
-            self.assertEqual(w.farm.smart_patrol_map(), (None, w.farm.SP_CLASSIC))  # Smart Patrol still refuses Classic
+            self.assertIsNone(w.map_id); self.assertIsNone(w.startup_map)
+            self.assertTrue(w.titles_on())
+            self.assertEqual(w._geo_client(), "classic")
             self.assertEqual(self.attached()[-1][2], f"Map: {s.pack.name} ({s.pack.region})" +     # the pack header
                              (maplib.DRAFT_SUFFIX if s.pack.draft else ""))
             self.assertEqual(self.store.load_app()["active_profile"], pid)

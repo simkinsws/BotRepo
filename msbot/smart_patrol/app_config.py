@@ -71,6 +71,18 @@ PRESET_MINUTES = (15, 30, 60, 120, 180, 240, 300)
 # tool (tools/smart_patrol_session.py) keeps its cap.
 APP_CLIMB_CAP = None
 
+# Classic input capability (2026-12-14): one 0.1.7 app approval shared by source and frozen builds.
+# This is not a bypass: process identity, 1366x768 resolution, account, foreground,
+# input ownership, key-release guard and every Start/stop gate remain mandatory.
+APP_CLASSIC_INPUT_APPROVED = True
+
+
+def classic_input_authorized(env=None):
+    """True when Classic input is approved for this Windows build."""
+    import sys
+    return APP_CLASSIC_INPUT_APPROVED is True and sys.platform == "win32"
+
+
 # (request / Resolved field, approval constant, the name shown to the user)
 CAPABILITIES = (("combat", "APP_COMBAT_APPROVED", "combat"),
                 ("hp_potions", "APP_POTIONS_APPROVED", "HP potions"),

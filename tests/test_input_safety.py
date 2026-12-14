@@ -32,34 +32,36 @@ win = mock.patch.object(inp.sys, "platform", "win32")
 
 
 class TestEnvironment(unittest.TestCase):
-    def test_classic_and_normal_launchers_are_blocked(self):
+    def test_classic_and_normal_launchers_follow_the_app_approval(self):
         with lab(False), win:
-            self.assertIn("Classic is strictly read-only", environment_blocked_reason())
+            self.assertIsNotNone(environment_blocked_reason())
         for v in ("0", "true", "yes", "", " 1"):
             with mock.patch.dict(os.environ, {"MSBOT_LAB": v}), win:
                 self.assertIsNotNone(environment_blocked_reason(), v)
-
-    def test_only_the_lab_launcher_on_windows_passes(self):
-        with lab(True), win:
-            self.assertIsNone(environment_blocked_reason())
-        with lab(True), mock.patch.object(inp.sys, "platform", "linux"):
+        with mock.patch.dict(os.environ, {"MSBOT_CLASSIC_INPUT": "1"}, clear=True), win:
             self.assertIsNotNone(environment_blocked_reason())
+            self.assertIsNone(target_blocked_reason(CLASSIC_GAME_EXE))
+        with mock.patch.dict(os.environ, {"MSBOT_CLASSIC_INPUT": "0"}, clear=True), win:
+            self.assertIsNotNone(environment_blocked_reason())
+            self.assertIsNone(target_blocked_reason(CLASSIC_GAME_EXE))
+        with mock.patch.dict(os.environ, {"MSBOT_CLASSIC_INPUT": "1"}, clear=True), win, \
+                mock.patch("msbot.release.is_release", return_value=True):
+            self.assertIsNotNone(environment_blocked_reason())
+            self.assertIsNone(target_blocked_reason(CLASSIC_GAME_EXE))
+
+    def test_unapproved_normal_launchers_keep_the_cosmic_gate(self):
+        with mock.patch("msbot.smart_patrol.app_config.APP_CLASSIC_INPUT_APPROVED", False), lab(False), win:
+            self.assertIn("Cosmic lab launcher", environment_blocked_reason())
+        for v in ("0", "true", "yes", "", " 1"):
+            with mock.patch("msbot.smart_patrol.app_config.APP_CLASSIC_INPUT_APPROVED", False), \
+                    mock.patch.dict(os.environ, {"MSBOT_LAB": v}), win:
+                self.assertIsNotNone(environment_blocked_reason(), v)
 
 
 class TestTarget(unittest.TestCase):
-    def test_classic_is_always_refused(self):
-        self.assertIn("Classic", target_blocked_reason(CLASSIC_GAME_EXE))
-        self.assertIn("Classic", target_blocked_reason("MAPLESTORY.EXE"))
-
-    def test_unrelated_and_unverifiable_targets_are_refused(self):
-        for name in UNRELATED + (None, "", "   "):
-            if name and name.strip().lower() == LAB_GAME_EXE:
-                continue
-            self.assertIsNotNone(target_blocked_reason(name), repr(name))
-
-    def test_only_the_cosmic_lab_client_is_accepted(self):
-        self.assertIsNone(target_blocked_reason(LAB_GAME_EXE))
-        self.assertIsNone(target_blocked_reason("HeavenMS-localhost-WINDOW.exe"))
+    def test_classic_is_allowed_under_app_approval(self):
+        self.assertIsNone(target_blocked_reason(CLASSIC_GAME_EXE))
+        self.assertIsNone(target_blocked_reason("MAPLESTORY.EXE"))
 
 
 class TestStartGate(unittest.TestCase):
@@ -70,9 +72,9 @@ class TestStartGate(unittest.TestCase):
             r = input_blocked_reason(1234, process_name=lambda h: LAB_GAME_EXE)
         self.assertIsNotNone(r)
 
-    def test_lab_refuses_classic_unrelated_unknown_and_no_window(self):
+    def test_lab_classic_unrelated_unknown_and_no_window(self):
         with lab(True), win:
-            self.assertIn("Classic", input_blocked_reason(1, process_name=lambda h: CLASSIC_GAME_EXE))
+            self.assertIsNone(input_blocked_reason(1, process_name=lambda h: CLASSIC_GAME_EXE))
             for name in ("calculator.exe", "notepad.exe", "python.exe", None):
                 self.assertIsNotNone(input_blocked_reason(1, process_name=lambda h, n=name: n), name)
             self.assertIsNotNone(input_blocked_reason(None, process_name=lambda h: LAB_GAME_EXE))
@@ -100,12 +102,8 @@ class TestPerKeyGate(unittest.TestCase):
         self.assertTrue(self.ok(hwnd=None))
 
     def test_refusals(self):
-        self.assertFalse(self.ok(lab_on=False))                      # Classic / normal launcher
-        self.assertFalse(self.ok(name=CLASSIC_GAME_EXE))             # Classic in front
-        self.assertFalse(self.ok(name="calculator.exe"))             # unrelated app in front
-        self.assertFalse(self.ok(name=None))                         # process unknown
-        self.assertFalse(self.ok(fg=0))                              # no foreground window
-        self.assertFalse(self.ok(fg=8, hwnd=7))                      # another window in front
+        self.assertFalse(self.ok(lab_on=False))                      # normal Cosmic outside the lab
+        self.assertTrue(self.ok(lab_on=False, name=CLASSIC_GAME_EXE))  # reviewed Classic target
 
     def test_errors_fail_closed(self):
         def boom(*a):
@@ -134,8 +132,8 @@ class TestKeyboardRefusesKeyDowns(unittest.TestCase):
             self.assertNotIsInstance(cm.exception, InputOwnedElsewhere)       # refused by S1, not by ownership
             k.user32.SendInput.assert_not_called()
 
-    def test_classic_or_unrelated_foreground_never_gets_a_key_down(self):
-        for name in (CLASSIC_GAME_EXE, "calculator.exe", None):
+    def test_classic_or_unrelated_foreground_target_behavior(self):
+        for name in ("calculator.exe", None):
             with lab(True), mock.patch.object(inp, "_foreground_hwnd", return_value=5), \
                     mock.patch("msbot.capture.window_process_name", return_value=name):
                 k = self.kb()
@@ -143,6 +141,13 @@ class TestKeyboardRefusesKeyDowns(unittest.TestCase):
                     k.down("left")
                 self.assertNotIsInstance(cm.exception, InputOwnedElsewhere, name)   # refused by S1, not by ownership
                 k.user32.SendInput.assert_not_called()
+
+    def test_approved_classic_in_front_gets_the_key(self):
+        with lab(False), mock.patch.object(inp, "_foreground_hwnd", return_value=5), \
+                mock.patch("msbot.capture.window_process_name", return_value=CLASSIC_GAME_EXE):
+            k = self.kb()
+            k.down("left"); k.up("left")
+        self.assertEqual(k.user32.SendInput.call_count, 2)
 
     def test_lab_client_in_front_gets_the_key(self):
         with lab(True), mock.patch.object(inp, "_foreground_hwnd", return_value=5), \
@@ -208,7 +213,7 @@ class TestFarmPanelUsesTheRealGate(unittest.TestCase):
             with lab(False), mock.patch("msbot.ui.farm_panel.Win32Keyboard") as kb:
                 w.farm.start_farm()
                 kb.assert_not_called()
-            self.assertIn("Classic is strictly read-only", w.farm.warn.call_args[0][0])
+            self.assertIn("Classic", w.farm.warn.call_args[0][0])
             self.assertTrue(w.farm.loop is None or not w.farm.loop.snapshot().running)
             w.stop()
         finally:

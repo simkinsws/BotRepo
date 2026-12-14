@@ -41,8 +41,7 @@ RB8_MODE = "smart_patrol"                        # the input run: its monster pi
 
 # 0.1.3 finding 6: Smart Patrol's refusal for a client identified as Classic (FarmPanel.SP_CLASSIC is this text). It is
 # defined here, in the pure status model, so the Smart Patrol tile can tell it from the other refusals without Qt.
-SP_CLASSIC = ("Smart Patrol runs only on the Cosmic client. The game client is set to or identified as Classic "
-              "(Settings > Game client). No input is sent.")
+SP_CLASSIC = "Classic Smart Patrol requires a verified map, registration and the normal Start authorization."
 
 
 @dataclass

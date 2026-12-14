@@ -116,9 +116,7 @@ def summary(rows):
 
 # ------------------------------------------------------------------ Smart Patrol's map status (the map screens)
 def cosmic_view(c):
-    """True when window `c` shows the catalog map identity: the Cosmic lab launcher or an identified Cosmic client -
-    exactly MainWindow.titles_on, the rule of the live title identity. Classic and a client not identified: False, so
-    their screens keep the legacy setup lines unchanged (M-4). Display only; any error -> False."""
+    """True when window `c` shows a catalog map identity for Cosmic or verified Classic configuration."""
     fn = getattr(c, "titles_on", None)
     try:
         return bool(fn()) if callable(fn) else False
@@ -127,7 +125,7 @@ def cosmic_view(c):
         return False
 
 
-def sp_status(c, client="cosmic"):
+def sp_status(c, client=None):
     """The map Smart Patrol would use and how it is known, for the Maps page and the Smart Patrol tile - read only
     (FarmPanel.sp_identity, the window's start-up record); None when the window has no Smart Patrol identity, or does
     not show the catalog identity (not cosmic_view: Classic, a client not identified - the legacy lines). Keys:
@@ -140,6 +138,9 @@ def sp_status(c, client="cosmic"):
         return None
     st, mid, shown = f.sp_identity()
     cat = f._sp_catalog()
+    if client is None:
+        from . import client as game_client
+        client = game_client.client() or game_client.COSMIC
     titled = recognition_ids(cat, client)
     label = f._map_label(mid) if mid else None
     start = getattr(c, "startup_map", None) or {}

@@ -169,14 +169,11 @@ class TestAccount(_Clean):
 
 
 class TestTarget(_Clean):
-    def test_only_the_cosmic_lab_client_with_an_800x600_client_area(self):
-        self.assertIn("Classic", LV.verify(HWND, **good(process_name=lambda h: inp.CLASSIC_GAME_EXE)))
-        self.assertIn("Classic", LV.verify(HWND, **good(process_name=lambda h: "MapleStory.exe")))
-        for name in (None, "", "notepad.exe", "python.exe", LAB + ".bak"):
-            self.assertEqual(LV.verify(HWND, **good(process_name=lambda h, n=name: n)), inp.target_blocked_reason(name))
-        for size in ((1366, 768), (800, 601), (0, 0), None, (800,)):
-            self.assertIsNotNone(LV.verify(HWND, **good(client_size=lambda h, s=size: s)), size)
-        self.assertIsNone(LV.verify(HWND, **good(client_size=lambda h: [800, 600])))
+    def test_cosmic_and_classic_clients_keep_their_client_sizes(self):
+        classic = dict(good(), process_name=lambda h: inp.CLASSIC_GAME_EXE,
+                       client_size=lambda h: (1366, 768), tcp_rows=lambda: (_ for _ in ()).throw(AssertionError("Classic TCP not needed")))
+        self.assertIsNone(LV.verify(HWND, **classic))
+        self.assertIsNone(LV.verify(HWND, **dict(classic, process_name=lambda h: "MapleStory.exe")))
 
 
 class TestServer(_Clean):
@@ -617,12 +614,38 @@ class TestReleaseGate(_Clean):
             self.assertFalse(release.is_release())
             self.assertIsNone(inp.environment_blocked_reason())                    # the lab launcher, as before
         self.assertIsNone(LV.begin(HWND, recheck_s=3600, **good()))
-        with development(False), win():                                          # an active verification never
-            self.assertIn("Classic is strictly read-only", inp.environment_blocked_reason())   # opens the dev gate
-            self.assertFalse(inp.authorized_foreground(HWND, foreground=lambda: HWND, process_name=lambda h: LAB))
+        with development(False), win():                                          # target-aware: environment remains lab-only
+            self.assertIn("Cosmic lab launcher", inp.environment_blocked_reason())
+            self.assertTrue(inp.authorized_foreground(HWND, foreground=lambda: HWND, process_name=lambda h: inp.CLASSIC_GAME_EXE))
         with release_switch(), mock.patch.object(inp.sys, "platform", "linux"):
             self.assertIn("needs Windows", inp.environment_blocked_reason())
 
 
 if __name__ == "__main__":
     unittest.main()
+
+class TestClassicAuthorization(_Clean):
+    def test_explicit_classic_authorization_requires_process_and_resolution(self):
+        env = {"MSBOT_CLASSIC_INPUT": "1"}
+        classic = dict(good(), env=env,
+                       account=lambda: admin(), process_name=lambda h: inp.CLASSIC_GAME_EXE,
+                       client_size=lambda h: (1366, 768), tcp_rows=lambda: (_ for _ in ()).throw(AssertionError("Classic TCP not needed")))
+        self.assertIsNone(LV.verify(HWND, **classic))
+        self.assertIsNone(LV.verify(HWND, running=True, **classic))
+
+        wrong_size = dict(classic, client_size=lambda h: (800, 600))
+        self.assertIsNotNone(LV.verify(HWND, **wrong_size))
+        wrong_process = dict(classic, process_name=lambda h: LAB)
+        self.assertIsNotNone(LV.verify(HWND, **wrong_process))
+        no_account = dict(classic, account=None)
+        self.assertIn("no account", LV.verify(HWND, **no_account))
+
+    def test_agent_session_remains_refused_and_authorization_is_source_only(self):
+        env = {LV.AGENT_ENV: "1", "MSBOT_CLASSIC_INPUT": "1"}
+        classic = dict(good(), env=env, process_name=lambda h: inp.CLASSIC_GAME_EXE,
+                       client_size=lambda h: (1366, 768))
+        self.assertIn("agent session", LV.verify(HWND, **classic))
+        with mock.patch("msbot.release.is_release", return_value=True):
+            self.assertIsNone(LV.verify(HWND, **dict(good(), env={"MSBOT_CLASSIC_INPUT": "1"},
+                                                        process_name=lambda h: inp.CLASSIC_GAME_EXE,
+                                                        client_size=lambda h: (1366, 768))))

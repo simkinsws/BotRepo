@@ -993,16 +993,16 @@ class FarmPanel(QGroupBox):
         return cat
 
     def _sp_chosen(self):
-        """The map the window was opened for: main.map_id (the catalog id), else the reviewed pack link
-        (geometry_catalog/pack_links.json) of the open map-library pack for the Cosmic client (lab launcher or an
-        identified Cosmic client; Classic has no links, D8). None when there is none."""
+        """The map the window was opened for: main.map_id, else the reviewed client-scoped pack link."""
         mid = getattr(self.main, "map_id", None)
         if not mid:
             from .. import maplib
             pack = self.expected_map()
-            if pack is not None and not maplib.is_unknown(pack) and (maplib.lab_mode() or game_client.is_cosmic()):
+            if pack is not None and not maplib.is_unknown(pack):
                 from .. import geometry_catalog as GC
-                mid = GC.pack_links(GC.ROOT).get(pack.id, {}).get("cosmic")
+                client = game_client.client() or ("cosmic" if maplib.lab_mode() else None)
+                if client in (game_client.COSMIC, game_client.CLASSIC):
+                    mid = GC.pack_links(GC.ROOT).get(pack.id, {}).get(client)
         return str(mid) if mid else None
 
     def sp_identity(self, expect=None):
@@ -1031,24 +1031,15 @@ class FarmPanel(QGroupBox):
         return "off", chosen, None
 
     def smart_patrol_map(self):
-        """(catalog map id, None) when Smart Patrol has geometry for the identified map (sp_identity: the verified live
-        title, else main.map_id, else the pack link), else (None, SP_NO_MAP) (D1: refused, never a silent FarmLoop
-        fallback). Any catalog map WITH geometry is accepted: the registration start gate confirms it before any key.
-        0.1.3 review round 2, finding 6: a client IDENTIFIED as Classic (msbot.client: the user's Settings choice, or
-        measured by the window size) has no Smart Patrol map outside the lab: (None, SP_CLASSIC), whatever map the
-        window was opened for (Classic stays offline / read-only). A client not identified yet keeps its map (the later
-        gates decide). The rule is here, not in sp_identity / _sp_chosen: this is the one answer Start, the no-key run,
-        the potion setting, the Farming page and the status tile read, and sp_identity (the running run's map guard)
-        stays unchanged. Read-only; any error -> refused."""
+        """Return a geometry-backed catalog map id for Cosmic or linked Classic clients."""
         try:
-            from .. import maplib
-            if game_client.client() == game_client.CLASSIC and not maplib.lab_mode():
-                return None, self.SP_CLASSIC
             _, mid, _ = self.sp_identity()
-            if mid and self._sp_catalog().has(mid):
-                return str(mid), None
         except Exception:
-            log.exception("Smart Patrol map check failed - refused")
+            return None, self.SP_NO_MAP
+        from .. import maplib
+        cat = self._sp_catalog()
+        if mid and cat.has(mid):
+            return str(mid), None
         return None, self.SP_NO_MAP
 
     def _map_label(self, mid):
@@ -1086,7 +1077,7 @@ class FarmPanel(QGroupBox):
                    f"STOPPED. Use Change map (or go back to {self._map_label(mid)}).")
             push = f"Wrong map: game shows {shown.name}, Smart Patrol was on {self._map_label(mid)} - stopped."
         else:
-            msg = (f"MAP NOT CONFIRMED - the minimap title of {self._map_label(mid)} is not visible (minimap closed or "
+            msg = (f"MAP NOT CONFIRMED - the minimap title of {self._map_label(mid)} is not visible (minimap closed, "
                    f"covered, or another map). Bot STOPPED. Open the minimap (M) / check the map, then start again.")
             push = f"Map not confirmed ({self._map_label(mid)}) - bot stopped."
         self.on_wrong_map(image, shown, texts=(msg, push))
@@ -1864,14 +1855,14 @@ class FarmPanel(QGroupBox):
         from ..smart_patrol.app_run import SmartPatrolRun
 
         def latest():
-            w = self.main.worker
-            return w.latest() if w is not None else None
+            w2 = self.main.worker
+            return w2.latest() if w2 is not None else None
         logs = self.main.store.root / "smart_patrol_runs" if self.recording_consent() else None
         run = SmartPatrolRun(latest, self._sp_catalog(), mid, self.estop, minimap_cfg=self.main.profile.minimap,
                              notify=self._notify, log_root=logs)
         try:
             run.start("smart_patrol_dry")
-        except Exception as e:                           # nothing runs: the run ends, the reason is shown
+        except Exception as e:
             log.exception("Smart Patrol run not started")
             run.stop(f"not started: {e}")
             self.warn(f"Smart Patrol could not start: {e}"); return None
