@@ -272,7 +272,15 @@ def read(path):
     """(records, info) of the history file at `path`. records: the LAST line of each id, in the order the ids first
     appeared (oldest run first), every field kept. info: {"lines", "corrupt", "bytes", "error"}: non-empty lines seen,
     lines skipped (not JSON, not an object with a string id, cut off), the file's size, and the read error (None: read).
-    A missing file is an empty history. Reads at most READ_MAX bytes (the tail; its first, cut line is skipped)."""
+    A missing file is an empty history. Reads at most READ_MAX bytes (the tail; its first, cut line is skipped).
+    = parse(read_raw(path)): the file I/O and the parsing are separate so that a history view can read the bytes on the
+    UI thread (about 1 ms) and parse them elsewhere (dash.history), never opening the file off the UI thread."""
+    return parse(read_raw(path))
+
+
+def read_raw(path):
+    """The file part of read(): (raw bytes or None, info, cut). None: a missing file (info unchanged) or a read error
+    (info["error"]). cut: the file was over READ_MAX (raw is its tail). The bytes are not kept anywhere else."""
     info = {"lines": 0, "corrupt": 0, "bytes": 0, "error": None}
     try:
         with open(path, "rb") as f:
@@ -280,13 +288,22 @@ def read(path):
             size = info["bytes"] = f.tell()
             cut = size > READ_MAX
             f.seek(size - READ_MAX if cut else 0)
-            raw = f.read()
+            return f.read(), info, cut
     except FileNotFoundError:
-        return [], info
+        return None, info, False
     except OSError as e:
         info["error"] = f"{type(e).__name__}: {e}"
+        return None, info, False
+
+
+def parse(raw):
+    """The parsing part of read(): (records, info) of read_raw()'s result `raw`. Pure (no file access): safe in any
+    thread on bytes read elsewhere."""
+    data, info, cut = raw
+    info = dict(info)
+    if data is None:
         return [], info
-    lines = raw.split(b"\n")
+    lines = data.split(b"\n")
     if cut:
         lines, info["corrupt"] = lines[1:], 1
     by_id = {}
@@ -306,10 +323,10 @@ def read(path):
     return list(by_id.values()), info
 
 
-def load(path, open_id=None):
+def load(path, open_id=None, raw=None):
     """(records, info) as read(), with every "running" record but `open_id` (the run this process is recording) shown as
-    INTERRUPTED. Oldest run first."""
-    records, info = read(path)
+    INTERRUPTED. Oldest run first. raw: read_raw()'s result to parse instead of reading `path` (path is then unused)."""
+    records, info = read(path) if raw is None else parse(raw)
     return [interrupted(r) if r.get("status") == RUNNING and r.get("id") != open_id else r for r in records], info
 
 
@@ -349,6 +366,115 @@ def totals(records):
             "play_time_unknown": play_unknown, "play_time_min_s": round(play_min, 1),
             "exp_gained": exp_min if all_exact and records else None, "exp_gained_min": exp_min,
             "exp_gained_max": exp_max if max_known else None, "exp_unknown": exp_unknown}
+
+
+# ---------------------------------------------------------------------------------------------- the history view
+VIEW_SCHEMA = 1
+PAGE = 50                       # a view's default page: the newest 50 runs
+PAGE_MAX = 100                  # ... at most this many runs per view
+OFFSET_MAX = 1_000_000
+VIEW_TEXT = ("id", "app_version", "mode", "map_id", "map_name", "status", "end_reason", "started_at", "started_local",
+             "ended_at", "ended_local", "last_seen_at")
+VIEW_NUM = ("duration_s", "duration_min_s")
+
+
+def _str(v):
+    return _text(v) if isinstance(v, str) else None
+
+
+def _scalar(v):
+    """A JSON-safe scalar of a stored value: a bool, a finite number, a (clipped) text, else None."""
+    if isinstance(v, bool) or v is None:
+        return v
+    if isinstance(v, str):
+        return _text(v)
+    return _number(v)
+
+
+def _number(v):
+    """A stored number (int or float, finite), else None - a text is never read as a number here."""
+    return _num(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _row(r):
+    """One run of a view: the list's fields of record `r` (load()'s), JSON-safe; a stored value of the wrong type is
+    None (unknown), never guessed. stats: the record's figures as stored (scalars only), None before the first ones;
+    unknown: the record's {field: reason}."""
+    row = {k: _str(r.get(k)) for k in VIEW_TEXT}
+    row.update({k: _number(r.get(k)) for k in VIEW_NUM})
+    s = r.get("stats")
+    row["stats"] = {str(k): _scalar(v) for k, v in s.items()} if isinstance(s, dict) else None
+    u = r.get("unknown")
+    row["unknown"] = {k: _text(v) for k, v in u.items() if isinstance(k, str) and isinstance(v, str)} \
+        if isinstance(u, dict) else {}
+    return row
+
+
+def _started(r):
+    """The epoch time (s) of record `r`'s started_at, or None when it has none or it cannot be read."""
+    v = r.get("started_at")
+    if not isinstance(v, str):
+        return None
+    try:
+        return datetime.fromisoformat(v).timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def _maps(records):
+    """The maps of `records` for a map filter: [{id, name, count}], most runs first; a run without a map id is not
+    listed; the name is the newest run's that has one (None: the catalog had none)."""
+    by = {}
+    for r in records:
+        mid = r.get("map_id")
+        if not isinstance(mid, str) or not mid:
+            continue
+        m = by.setdefault(mid, {"id": mid, "name": None, "count": 0})
+        m["count"] += 1
+        if isinstance(r.get("map_name"), str) and r["map_name"]:
+            m["name"] = _text(r["map_name"])
+    return sorted(by.values(), key=lambda m: (-m["count"], m["name"] or m["id"]))
+
+
+def view(path, open_id=None, limit=PAGE, offset=0, raw=None, since=None, map_id=None, statuses=None):
+    """READ-ONLY view of the history file at `path` for a history list (msbot.ui.dashboard_commands dash.history):
+    {schema, readable, count, count_all, offset, limit, more, corrupt_lines, sessions, totals, maps, status_counts}.
+    Filters (None: not filtered): since - runs that started at or after this epoch time (s; a run whose start cannot be
+    read is left out); map_id - that map's runs; statuses - runs with one of these statuses (as shown: an unfinished run
+    of an earlier process is "interrupted"). sessions: the filtered runs newest first, `offset` skipped, at most `limit`
+    (1..PAGE_MAX); every "running" run but `open_id` (the run this process is recording) shown as INTERRUPTED (load()).
+    count: the filtered runs; count_all: every run in the file; more: older filtered runs beyond this page; totals:
+    totals() of the filtered runs; maps: _maps() of EVERY run (the map filter's choices); status_counts: {status: n} of
+    the runs within the date and map filters (the status filter ignored: its choices); corrupt_lines: the lines skipped
+    (read()). readable False: the file could not be read (logged; nothing in the view - never an error text with a
+    path). A missing file is an empty history. Never writes, never raises (a failure is an unreadable view), JSON-safe.
+    raw: read_raw()'s result to use instead of reading `path` - then no file is opened (pure: dash.history parses it
+    off the UI thread)."""
+    limit = max(1, min(PAGE_MAX, int(limit)))
+    offset = max(0, min(OFFSET_MAX, int(offset)))
+    out = {"schema": VIEW_SCHEMA, "readable": True, "count": 0, "count_all": 0, "offset": offset, "limit": limit,
+           "more": False, "corrupt_lines": 0, "sessions": [], "totals": totals([]), "maps": [], "status_counts": {}}
+    try:
+        records, info = load(path, open_id, raw)
+        if info["error"] is not None:
+            log.warning("session history: the history could not be read: %s", info["error"])
+            out["readable"] = False
+            return out
+        scoped = [r for r in records
+                  if (since is None or ((t := _started(r)) is not None and t >= since))
+                  and (map_id is None or r.get("map_id") == map_id)]
+        chosen = scoped if statuses is None else [r for r in scoped if r.get("status") in statuses]
+        newest = chosen[::-1]
+        out.update(count=len(chosen), count_all=len(records), more=len(newest) > offset + limit,
+                   corrupt_lines=int(info["corrupt"]), sessions=[_row(r) for r in newest[offset:offset + limit]],
+                   totals=totals(chosen), maps=_maps(records),
+                   status_counts=dict(Counter(str(r.get("status")) for r in scoped)))
+        json.dumps(out, allow_nan=False)            # JSON-safe, or the unreadable view below
+        return out
+    except Exception:
+        log.exception("session history: the history view failed")
+        return {**out, "readable": False, "count": 0, "count_all": 0, "more": False, "sessions": [],
+                "totals": totals([]), "maps": [], "status_counts": {}}
 
 
 # ---------------------------------------------------------------------------------------------- writing
@@ -456,6 +582,10 @@ class SessionHistory:
 
     def totals(self):
         return totals(self.load()[0])
+
+    def view(self, limit=PAGE, offset=0, **filters):
+        """view() of this file, the run being recorded shown as running."""
+        return view(self.path, self.open_id, limit, offset, **filters)
 
     # ------------------------------------------------------------------ internals (under the lock)
     def _new(self, now, wall, mode, map_id, log_mode, run_folder, name):

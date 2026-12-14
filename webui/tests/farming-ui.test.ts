@@ -50,8 +50,9 @@ test("the page header (spec 4, M1): crossed swords, the title and the subtitle o
   assert.match(app, /const ownTitle = keyboard \|\| page === "farming";/);
   assert.match(app, /\{!ownTitle && <h1 className="app-shell__header-title">/);
   assert.match(app, /\{!ownTitle && <div className="app-shell__header-subtitle">/);
-  assert.match(app, /\{fresh && <FreshPill f=\{fresh\} \/>\}/);
-  assert.match(app, /<div className="ml-auto">\{dashboard \? <F12Hint \/> : <EstopBar latched=\{latched\} \/>\}<\/div>/);
+  assert.match(app, /\{fresh && !history && <FreshPill f=\{fresh\} \/>\}/);   // History: its data is the history file, not the status
+  // Session History (0.1.7): the Dashboard's full F12 note plus the Emergency stop every other screen keeps
+  assert.match(app, /<div className="ml-auto">\{dashboard \? <F12Hint \/> : history \? \([\s\S]*?<F12Hint \/>\{latched \? <ResetEstopButton small label="Reset e-stop" className="shrink-0" \/> : <EstopButton small className="shrink-0" \/>\}[\s\S]*?\) : <EstopBar latched=\{latched\} \/>\}<\/div>/);
   // ...and the page keeps its title while its data is missing
   const idx = src("../src/screens/index.tsx");
   assert.match(idx, /const frame = \(n: ReactElement\) => \(k === "farming" \? <FarmingFrame>\{n\}<\/FarmingFrame> : n\);/);

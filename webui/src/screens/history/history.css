@@ -1,0 +1,304 @@
+/* The Session History screen (0.1.7; owner reference owner_reference_2.png). Imported only by HistoryScreen.tsx, which
+   renders in its own DsScope (".dashboard-scope km-editor history-scope") with the Dashboard's stylesheet: the cards,
+   the KPI cards, the panel surface and the content grid are the Dashboard's; this file holds only the screen's own
+   parts (filters, chips, the session table, the pager, the details, the states). Existing tokens only, composed; no
+   new design token. Every rule is scoped to a .history-* class. Static only: no animation, transition, blur or
+   backdrop filter. Narrower content follows the Dashboard's container (the screen's own width), as the Dashboard does. */
+
+/* ------------------------------------------------------------------------------------------------ status tones */
+.history-scope [data-tone="success"] { --history-tone: var(--ds-success-text); --history-tone-rgb: var(--ds-success-rgb); }
+.history-scope [data-tone="info"] { --history-tone: var(--ds-info-text); --history-tone-rgb: var(--ds-info-rgb); }
+.history-scope [data-tone="warning"] { --history-tone: var(--ds-warning-text); --history-tone-rgb: var(--ds-warning-rgb); }
+.history-scope [data-tone="danger"] { --history-tone: var(--ds-danger-text); --history-tone-rgb: var(--ds-danger-rgb); }
+.history-scope [data-tone="accent"] { --history-tone: var(--ds-accent-text); --history-tone-rgb: var(--ds-accent-light-rgb); }
+.history-scope [data-tone="neutral"] { --history-tone: var(--ds-text-muted); --history-tone-rgb: var(--ds-stale-rgb); }
+
+/* a status dot: filled in the badges and the summary, a ring in the chips (the reference) */
+.history-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--ds-radius-round);
+  background: currentColor;
+}
+.history-status { gap: 6px; }
+
+/* ------------------------------------------------------------------------------------------------ summary */
+.history-bystatus {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--ds-space-3);
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.history-bystatus li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--ds-fs-sm);
+  line-height: var(--ds-lh-snug);
+  color: var(--ds-text-secondary);
+  white-space: nowrap;
+}
+.history-bystatus li .history-dot { color: var(--history-tone); }
+.history-bystatus li b {
+  font-weight: var(--ds-fw-bold);
+  color: var(--ds-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------------------------------------------ filters */
+.history-filters__row {
+  display: grid;
+  grid-template-columns: minmax(180px, 240px) minmax(200px, 300px) minmax(0, 1fr);
+  gap: var(--ds-space-3) var(--ds-space-4);
+  align-items: start;
+}
+.history-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.history-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+}
+.history-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 var(--ds-space-3);
+  border: 1px solid rgba(var(--history-tone-rgb), 0.55);
+  border-radius: var(--ds-radius-md);
+  background: rgba(var(--history-tone-rgb), 0.06);
+  color: var(--ds-text-primary);
+  font: inherit;
+  font-size: var(--ds-fs-md);
+  font-weight: var(--ds-fw-medium);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.history-chip .history-dot {
+  background: none;
+  border: 2px solid var(--history-tone);
+  width: 10px;
+  height: 10px;
+}
+.history-chip:hover { background: rgba(var(--history-tone-rgb), 0.14); }
+.history-chip[aria-pressed="true"] {
+  border-color: var(--ds-accent-light);
+  background: rgba(var(--ds-accent-rgb), 0.28);
+  color: var(--ds-text-primary);
+}
+.history-chip[aria-pressed="true"] .history-dot { background: var(--history-tone); }
+.history-chip:focus-visible {
+  outline: var(--ds-focus-ring);
+  outline-offset: var(--ds-focus-offset);
+}
+
+/* ------------------------------------------------------------------------------------------------ list and details */
+.history-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.history-main[data-details="true"] { grid-template-columns: minmax(0, 1fr) 300px; }
+
+.history-table-wrap {
+  overflow-x: auto;
+  min-width: 0;
+}
+/* the table fits its card: the Map column takes what is left (ellipsis; the full name is its tooltip and in the
+   details) and a range may break after its hyphen; only below its minimum width does the table scroll sideways */
+.history-table {
+  width: 100%;
+  min-width: 640px;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--ds-fs-md);
+  color: var(--ds-text-primary);
+}
+.history-table th {
+  padding: 10px var(--ds-space-2);
+  border-bottom: 1px solid var(--ds-border-default);
+  background: rgba(var(--ds-white-rgb), 0.03);
+  font-weight: var(--ds-fw-medium);
+  color: var(--ds-text-secondary);
+  text-align: left;
+  white-space: nowrap;
+}
+.history-table td {
+  padding: 9px var(--ds-space-2);
+  border-bottom: 1px solid var(--ds-border-subtle);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.history-table :is(th, td):first-child { padding-left: var(--ds-space-3); }
+.history-table :is(th, td):last-child { padding-right: var(--ds-space-3); }
+.history-table .history-fig {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.history-table td.history-fig { white-space: normal; }
+.history-nw { white-space: nowrap; }
+.history-table .history-act { text-align: right; }
+.history-table .history-num { color: var(--ds-text-secondary); font-variant-numeric: tabular-nums; }
+.history-table .history-map {
+  width: 30%;
+  max-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.history-table [data-unknown="true"] { color: var(--ds-text-muted); }
+.history-table tr[data-running="true"] td { background: rgba(var(--ds-accent-rgb), 0.12); }
+.history-table tr[aria-selected="true"] td {
+  background: rgba(var(--ds-accent-rgb), 0.2);
+  border-top: 1px solid var(--ds-accent-light);
+  border-bottom-color: var(--ds-accent-light);
+}
+.history-table tr[aria-selected="true"] td:first-child { border-left: 1px solid var(--ds-accent-light); }
+.history-table tr[aria-selected="true"] td:last-child { border-right: 1px solid var(--ds-accent-light); }
+.history-statuscell {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.history-elapsed {
+  font-size: var(--ds-fs-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--ds-success-text);
+}
+
+.history-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2) var(--ds-space-4);
+  padding-top: var(--ds-space-3);
+}
+.history-pager__text { font-size: var(--ds-fs-md); color: var(--ds-text-secondary); }
+.history-pager__pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.history-pager__gap { color: var(--ds-text-muted); padding: 0 2px; }
+
+.history-details__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+.history-details__status {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border: 1px solid rgba(var(--history-tone-rgb), 0.55);
+  border-radius: var(--ds-radius-md);
+  background: rgba(var(--history-tone-rgb), 0.1);
+}
+.history-elapsed--big {
+  font-size: var(--ds-fs-xl);
+  font-weight: var(--ds-fw-semibold);
+}
+.history-details__why {
+  margin: 0;
+  font-size: var(--ds-fs-md);
+  line-height: var(--ds-lh-snug);
+  color: var(--ds-text-secondary);
+}
+.history-dl {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+.history-dl > div {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: var(--ds-space-2);
+  font-size: var(--ds-fs-md);
+  line-height: var(--ds-lh-snug);
+}
+.history-dl dt { color: var(--ds-text-secondary); }
+.history-dl dd {
+  margin: 0;
+  color: var(--ds-text-primary);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.history-dl [data-unknown="true"] { color: var(--ds-text-muted); }
+.history-details__h {
+  margin: var(--ds-space-2) 0 0;
+  padding-top: var(--ds-space-3);
+  border-top: 1px solid var(--ds-border-subtle);
+  font-size: var(--ds-fs-xl);
+  font-weight: var(--ds-fw-bold);
+  color: var(--ds-text-primary);
+}
+.history-details__h span {
+  font-size: var(--ds-fs-sm);
+  font-weight: var(--ds-fw-regular);
+  color: var(--ds-text-muted);
+}
+.history-details__live { margin-top: var(--ds-space-2); }
+
+/* ------------------------------------------------------------------------------------------------ states */
+.history-state {
+  align-items: center;
+  justify-content: center;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-8) var(--ds-space-5);
+  text-align: center;
+}
+.history-state p {
+  margin: 0;
+  font-size: var(--ds-fs-xl);
+  color: var(--ds-text-secondary);
+}
+.history-state__icon {
+  width: 32px;
+  height: 32px;
+  color: var(--ds-text-muted);
+}
+.history-state--inline {
+  display: flex;
+  flex-direction: column;
+  padding: var(--ds-space-6) var(--ds-space-4);
+}
+.history-banner .ds-btn { margin-left: var(--ds-space-3); }
+/* the static loading skeleton: the page's shape, no figure, no animation */
+.history-skeleton {
+  display: grid;
+  gap: 16px;
+}
+.history-skeleton .dashboard-card { gap: var(--ds-space-3); padding-block: var(--ds-space-4); }
+.history-bone {
+  display: block;
+  height: 14px;
+  border-radius: var(--ds-radius-sm);
+  background: rgba(var(--ds-accent-rgb), 0.14);
+}
+.history-bone--kpi { width: 60%; height: 40px; }
+.history-bone--short { width: 40%; }
+
+/* ------------------------------------------------------------------------------------------------ narrower content */
+@container dashboard (width < 1100px) {
+  .history-filters__row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .history-field--status { grid-column: 1 / -1; }
+  .history-main,
+  .history-skeleton { gap: var(--ds-space-3); }
+}
+@container dashboard (width < 600px) {
+  .history-filters__row { grid-template-columns: minmax(0, 1fr); }
+}

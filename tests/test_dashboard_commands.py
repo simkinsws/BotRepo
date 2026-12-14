@@ -157,14 +157,16 @@ class TestHandlers(unittest.TestCase):
     def test_names_one_dashboard_and_the_timer(self):
         r = Rig()
         # dash.readiness: DELIBERATE addition (WP2 review M1 / m3, 2026-12-09); dash.resources: DELIBERATE addition
-        # (Dashboard package 2026-12-09, System Resources card; tests/test_app_resources.py)
-        self.assertEqual(set(r.h), {"dash.state", "dash.reset", "dash.readiness", "dash.resources"})
+        # (Dashboard package 2026-12-09, System Resources card; tests/test_app_resources.py); dash.history: DELIBERATE
+        # addition (0.1.7 session history read path; tests/test_session_history_view.py)
+        self.assertEqual(set(r.h), {"dash.state", "dash.reset", "dash.readiness", "dash.resources", "dash.history"})
         self.assertIs(r.h["dash.reset"].__self__, r.d)
         self.assertIs(r.h["dash.readiness"].__self__, r.d)
         self.assertEqual(r.d.ticker.ms, DC.FEED_MS)
         self.assertLessEqual(DC.FEED_MS, 1000 * ds.EXP_READ_INTERVAL_S)    # the provider's read rate is reachable
         bridge = CommandBridge(None, None, reply=lambda d: None)
-        self.assertEqual(bridge.extend("dash", r.h), ("dash.readiness", "dash.reset", "dash.resources", "dash.state"))
+        self.assertEqual(bridge.extend("dash", r.h),
+                         ("dash.history", "dash.readiness", "dash.reset", "dash.resources", "dash.state"))
         r.d.close()
         self.assertIsNone(r.d.ticker)
 

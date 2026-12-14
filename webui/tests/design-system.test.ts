@@ -54,11 +54,16 @@ const ALERTS = "src/screens/alerts.tsx";
 // <body> in its own DsScope with its own scoped stylesheet; guarded like the onboarding wizard (CSS and scripts)
 const PATROL = "src/screens/patrol-area";
 const PATROL_CSS = walk(PATROL).filter((f) => f.endsWith(".css"));
+// the Session History screen (0.1.7, owner 2026-12-14): a design-system screen in its own DsScope with the Dashboard's
+// stylesheet and its own scoped one; guarded like the Dashboard (CSS and scripts)
+const HISTORY = "src/screens/history";
+const HISTORY_SCREEN = `${HISTORY}/HistoryScreen.tsx`;
+const HISTORY_CSS = walk(HISTORY).filter((f) => f.endsWith(".css"));
 const GUARDED_CSS = [...DS_CSS, ...SHOWCASE_CSS, ...MODULE_CSS, ...PREVIEW_CSS, ...ONBOARDING_CSS, ...UPDATE_CSS, ...APP_SHELL_CSS, ...DASHBOARD_CSS,
-  ...FARMING_CSS, ...PATROL_CSS];
+  ...FARMING_CSS, ...PATROL_CSS, ...HISTORY_CSS];
 const SCRIPT = /\.tsx?$/;
 const GUARDED_TS = [...walk("src/components/ui"), ...walk("src/design-system"), ...walk(MODULE), ...walk(ONBOARDING), ...walk(UPDATE), ...DASHBOARD,
-  ...walk(PATROL)].filter((f) => SCRIPT.test(f));
+  ...walk(PATROL), ...walk(HISTORY)].filter((f) => SCRIPT.test(f));
 
 // ------------------------------------------------------------------------------------------------ a small CSS reader
 interface Decl { prop: string; value: string; line: number }
@@ -354,16 +359,17 @@ test("(b) the stylesheets are imported only where allowed", () => {
   assert.deepEqual(who(/onboarding\.css$/), [`${ONBOARDING}/index.tsx`]);
   assert.deepEqual(who(/\/update\.css$/), [`${UPDATE}/view.tsx`]);
   assert.deepEqual(who(/appShell\.css$/), [APP_SHELL]);
-  assert.deepEqual(who(/dashboard\/dashboard\.css$/), DASHBOARD);
+  assert.deepEqual(who(/dashboard\/dashboard\.css$/), [...DASHBOARD, HISTORY_SCREEN].sort());
+  assert.deepEqual(who(/(?:^|\/)history\.css$/), [HISTORY_SCREEN]);
   assert.deepEqual(who(/farming\/farming\.css$/), FARMING);
   assert.deepEqual(who(/patrolArea\.css$/), [`${PATROL}/PatrolAreaDialog.tsx`]);
   // DsScope (the only path to the stylesheets) is used by the module, the showcase, the onboarding wizard, the update
   // card, the Dashboard screens and the app shell's navigation region (checked below) only; no other ui file imports it
   const scopes = who(/(?:^|\/)ds-scope$/);
   for (const f of scopes) assert.ok(f.startsWith(`${MODULE}/`) || f.startsWith("src/design-system/showcase/") || f.startsWith(`${ONBOARDING}/`)
-    || f.startsWith(`${UPDATE}/`) || f === APP_SHELL || DASHBOARD.includes(f) || FARMING.includes(f) || f === ALERTS || f.startsWith(`${PATROL}/`),
-    `${f} imports ds-scope`);
-  for (const f of [...DASHBOARD, ...FARMING, `${PATROL}/PatrolAreaDialog.tsx`]) assert.ok(scopes.includes(f), `${f} renders inside a DsScope`);
+    || f.startsWith(`${UPDATE}/`) || f === APP_SHELL || DASHBOARD.includes(f) || FARMING.includes(f) || f === ALERTS || f.startsWith(`${PATROL}/`)
+    || f === HISTORY_SCREEN, `${f} imports ds-scope`);
+  for (const f of [...DASHBOARD, ...FARMING, `${PATROL}/PatrolAreaDialog.tsx`, HISTORY_SCREEN]) assert.ok(scopes.includes(f), `${f} renders inside a DsScope`);
   assert.ok(scopes.includes(`${ONBOARDING}/index.tsx`), "the wizard renders inside a DsScope");
   assert.ok(scopes.includes(`${UPDATE}/view.tsx`), "the update card renders inside a DsScope");
 });
@@ -395,7 +401,7 @@ test("(b) production files do not reference the design system (incremental adopt
     ...walk("src").filter((f) => !f.startsWith("src/components/ui/") && !f.startsWith("src/design-system/") && !f.startsWith(`${MODULE}/`)
       && !f.startsWith(`${ONBOARDING}/`) && !f.startsWith(`${UPDATE}/`) && f !== KM_HOST && f !== APP_SHELL && !APP_SHELL_CSS.includes(f)
       && !DASHBOARD.includes(f) && !DASHBOARD_CSS.includes(f) && !FARMING.includes(f) && !FARMING_CSS.includes(f) && f !== ALERTS
-      && !f.startsWith(`${PATROL}/`)),
+      && !f.startsWith(`${PATROL}/`) && !f.startsWith(`${HISTORY}/`)),
     "index.html", "vite.config.ts",
   ];
   assert.ok(production.includes("src/index.css") && production.some((f) => f.startsWith("src/screens/")));
