@@ -636,6 +636,11 @@ test("S2 UX 5: calibration confirmations in plain words (customer builds); the f
     ["HP bar region set to (100, 580, 300, 590).", "HP bar area set."],
     ["MP bar region set to (310, 580, 510, 590).", "MP bar area set."],
     ["Manual minimap rectangle (5, 72, 161, 196); minimap mode switched to manual.", "Minimap area set by hand."],
+    // 0.1.7 C1: the Classic client's own values (calibration_flow._for_text)
+    ["HP bar region set to (100, 580, 300, 590) for the Classic client.", "HP bar area set for the Classic client."],
+    ["MP bar region set to (310, 580, 510, 590) for the Classic client.", "MP bar area set for the Classic client."],
+    ["Manual minimap rectangle (5, 72, 161, 196) for the Classic client; minimap mode switched to manual.",
+      "Minimap area set by hand for the Classic client."],
     ["Minimap fixed to (5, 72, 161, 196) (manual mode). Check the dashed box covers exactly the map picture.",
       "Minimap area set from the detected rectangle. Check that the dashed box covers exactly the map picture."],
   ];
@@ -652,8 +657,9 @@ test("S2 UX 5: calibration confirmations in plain words (customer builds); the f
     'return f"Character {facing} template set ({t.shape[1]}x{t.shape[0]}). Now set the feet point."',
     'return f"Character feet offset = {off}px below the head template." + note',
     'note = f" The name tag keeps its place ({c.name_dy:+d} px from the new feet)."',
-    'return f"{key.upper()} bar region set to {self.sel}."',
-    'return f"Manual minimap rectangle {self.sel}; minimap mode switched to manual."',
+    'return f"{key.upper()} bar region set to {self.sel}{self._for_text()}."',
+    'return f"Manual minimap rectangle {self.sel}{self._for_text()}; minimap mode switched to manual."',
+    'return "" if self.client == LEGACY_CLIENT else f" for the {NAMES.get(self.client, self.client)} client"',
     'return self._say(f"Minimap fixed to {rect} (manual mode). Check the dashed box covers exactly the map picture.")'])
     assert.ok(flow.includes(src), src);
   // keys[0] / keys[1] of the character are character_key("left" / "right") (msbot/config.py)

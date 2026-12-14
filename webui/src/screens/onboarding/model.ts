@@ -259,8 +259,10 @@ const CALIB_PLAIN: [RegExp, (m: RegExpMatchArray) => string][] = [
   [/^Character (left|right) template set \(\d+x\d+\)\. Now set the feet point\.$/, (m) => `Facing ${m[1]}: head picture set.`],
   [/^Character feet offset = -?\d+px below the head template\.( The name tag keeps its place \([+-]\d+ px from the new feet\)\.)?$/,
     (m) => `Feet point set.${m[1] ? " The name tag keeps its place." : ""}`],
-  [/^(HP|MP) bar region set to \(.*\)\.$/, (m) => `${m[1]} bar area set.`],
-  [/^Manual minimap rectangle \(.*\); minimap mode switched to manual\.$/, () => "Minimap area set by hand."],
+  // 0.1.7 C1: another client's values end in " for the <Client> client" (calibration_flow._for_text); kept in plain words
+  [/^(HP|MP) bar region set to \(.*?\)( for the \w+ client)?\.$/, (m) => `${m[1]} bar area set${m[2] ?? ""}.`],
+  [/^Manual minimap rectangle \(.*?\)( for the \w+ client)?; minimap mode switched to manual\.$/,
+    (m) => `Minimap area set by hand${m[1] ?? ""}.`],
   [/^Minimap fixed to \(.*\) \(manual mode\)\. Check the dashed box covers exactly the map picture\.$/,
     () => "Minimap area set from the detected rectangle. Check that the dashed box covers exactly the map picture."],
   // review minor: the marker's colour figures and the name tag's size are diagnostic detail
