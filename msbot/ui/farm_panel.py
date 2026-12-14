@@ -1366,7 +1366,9 @@ class FarmPanel(QGroupBox):
            (None, why): only the window checks are left (no game window yet): they run once connected;
            (readiness.GAME_INPUT_WINDOW, why): the window checks refuse NOW (review R-m1: minimized, the client size, no
              server connection, the target process, ...), why = the Start chain's own refusal text;
-           (False, why): not available, decided WITHOUT the window (V0-V2, S1's environment), why = its refusal text.
+           (readiness.GAME_INPUT_ACCOUNT, why): V2, the account, refuses (V2-E: not entitled, not signed in, ...),
+             why = its own refusal text - something the user's account can change, never "not in this version";
+           (False, why): not available, decided WITHOUT the window (V0-V1, S1's environment), why = its refusal text.
         Which: on a refusal the same checks are asked again without a window (V0-V2 and S1's environment decide, else
         both stop at their own no-window text); the available path asks each check once, as before."""
         from .. import readiness as RD
@@ -1378,7 +1380,9 @@ class FarmPanel(QGroupBox):
             return True, None
         free = [r for r in (self._input_refusals(None) if hwnd else refused) if self.NO_GAME_WINDOW not in r]
         if free:
-            return False, free[0]
+            if lab_verification.is_account_refusal(free[0]):              # V2-E: the account's own reason (expired
+                return RD.GAME_INPUT_ACCOUNT, free[0]                     # trial, not signed in, ...), never "not
+            return False, free[0]                                         # available in this version"
         return (RD.GAME_INPUT_WINDOW, refused[0]) if hwnd else (None, refused[0])
 
     def _input_refusals(self, hwnd):

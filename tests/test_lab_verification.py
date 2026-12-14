@@ -157,6 +157,17 @@ class TestAccount(_Clean):
                 running = facts.running
                 self.assertEqual(self.v(facts, running=running), f"the account is not entitled to game input ({why})")
 
+    def test_only_v2s_refusals_read_as_account_refusals(self):
+        """V2-E display rule (readiness.GAME_INPUT_ACCOUNT): every V2 refusal, and no other check's, is recognised."""
+        for name, over in SINGLE_FAILURES.items():
+            with self.subTest(name):
+                why = LV.verify(HWND, **good(**over))
+                self.assertEqual(LV.is_account_refusal(why), name.startswith("V2"), why)
+        for facts in (admin(signed_in=False), {"role": "admin"}, admin(check_age=ACCOUNT_FRESH_S + 1)):
+            with self.subTest(facts=facts):
+                self.assertTrue(LV.is_account_refusal(self.v(facts)))
+        self.assertFalse(LV.is_account_refusal(None)); self.assertFalse(LV.is_account_refusal(LV.NOT_ACTIVE))
+
     def test_the_expired_trial_stays_refused_in_a_running_session(self):
         self.assertIsNotNone(self.v(expired(check_age=1.0), running=True))
 

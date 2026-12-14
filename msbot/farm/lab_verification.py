@@ -77,6 +77,16 @@ _TABLE_TRIES = 4
 _FIRST_BUFFER = 1 << 14
 
 NOT_ACTIVE = "the lab verification is not active"
+# V2-E (owner, 2026-12-14): the heads of V2's own refusal texts (_account_reason). Display only: readiness shows such a
+# refusal as the account's own reason (FarmPanel.sp_game_input -> readiness.GAME_INPUT_ACCOUNT), never as "not
+# available in this version". No decision reads them.
+ACCOUNT_REFUSALS = ("no account is connected:", "not signed in:", "the account state cannot be verified",
+                    "the account is not entitled to game input (")
+
+
+def is_account_refusal(text):
+    """True when `text` carries one of V2's refusal texts (ACCOUNT_REFUSALS). Display only."""
+    return isinstance(text, str) and any(h in text for h in ACCOUNT_REFUSALS)
 
 _lock = threading.Lock()      # guards _account and _session
 _begin_lock = threading.Lock()  # one begin() at a time

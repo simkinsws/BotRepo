@@ -1232,15 +1232,15 @@ class TestGameInputOnThePanel(_Panel):
 
     def test_a_customer_is_told_and_the_start_refusal_is_unchanged(self):
         w = self.make(lab=InjectedLab(self.calls, **good(account=lambda: expired()))); f = w.farm
-        self.assertEqual(f.sp_game_input(), (False, CUSTOMER))
+        self.assertEqual(f.sp_game_input(), (RD.GAME_INPUT_ACCOUNT, CUSTOMER))
         rep = f.sp_readiness(check_input=True)
         g = item(rep, "game_input")
-        self.assertEqual((g["status"], g["reason"], g["evidence"], g["fix"]), (RD.UNAVAILABLE, OFF, CUSTOMER, None))
+        self.assertEqual((g["status"], g["reason"], g["evidence"], g["fix"]), (RD.UNAVAILABLE, CUSTOMER, CUSTOMER, None))
         self.assertEqual((rep["start_ok"], rep["blocking"][0]), (False, "game_input"))
         for iid in RD.CAP_IDS.values():
             r = item(rep, iid)
             if r["requested"]:
-                self.assertEqual((r["status"], r["reason"]), (RD.UNAVAILABLE, "On - not available in this version"))
+                self.assertEqual((r["status"], r["reason"]), (RD.ACTION, f"On - NOT READY: {CUSTOMER}"))
         self.assertNotIn("game_input", ids(f.sp_readiness()))            # the Start chain's own report: unchanged
         self.calls.clear()
         f.start_farm()                                                   # the Start refuses at its pre-check, as before
@@ -1255,7 +1255,7 @@ class TestGameInputOnThePanel(_Panel):
         g = item(f.sp_readiness(check_input=True), "game_input")
         self.assertEqual((g["status"], g["reason"]), (RD.NOT_VERIFIED, "Checked once you connect to the game"))
         f.lab = InjectedLab(self.calls, **good(account=lambda: expired()))
-        self.assertEqual(f.sp_game_input(), (False, CUSTOMER))          # a customer account: known before Connect
+        self.assertEqual(f.sp_game_input(), (RD.GAME_INPUT_ACCOUNT, CUSTOMER))          # V2-E: an expired trial, known before Connect
         f.lab = InjectedLab(self.calls, **good())
         f.input_blocked = inp.input_blocked_reason                       # the REAL S1 (development: the lab launcher)
         with mock.patch("msbot.maplib.lab_mode", return_value=False):
@@ -1288,14 +1288,15 @@ class TestGameInputOnThePanel(_Panel):
                 self.nothing_built()
 
     def test_r_m1_only_what_is_decided_without_the_window_reads_not_available_in_this_version(self):
-        """Review R-m1, the other side: with a game window present, a refusal decided WITHOUT it - V2 (a customer
-        account) or S1's environment (development outside the lab launcher) - still reads GAME_INPUT_OFF. A refusal by
-        S1's own window checks reads S1's text."""
+        """Review R-m1, the other side: with a game window present, a refusal decided WITHOUT it reads its own
+        kind - V2, the account (V2-E: an expired trial), reads the account's own text (GAME_INPUT_ACCOUNT); S1's
+        environment (development outside the lab launcher) still reads GAME_INPUT_OFF. A refusal by S1's own window
+        checks reads S1's text."""
         w = self.make(lab=InjectedLab(self.calls, **good(account=lambda: expired()))); f = w.farm
-        self.assertEqual(f.sp_game_input(), (False, CUSTOMER))
+        self.assertEqual(f.sp_game_input(), (RD.GAME_INPUT_ACCOUNT, CUSTOMER))
         f.lab = InjectedLab(self.calls, **good(minimized=lambda h: True, account=lambda: expired()))
-        self.assertEqual(f.sp_game_input(), (False, CUSTOMER))              # V2 decides first, window or not
-        self.assertEqual(item(f.sp_readiness(check_input=True), "game_input")["reason"], OFF)
+        self.assertEqual(f.sp_game_input(), (RD.GAME_INPUT_ACCOUNT, CUSTOMER))              # V2 decides first, window or not
+        self.assertEqual(item(f.sp_readiness(check_input=True), "game_input")["reason"], CUSTOMER)
         f.lab = InjectedLab(self.calls, **good(minimized=lambda h: True))
         f.input_blocked = inp.input_blocked_reason                           # the REAL S1, its environment refusing
         with mock.patch("msbot.maplib.lab_mode", return_value=False):
@@ -1342,15 +1343,16 @@ class TestGameInputInRelease(_Panel):
 
     def test_r_m1_a_window_check_refusal_in_release(self):
         """Review R-m1 in release: the administrator's minimized window reads the gate's own text (V3, decided with the
-        window); a customer account still reads GAME_INPUT_OFF (V2). Only the pre-check is asked, never S1."""
+        window); an expired trial reads the account's own text (V2-E, GAME_INPUT_ACCOUNT). Only the pre-check is asked,
+        never S1."""
         w = self.make(lab=InjectedLab(self.calls, **good(minimized=lambda h: True))); f = w.farm
         self.calls.clear()
         self.assertEqual(f.sp_game_input(), (RD.GAME_INPUT_WINDOW, MINIMIZED))
         self.assertEqual(self.calls, ["lab.verify", "lab.verify"])           # with the window, then without it
         self.assertEqual(item(f.sp_readiness(check_input=True), "game_input")["reason"], MINIMIZED)
         f.lab = InjectedLab(self.calls, **good(minimized=lambda h: True, account=lambda: expired()))
-        self.assertEqual(f.sp_game_input(), (False, CUSTOMER))
-        self.assertEqual(item(f.sp_readiness(check_input=True), "game_input")["reason"], OFF)
+        self.assertEqual(f.sp_game_input(), (RD.GAME_INPUT_ACCOUNT, CUSTOMER))
+        self.assertEqual(item(f.sp_readiness(check_input=True), "game_input")["reason"], CUSTOMER)
         self.assertNotIn("S1", self.calls)
 
 

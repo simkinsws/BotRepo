@@ -378,8 +378,9 @@ class KeysCommands:
     def _no_game_input(c):
         """Review INV-55 m-2 (display only): True where game input is not available IN THIS VERSION - the case the
         Dashboard / Farming capability rows read "On - not available in this version" (readiness.CAP_NO_INPUT):
-        FarmPanel.sp_game_input() refuses WITHOUT the game window (V0-V2, S1's environment). A refusal by the window
-        checks (minimized, the client size, ...) or "no window yet" changes nothing here, exactly as in readiness.
+        FarmPanel.sp_game_input() refuses WITHOUT the game window (V0-V1, S1's environment). A refusal by the window
+        checks (minimized, the client size, ...), by the account (V2-E: readiness.GAME_INPUT_ACCOUNT, e.g. an expired
+        trial) or "no window yet" changes nothing here, exactly as in readiness.
         A failed check never lets the page claim the key is pressed (fails closed). Nothing is begun, armed or sent."""
         probe = getattr(c.farm, "sp_game_input", None)
         if probe is None:
