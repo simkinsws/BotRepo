@@ -480,10 +480,10 @@ class TestStartChain(_Panel):
         self.api.alive, self.api.windows = {HWND}, [(HWND, "MapleStory")]
         self.assertTrue(pump(lambda: w.worker.source.hwnd == HWND, 5))
         f.confirm = lambda title, text: True
-        f.lab.begin_why = "the account is not allowed as an administrator"
+        f.lab.begin_why = "the account is not entitled to game input (trial expired)"
         self.calls.clear(); f.start_farm()
-        self.refused("Smart Patrol cannot send game input here: the account is not allowed as an administrator. No "
-                     "input is sent.", guard=True, begun=True)
+        self.refused("Smart Patrol cannot send game input here: the account is not entitled to game input (trial expired). "
+                     "No input is sent.", guard=True, begun=True)
         self.assertEqual(self.calls[-3:], ["lab.begin", "guard.disarm", "lab.end"])   # begin refused: the stop path
         f.lab.begin_why = None                                          # S1 refusing right AFTER begin (development)
         n_s1 = [0]

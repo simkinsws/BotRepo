@@ -4,7 +4,7 @@ Patrol is the ONE customer mode.
   settings validator, the page's settings command, the Qt combo.
 - F-13 completion: "smart_patrol" runs WITH game input through the full start chain (tests/test_f13_app_wiring.py).
   Its first gate, in every configuration, is the lab verification's new-access pre-check (msbot.farm.lab_verification):
-  without the signed-in administrator account (and the rest of V0-V4) the Start is refused with its reason and nothing
+  without a signed-in, entitled account (and the rest of V0-V4) the Start is refused with its reason and nothing
   - no guard, keyboard, F12 poller or loop - is built; then the existing gates (S1, "I'm watching", the E-stop latch).
 - A5 / D1: a map without Smart Patrol geometry is refused with its message - never a FarmLoop fallback.
 - D2: the map identity is main.map_id, else the Cosmic pack link; Classic has none (D8).
@@ -101,8 +101,8 @@ class TestCustomerStart(_Base):
         self.assertIsNone(w.farm.loop); self.assertEqual(self.guards, []); self.kb.assert_not_called()
         self.assertIsNone(w.farm.estop._poller); w.farm.confirm.assert_not_called()
 
-    NO_ACCOUNT = ("Smart Patrol cannot send game input here: no account is connected: lab input needs the signed-in "
-                  "administrator account. No input is sent.")
+    NO_ACCOUNT = ("Smart Patrol cannot send game input here: no account is connected: game input needs a signed-in, "
+                  "entitled account. No input is sent.")
 
     def no_agent_no_account(self):
         """The lab verification as the app's user sees it without a signed-in account: the agent-session variable of

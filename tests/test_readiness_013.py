@@ -37,7 +37,7 @@ from msbot.smart_patrol import app_run as AR  # noqa: E402
 from msbot.ui.farm_panel import FarmPanel  # noqa: E402
 from tests import synthetic as S  # noqa: E402
 from tests.test_f13_app_wiring import FSOE, HHG1, HHG2, InjectedLab, _Panel  # noqa: E402
-from tests.test_lab_verification import good, trial  # noqa: E402
+from tests.test_lab_verification import expired, good  # noqa: E402
 from tests.test_map_settings import saved_before_m1  # noqa: E402
 from tests.test_name_tag import name_template, scene as name_scene  # noqa: E402
 from tests.test_recording_consent import R, configuration  # noqa: E402
@@ -1074,9 +1074,10 @@ class TestKeysAdvisoryOnThePanel(_Panel):
 # ------------------------------------------------------------------------------ review M-3 (release blocker, 2026-12-10)
 # "Customer-facing availability and readiness must be truthful before release. Do not change or bypass any authorization
 # or input restrictions." (owner). Texts the Start chain itself shows (FarmPanel._lab_precheck around the REAL
-# lab_verification.verify): a customer / trial account, and no game window yet for the administrator.
-CUSTOMER = ("Smart Patrol cannot send game input here: the signed-in account is not an administrator: lab input needs "
-            "the administrator account. No input is sent.")
+# lab_verification.verify): an account whose trial has expired (owner decision 2026-12-14: an ACTIVE trial is
+# entitled), and no game window yet for an entitled account.
+CUSTOMER = ("Smart Patrol cannot send game input here: the account is not entitled to game input (trial expired). "
+            "No input is sent.")
 NO_WINDOW = "Smart Patrol cannot send game input here: no game window is selected: no input is sent. No input is sent."
 OFF = "Not available in this version: Smart Patrol presses game keys only in authorized testing"
 # Review R-m1: the REAL lab verification's window-check refusals (V3 / V4) as the Start chain shows them: a transient
@@ -1230,7 +1231,7 @@ class TestGameInputOnThePanel(_Panel):
         self.assertEqual(run.map_id, FSOE); f.stop_farm()
 
     def test_a_customer_is_told_and_the_start_refusal_is_unchanged(self):
-        w = self.make(lab=InjectedLab(self.calls, **good(account=lambda: trial()))); f = w.farm
+        w = self.make(lab=InjectedLab(self.calls, **good(account=lambda: expired()))); f = w.farm
         self.assertEqual(f.sp_game_input(), (False, CUSTOMER))
         rep = f.sp_readiness(check_input=True)
         g = item(rep, "game_input")
@@ -1253,7 +1254,7 @@ class TestGameInputOnThePanel(_Panel):
         self.assertEqual(f.sp_game_input(), (None, NO_WINDOW))          # the administrator: the window checks wait
         g = item(f.sp_readiness(check_input=True), "game_input")
         self.assertEqual((g["status"], g["reason"]), (RD.NOT_VERIFIED, "Checked once you connect to the game"))
-        f.lab = InjectedLab(self.calls, **good(account=lambda: trial()))
+        f.lab = InjectedLab(self.calls, **good(account=lambda: expired()))
         self.assertEqual(f.sp_game_input(), (False, CUSTOMER))          # a customer account: known before Connect
         f.lab = InjectedLab(self.calls, **good())
         f.input_blocked = inp.input_blocked_reason                       # the REAL S1 (development: the lab launcher)
@@ -1290,9 +1291,9 @@ class TestGameInputOnThePanel(_Panel):
         """Review R-m1, the other side: with a game window present, a refusal decided WITHOUT it - V2 (a customer
         account) or S1's environment (development outside the lab launcher) - still reads GAME_INPUT_OFF. A refusal by
         S1's own window checks reads S1's text."""
-        w = self.make(lab=InjectedLab(self.calls, **good(account=lambda: trial()))); f = w.farm
+        w = self.make(lab=InjectedLab(self.calls, **good(account=lambda: expired()))); f = w.farm
         self.assertEqual(f.sp_game_input(), (False, CUSTOMER))
-        f.lab = InjectedLab(self.calls, **good(minimized=lambda h: True, account=lambda: trial()))
+        f.lab = InjectedLab(self.calls, **good(minimized=lambda h: True, account=lambda: expired()))
         self.assertEqual(f.sp_game_input(), (False, CUSTOMER))              # V2 decides first, window or not
         self.assertEqual(item(f.sp_readiness(check_input=True), "game_input")["reason"], OFF)
         f.lab = InjectedLab(self.calls, **good(minimized=lambda h: True))
@@ -1311,7 +1312,7 @@ class TestGameInputOnThePanel(_Panel):
         """FarmPanel.NO_GAME_WINDOW is how sp_game_input tells 'only the window checks are left': both gates' own text
         for no window (lab_verification V3, S1)."""
         self.assertIn(FarmPanel.NO_GAME_WINDOW, LV.verify(None, **good()))
-        self.assertNotIn(FarmPanel.NO_GAME_WINDOW, LV.verify(None, **good(account=lambda: trial())))
+        self.assertNotIn(FarmPanel.NO_GAME_WINDOW, LV.verify(None, **good(account=lambda: expired())))
         with mock.patch("msbot.maplib.lab_mode", return_value=True), mock.patch.object(inp.sys, "platform", "win32"):
             self.assertIn(FarmPanel.NO_GAME_WINDOW, inp.input_blocked_reason(None))
 
@@ -1332,7 +1333,7 @@ class TestGameInputInRelease(_Panel):
         self.assertEqual(f.sp_game_input(), (True, None))
         self.assertEqual(self.calls, ["lab.verify"])                     # no S1 here (the Start's S1 runs after begin)
         self.assertNotIn("game_input", ids(f.sp_readiness(check_input=True)))
-        f.lab = InjectedLab(self.calls, **good(account=lambda: trial()))
+        f.lab = InjectedLab(self.calls, **good(account=lambda: expired()))
         rep = f.sp_readiness(check_input=True)
         self.assertEqual((item(rep, "game_input")["status"], rep["blocking"][0]), (RD.UNAVAILABLE, "game_input"))
         self.calls.clear(); f.start_farm()
@@ -1347,7 +1348,7 @@ class TestGameInputInRelease(_Panel):
         self.assertEqual(f.sp_game_input(), (RD.GAME_INPUT_WINDOW, MINIMIZED))
         self.assertEqual(self.calls, ["lab.verify", "lab.verify"])           # with the window, then without it
         self.assertEqual(item(f.sp_readiness(check_input=True), "game_input")["reason"], MINIMIZED)
-        f.lab = InjectedLab(self.calls, **good(minimized=lambda h: True, account=lambda: trial()))
+        f.lab = InjectedLab(self.calls, **good(minimized=lambda h: True, account=lambda: expired()))
         self.assertEqual(f.sp_game_input(), (False, CUSTOMER))
         self.assertEqual(item(f.sp_readiness(check_input=True), "game_input")["reason"], OFF)
         self.assertNotIn("S1", self.calls)

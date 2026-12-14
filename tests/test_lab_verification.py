@@ -17,7 +17,7 @@ from unittest import mock
 from msbot import config  # noqa: F401  (imported before any test patches sys.frozen: its paths are set at import)
 from msbot import release
 from msbot.account.entitlement import FRESH_S as ACCOUNT_FRESH_S
-from msbot.account.entitlement import GRACE_S, Facts
+from msbot.account.entitlement import GRACE_S, TRIAL_S, Facts
 from msbot.farm import input as inp
 from msbot.farm import lab_verification as LV
 
@@ -39,7 +39,13 @@ def admin(**kw):
 
 
 def trial(**kw):
+    """An ordinary (non-administrator) account with an ACTIVE trial: entitled (owner decision 2026-12-14)."""
     return admin(**dict(dict(role=None, trial_started=1.0e9 - 100), **kw))
+
+
+def expired(**kw):
+    """An ordinary account whose one-time trial has ended (server time = start + TRIAL_S): not entitled."""
+    return trial(**dict(dict(trial_started=1.0e9 - TRIAL_S), **kw))
 
 
 # the measured lab client connection (2026-12-07): 127.0.0.1:49757 -> 127.0.0.2:7577; other processes may use anything
@@ -71,7 +77,9 @@ SINGLE_FAILURES = {
     "V0 not Windows": dict(platform="linux"),
     "V1 agent session": dict(env={LV.AGENT_ENV: "1"}),
     "V2 no account": dict(account=None),
-    "V2 trial account": dict(account=lambda: trial()),
+    "V2 expired trial": dict(account=lambda: expired()),
+    "V2 no trial": dict(account=lambda: trial(trial_started=None)),
+    "V2 email not verified": dict(account=lambda: trial(verified=False)),
     "V3 Classic": dict(process_name=lambda h: inp.CLASSIC_GAME_EXE),
     "V3 unknown process": dict(process_name=lambda h: None),
     "V3 other process": dict(process_name=lambda h: "notepad.exe"),
@@ -130,11 +138,27 @@ class TestAccount(_Clean):
     def test_administrator_fresh(self):
         self.assertIsNone(self.v(admin()))
 
-    def test_customer_and_trial_accounts_are_refused_even_when_entitled(self):
-        self.assertIn("not an administrator", self.v(trial()))                       # an active trial
-        self.assertIn("not an administrator", self.v(trial(running=True), running=True))
-        self.assertIn("not an administrator", self.v(admin(role="user")))
-        self.assertIn("not an administrator", self.v(admin(role=None, trial_started=None)))
+    def test_an_active_trial_is_allowed_without_the_administrator_role(self):
+        """Owner decision 2026-12-14: ordinary use needs the existing entitlement, never the administrator role."""
+        self.assertIsNone(self.v(trial()))                                            # new access
+        self.assertIsNone(self.v(trial(running=True), running=True))                  # a running session
+        self.assertIsNone(self.v(trial(role="user")))                                 # any non-admin role document
+        self.assertIsNone(self.v(expired(trial_started=1.0e9 - TRIAL_S + 1)))         # the last second of the trial
+
+    def test_an_account_without_an_active_entitlement_is_refused(self):
+        for facts, why in ((expired(), "trial expired"),
+                           (expired(running=True), "trial expired"),
+                           (expired(trial_started=1.0e9 - TRIAL_S - 3600), "trial expired"),
+                           (trial(trial_started=None), "no trial started"),
+                           (admin(role="user", trial_started=None), "no trial started"),
+                           (trial(verified=False), "email not verified"),
+                           (trial(server_now=None), "account state unknown")):
+            with self.subTest(facts=facts):
+                running = facts.running
+                self.assertEqual(self.v(facts, running=running), f"the account is not entitled to game input ({why})")
+
+    def test_the_expired_trial_stays_refused_in_a_running_session(self):
+        self.assertIsNotNone(self.v(expired(check_age=1.0), running=True))
 
     def test_signed_out_and_unknown(self):
         self.assertIn("not signed in", self.v(admin(signed_in=False)))
@@ -144,18 +168,25 @@ class TestAccount(_Clean):
         self.assertIsNotNone(self.v(admin(check_age=float("nan"))))
 
     def test_new_access_needs_a_fresh_successful_server_check(self):
-        stale = admin(check_age=ACCOUNT_FRESH_S + 1)
-        self.assertIn("not verified with the server", self.v(stale))
-        self.assertIn("not verified with the server", self.v(admin(check_failed=True)))
+        for account in (admin, trial):                                                # the same rule for both
+            with self.subTest(account=account.__name__):
+                self.assertEqual(self.v(account(check_age=ACCOUNT_FRESH_S + 1)),
+                                 "the account is not entitled to game input (the account check is too old)")
+                self.assertEqual(self.v(account(check_failed=True)),
+                                 "the account is not entitled to game input (the account server could not be reached)")
 
     def test_a_running_session_uses_the_grace_rule(self):
-        self.assertIsNone(self.v(admin(check_age=ACCOUNT_FRESH_S + 1), running=True))
-        self.assertIsNone(self.v(admin(check_age=GRACE_S - 1, check_failed=True), running=True))
-        self.assertIsNotNone(self.v(admin(check_age=GRACE_S + 1), running=True))
+        for account in (admin, trial):
+            with self.subTest(account=account.__name__):
+                self.assertIsNone(self.v(account(check_age=ACCOUNT_FRESH_S + 1), running=True))
+                self.assertIsNone(self.v(account(check_age=GRACE_S - 1, check_failed=True), running=True))
+                self.assertIsNotNone(self.v(account(check_age=GRACE_S + 1), running=True))
 
     def test_the_rule_is_the_callers_never_the_providers(self):
-        stale = admin(check_age=ACCOUNT_FRESH_S + 1, running=True)                    # the provider says "running"
-        self.assertIsNotNone(self.v(stale, running=False))                            # new access: still refused
+        for account in (admin, trial):
+            with self.subTest(account=account.__name__):
+                stale = account(check_age=ACCOUNT_FRESH_S + 1, running=True)          # the provider says "running"
+                self.assertIsNotNone(self.v(stale, running=False))                    # new access: still refused
 
     def test_set_account_is_the_default_provider(self):
         inj = good(); del inj["account"]
@@ -163,6 +194,8 @@ class TestAccount(_Clean):
         LV.set_account(lambda: admin())
         self.assertIsNone(LV.verify(HWND, **inj))
         LV.set_account(lambda: trial())
+        self.assertIsNone(LV.verify(HWND, **inj))
+        LV.set_account(lambda: expired())
         self.assertIsNotNone(LV.verify(HWND, **inj))
         LV.set_account(None)
         self.assertIn("no account", LV.verify(HWND, **inj))
@@ -305,9 +338,10 @@ class TestRunning(_Clean):
         self.assertEqual(verifier_threads(), [])
         LV.end()                                                     # idempotent
 
-    def lose(self, change, **over):
-        """begin with fast re-checks, apply `change`, wait for on_lost; returns (reasons, the gate at on_lost)."""
-        rows, pid, facts = Box(list(LAB_ROWS)), Box(PID), Box(admin())
+    def lose(self, change, start=None, **over):
+        """begin with fast re-checks, apply `change`, wait for on_lost; returns (reasons, the gate at on_lost).
+        start: the account facts at begin (default: the administrator)."""
+        rows, pid, facts = Box(list(LAB_ROWS)), Box(PID), Box(start if start is not None else admin())
         lost, seen, gate = [], threading.Event(), []
 
         def on_lost(why):
@@ -324,6 +358,12 @@ class TestRunning(_Clean):
         self.assertEqual(gate, [(False, LV.NOT_ACTIVE)])             # already inactive when on_lost runs
         self.assertEqual(verifier_threads(), [])
         return lost[0]
+
+    def test_a_trial_that_ends_while_running_is_lost(self):
+        """Owner decision 2026-12-14: an active trial may run; the running re-check ends it the moment the server time
+        passes the trial's end (entitled() reads the server time, never the local clock)."""
+        self.assertEqual(self.lose(lambda rows, pid, facts: setattr(facts, "value", expired()), start=trial()),
+                         "the account is not entitled to game input (trial expired)")
 
     def test_a_non_loopback_connection_while_running_is_lost(self):
         def change(rows, pid, facts):

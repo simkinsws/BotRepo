@@ -360,8 +360,8 @@ class TestGameInput(_Base):
     """Review M-3 (2026-12-10): the wizard's report asks with game input (sp_readiness(check_input=True)); where the
     Start would be refused because the build sends no game input, the Final check never says "Setup complete" and
     Finish is refused naming it; the first-run opening and the steps are unchanged (game input is no setup step)."""
-    OFF = (False, "Smart Patrol cannot send game input here: the signed-in account is not an administrator: lab input "
-                  "needs the administrator account. No input is sent.")
+    OFF = (False, "Smart Patrol cannot send game input here: the account is not entitled to game input (trial expired). "
+                  "No input is sent.")
 
     def test_the_lab_finishes_as_before(self):
         c = self.open_map(development())

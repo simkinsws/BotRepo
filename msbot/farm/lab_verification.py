@@ -8,11 +8,16 @@ cannot be verified, and any exception, is a refusal (fail closed):
   V0  Windows.
   V1  Not an agent session: the agent-session variable equal to "1" refuses (the lab session tool's agent refusal,
       mirrored; the application is never a lab batch, so there is no batch exception here).
-  V2  The account (set_account): signed in, the role READ FROM THE SERVER is admin, and the account gate's own rule
-      passes - msbot.account.entitlement.entitled() with the new-access rule (running=False: a successful server check
-      at most entitlement.FRESH_S old) or the running-session rule (running=True: at most entitlement.GRACE_S since the
-      last successful check). It must allow BECAUSE of the administrator role: a trial or customer account is refused
-      even when it is entitled to use the program.
+  V2  The account (set_account): signed in, and ENTITLED by the account gate's own rule,
+      msbot.account.entitlement.entitled(), with the new-access rule (running=False: a successful server check at most
+      entitlement.FRESH_S old) or the running-session rule (running=True: at most entitlement.GRACE_S since the last
+      successful check). Owner decision 2026-12-14 (business requirement): ordinary product use needs the existing
+      entitlement, not the administrator role - an active trial (the one-time server-time trial, entitlement.TRIAL_S)
+      is allowed; an expired or missing trial, and an unverified email (non-administrator), are refused - exactly as
+      entitled() decides, in its order. The
+      administrator role stays one of entitled()'s own allowed cases (its data is read from the server); V2 adds no
+      role rule of its own. There is no paid licence in the entitlement module yet; when entitled() gains one, V2
+      follows it unchanged.
   V3  The target: the window's process is the Cosmic lab client (msbot.farm.input.target_blocked_reason, the existing
       S1 target check: Classic and every other or unknown process are refused with its text), and the window's client
       area is exactly config.COSMIC_SIZE (800x600), measured here from the window itself (never msbot.client: client
@@ -24,8 +29,8 @@ cannot be verified, and any exception, is a refusal (fail closed):
       MEASURED 2026-12-07 (netstat, read-only): the lab client's only TCP connection was 127.0.0.1:49757 ->
       127.0.0.2:7577; the private Cosmic server listens on 127.0.0.2 ports 7575-7577 and 8484 inside Docker on the
       same PC.
-Every check is required: admin and the window alone never pass (V4, the private server, is always checked). The
-operator's Start confirmation (V5, the plan's "always required" second item) is the caller's.
+Every check is required: an entitled account and the window alone never pass (V4, the private server, is always
+checked). The operator's Start confirmation (V5, the plan's "always required" second item) is the caller's.
 
 begin(hwnd, on_lost) verifies (new access) and, on success, keeps the verification ACTIVE for that window and its
 process id: a daemon thread re-verifies (running session, the same window AND the same process id) every RECHECK_S.
@@ -91,20 +96,16 @@ def set_account(provider):
 def _account_reason(provider, running):
     from ..account import entitlement as E
     if provider is None:
-        return "no account is connected: lab input needs the signed-in administrator account"
+        return "no account is connected: game input needs a signed-in, entitled account"
     facts = provider()
     if not isinstance(facts, E.Facts):
         return "the account state cannot be verified"
     facts = dataclasses.replace(facts, running=bool(running))     # the rule is the caller's, never the provider's
     if facts.signed_in is not True:
-        return "not signed in: lab input needs the administrator account"
-    if facts.role != "admin":
-        return "the signed-in account is not an administrator: lab input needs the administrator account"
-    ok, why = E.entitled(facts)
-    if not ok:
-        return f"the administrator account is not verified with the server ({why})"
-    if why != "administrator":
-        return "the account is not allowed as an administrator"
+        return "not signed in: game input needs a signed-in, entitled account"
+    ok, why = E.entitled(facts)                     # the account gate's own rule: freshness, server data, the trial
+    if ok is not True:
+        return f"the account is not entitled to game input ({why})"
     return None
 
 

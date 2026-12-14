@@ -1360,7 +1360,7 @@ class FarmPanel(QGroupBox):
         then S1 (input_blocked; development only - in release S1 opens only after lab_verification.begin, at Start).
         Nothing is begun, armed or sent; no check is changed or repeated by the Start, which runs its own.
         Before Connect (no game window) only what needs no window is decided: V0 Windows, V1 the agent session, V2 the
-        signed-in account (administrator, server-verified) and, in development, S1's environment (the lab launcher).
+        signed-in account (entitled, server-verified) and, in development, S1's environment (the lab launcher).
         V3 (the Cosmic lab client's process and 800x600 size) and V4 (its private server on loopback) need the window.
         -> (True, None): available (both pass for this window);
            (None, why): only the window checks are left (no game window yet): they run once connected;
