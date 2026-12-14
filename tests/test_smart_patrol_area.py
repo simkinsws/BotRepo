@@ -107,8 +107,9 @@ class TestPolicy(unittest.TestCase):
         s = n.span(0, lo, hi, 3.0)
         self.assertAlmostEqual(s[1] - s[0], 7.0); self.assertAlmostEqual((s[0] + s[1]) / 2, 102.0)
         self.assertAlmostEqual(n.span(0, lo, hi, 0.0)[1] - n.span(0, lo, hi, 0.0)[0], 4.0)   # never narrowed
-        e = AREA.AreaPolicy(w, (lo, 150.0, lo + 4.0, 165.0))         # at the platform's end: shifted inside it
-        self.assertEqual(e.span(0, lo, hi, 3.0), (lo, lo + 7.0))
+        e = AREA.AreaPolicy(w, (lo, 150.0, lo + 4.0, 165.0))         # at the platform's end: shifted inside it, and
+        near(self, e.span(0, lo, hi, 3.0), (lo + 3.0, lo + 10.0))    # one margin from that end (no known floor below
+        # it, a partial area: C1 + the owner's narrow fix of 2026-12-14; before them (lo, lo + 7.0))
         self.assertEqual(n.span(9, *w.spans[9][0], 3.0), w.spans[9][0])   # not allowed: unchanged
 
     def test_c1_an_open_end_whose_fall_leaves_the_area_keeps_one_more_turn_margin(self):
@@ -138,6 +139,20 @@ class TestPolicy(unittest.TestCase):
         self.assertEqual(cut.span(14, 65.0, 96.9, 3.0), (70.0, 90.0))
         close = AREA.AreaPolicy(w, (66.0, r.y0, 96.0, r.y1))               # an edge closer than one margin: as the end
         near(self, close.span(14, 65.0, 96.9, 3.0), (68.0, 93.9))
+
+    def test_c1_a_narrow_rectangle_at_an_open_end_is_widened_within_the_kept_margin(self):
+        """C1 narrow fix (owner, 2026-12-14): OD-8's widening of a narrow clip stays inside the kept margin, never
+        shifted back onto the open end; on a platform too short for both margins and the minimum, OD-8 as before."""
+        w = World(J.GEO)
+        r = PA.area_for_platform(GEO, 14)
+        for x0, x1 in ((92.0, 96.9), (93.0, 96.0), (94.5, 96.9)):          # 2.4-4.9 px wide, at 14's open right end
+            a = AREA.AreaPolicy(w, (x0, r.y0, x1, r.y1))
+            self.assertEqual(a.allowed_set, {14}, (x0, x1))
+            near(self, a.span(14, 65.0, 96.9, 3.0), (86.9, 93.9))          # 7 px (2 x 3 + 1) ending one margin in
+        left = AREA.AreaPolicy(w, (65.0, r.y0, 68.5, r.y1))                # the same at the open left end
+        near(self, left.span(14, 65.0, 96.9, 3.0), (68.0, 75.0))
+        mid = AREA.AreaPolicy(w, (80.0, r.y0, 83.0, r.y1))                 # away from the ends: OD-8 centred, as before
+        near(self, mid.span(14, 65.0, 96.9, 3.0), (78.0, 85.0))
 
     def test_c1_the_whole_map_is_unchanged_and_a_short_platform_keeps_the_od8_minimum(self):
         w = World(J.GEO)

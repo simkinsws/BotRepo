@@ -83,7 +83,8 @@ class AreaPolicy:
         margin (the controller's speed-aware turn margin) from an end of (a, b) that is the piece's own open end with a
         landing outside the area (out_ends; C1: the planner already turns one margin before the span's end, and PA2's
         glide past that turn reached the end - an end a physical edge narrowed, or a rectangle edge further inside, is
-        unchanged), then at least WIDEN_K x margin + 1 px wide (symmetric, shifted into (a, b)), never beyond (a, b).
+        unchanged), then at least WIDEN_K x margin + 1 px wide (symmetric, shifted into the kept margins when they leave
+        room for it - a narrow rectangle at an open end - else into (a, b)), never beyond (a, b).
         Not allowed, or no inside part on THIS span (a platform whose walkable pieces are separate and only another
         piece counts; the controller then treats this piece as outside, inside()): (a, b) unchanged."""
         c = self.clip.get(p)
@@ -92,19 +93,20 @@ class AreaPolicy:
         lo, hi = max(a, c[0]), min(b, c[1])
         if lo > hi:
             return a, b
-        if (p, "left", a) in self.out_ends:
-            lo = max(lo, a + margin)
-        if (p, "right", b) in self.out_ends:
-            hi = min(hi, b - margin)
+        lim_a = a + margin if (p, "left", a) in self.out_ends else a        # C1: the open ends kept one margin away
+        lim_b = b - margin if (p, "right", b) in self.out_ends else b
+        lo, hi = max(lo, lim_a), min(hi, lim_b)
         need = WIDEN_K * margin + 1.0
         if hi - lo < need:
+            if lim_b - lim_a < need:          # C1 narrow fix: widen within the kept margins when they leave room for
+                lim_a, lim_b = a, b           # OD-8's minimum (a narrow rectangle at an open end); else as before C1
             m = (lo + hi) / 2.0
             lo, hi = m - need / 2.0, m + need / 2.0
-            if lo < a:
-                lo, hi = a, hi + (a - lo)
-            if hi > b:
-                lo, hi = lo - (hi - b), b
-            lo, hi = max(lo, a), min(hi, b)
+            if lo < lim_a:
+                lo, hi = lim_a, hi + (lim_a - lo)
+            if hi > lim_b:
+                lo, hi = lo - (hi - lim_b), lim_b
+            lo, hi = max(lo, lim_a), min(hi, lim_b)
         return lo, hi
 
     def plan_return(self, start, fwd, feasible=None, prefer=None, avoid=None):
