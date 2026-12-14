@@ -75,6 +75,67 @@ class TestRule(unittest.TestCase):
         self.assertEqual((conf, calls), (1.0, []))
 
 
+class TestFloorDip(unittest.TestCase):
+    """0.1.7 latency, CLASSIC FLOOR DIP (evidence: poc_out/v017_classic_latency/). A scripted minimap: the art peaks at
+    the frame's true offset (margin 0.1, i.e. the Classic art criterion passes and ART_MARGIN_OK does not), the edge
+    search finds that offset, and the floor check returns the frame's value. A Classic floor dip (floors < FLOOR_OK)
+    near the anchor is tracked without a full search, stays UNCONFIRMED, and is bounded by CARRY_S after the last
+    genuine confirmation; Cosmic / unidentified and a provider that never confirmed keep today's path."""
+
+    DIP_CONF = round(L.FLOOR_OK * 0.1 / L.ART_MARGIN_OK, 6)
+
+    def scripted(self, client):
+        st = {"t": 0.0, "true": (0, 0), "fe": 0.9}
+        e = CAT.maps["104040000"]
+        r = L.RegistrationOffset(GC.ROOT / e["json"], GC.ROOT / e["png"], client=client, clock=lambda: st["t"])
+        r._art = lambda crop, geo, dx, dy: 0.6 if (dx, dy) == st["true"] else 0.5
+        r._fe = lambda crop, geo, dx, dy: st["fe"]
+        r._reg = lambda crop, geo, **kw: [(0.5, *st["true"])] if kw.get("regions") else (0.5, *st["true"])
+        r._art_cands = lambda crop, geo, step=2: []
+        r._art_x = lambda crop, geo, dx0, dy, rr: dx0
+        crop = np.zeros((10, 10, 3), np.uint8)
+
+        def frame(t, true, fe):
+            st.update(t=t, true=true, fe=fe)
+            n0 = r.registrations
+            out = r(crop)
+            return out, r.registrations - n0
+        return r, frame
+
+    def test_classic_dip_is_tracked_unconfirmed_without_a_full_search(self):
+        r, frame = self.scripted("classic")
+        self.assertEqual(frame(0.0, (0, 0), 0.9), ((0, 0, L.FLOOR_OK), 1))          # first frame: the full search
+        self.assertEqual(frame(0.1, (0, 0), 0.7), ((0, 0, self.DIP_CONF), 0))       # dip: unconfirmed, no full search
+        self.assertEqual(frame(0.2, (0, 3), 0.7), ((0, 3, self.DIP_CONF), 0))       # the anchor follows the dip
+        self.assertEqual(r.last, (0, 3))
+        self.assertEqual(frame(0.3, (0, 9), 0.9), ((0, 9, L.FLOOR_OK), 0))          # tracked from the dip, confirmed
+        self.assertEqual(r.confirmed_t, 0.3)
+
+    def test_the_dip_anchor_is_bounded_by_carry_s(self):
+        r, frame = self.scripted("classic")
+        frame(0.0, (0, 0), 0.9)
+        self.assertEqual(frame(L.CARRY_S, (0, 0), 0.7), ((0, 0, self.DIP_CONF), 0))   # at the bound: still anchored
+        self.assertEqual(frame(L.CARRY_S + 0.1, (0, 0), 0.7), ((0, 0, self.DIP_CONF), 1))   # past it: today's search
+        self.assertIsNone(r.last)
+        self.assertEqual(frame(L.CARRY_S + 0.2, (0, 0), 0.7)[1], 1)                 # ... and again, as today
+
+    def test_never_before_a_first_confirmation(self):
+        r, frame = self.scripted("classic")
+        for t in (0.0, 0.1, 0.2):                                                    # a provider that never confirmed
+            self.assertEqual(frame(t, (0, 0), 0.7), ((0, 0, self.DIP_CONF), 1))
+            self.assertIsNone(r.last)
+
+    def test_cosmic_and_unidentified_keep_todays_path(self):
+        for client in (None, "cosmic"):
+            r, frame = self.scripted(client)
+            r._fe = lambda *a: self.fail("no floor check for Cosmic / unidentified")
+            r._art = lambda crop, geo, dx, dy: 0.7 if (dx, dy) == (0, 0) else 0.5      # margin 0.2: confirms
+            self.assertEqual(frame(0.0, (0, 0), 0.9), ((0, 0, 1.0), 1), client)
+            r._art = lambda crop, geo, dx, dy: 0.6 if (dx, dy) == (0, 0) else 0.5      # margin 0.1: today unconfirmed
+            self.assertEqual(frame(0.1, (0, 0), 0.7), ((0, 0, self.DIP_CONF), 1), client)   # tracking failed -> search
+            self.assertIsNone(r.last, client); self.assertEqual(r._dips, set(), client)
+
+
 @unittest.skipUnless(RECORDINGS.is_dir() and C0.is_file(), "the stored Classic recordings are not present")
 class TestOnTheStoredClassicRecordings(unittest.TestCase):
     """5 C0-located minimaps per recording, evenly spaced; each call on a FRESH provider (a full search). The full set

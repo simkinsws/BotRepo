@@ -7,6 +7,7 @@ the colour-art peak; confirmed when the confidence is >= FLOOR_OK - see Registra
 Marker height: estimated per session (mode of floor gaps of samples not near a rope, a-priori range 1-10 px);
 UNCERTAIN ("calibrating") until established - never forced. Constants are the frozen accepted values."""
 import statistics
+import time
 from collections import Counter, deque
 from dataclasses import dataclass, replace
 
@@ -68,6 +69,16 @@ ART_MARGIN_OK = 0.15
 # right-map confirmations at 0.068 as at 0.06, and a higher limit can only remove confirmations.
 CLASSIC_ART_MARGIN_OK = 0.068
 CLASSIC_RULE_CLIENTS = ("classic",)
+# CLASSIC FLOOR DIP (0.1.7 latency, 2026-12-14; evidence poc_out/v017_classic_latency/: rc_seq_fsoe.json, ab_seq*.json,
+# t5after_*.json): while the Classic minimap scrolls, its floor check dips below FLOOR_OK on some frames (FSoE:
+# floor_on_edge 0.665-0.798 on 11 of 118 frames) while the art peak stays at the correct offset with a passing margin
+# (0.087-0.101). Each such frame used to run a full search in the decision tick (~350 ms) that ended at the same
+# unconfirmed peak, and the next confirmable frame ran another one (the tracking anchor had been dropped).
+# For CLASSIC_RULE_CLIENTS only, a "floor dip" (a peak that passes the Classic
+# art criterion but not the floor check) becomes the local-tracking anchor instead, without a full search, for at most
+# CARRY_S after the provider's last genuine confirmation. Nothing is confirmed by it: the dip stays unconfirmed, and a
+# confirmation still needs the complete rule on its own frame. A provider that never confirmed (a wrong map) never
+# anchors, so it behaves exactly as before. Cosmic and an unidentified client: unchanged.
 
 
 @dataclass(frozen=True)
@@ -111,16 +122,20 @@ class RegistrationOffset:
     and every result with a winner >= CARRY_MIN_FE are unchanged.
     0.1.7: `client` = the identified game client of the frames (msbot.client: "cosmic" / "classic"), None = not
     identified. Only CLASSIC_RULE_CLIENTS add the PROVISIONAL Classic confirmation (CLASSIC_ART_MARGIN_OK + floor_on_edge,
-    see the constants); its confidence is then FLOOR_OK. None and "cosmic" are today's provider exactly."""
+    see the constants); its confidence is then FLOOR_OK. None and "cosmic" are today's provider exactly.
+    0.1.7 latency: Classic floor dips anchor the local tracking for at most CARRY_S (CLASSIC FLOOR DIP, see the
+    constants); `clock` = the time source of that bound (time.monotonic)."""
 
     ART_X, TRACK, STEP = 3, 8, 2
 
-    def __init__(self, json_path, png_path, client=None):
+    def __init__(self, json_path, png_path, client=None, clock=time.monotonic):
         from ..geometry import art_candidates, art_corr, art_x_peak, floor_on_edge, load_files, register
         self._art, self._reg, self._art_x, self._art_cands = art_corr, register, art_x_peak, art_candidates
         self._fe, self.client = floor_on_edge, client
         self.geo = load_files(str(json_path), str(png_path)); self.votes = Counter(); self.registrations = 0
-        self.last = None                                  # last confirmed offset (local tracking while scrolling)
+        self.last = None                                  # last confirmed offset (local tracking while scrolling) or,
+        #                                                   Classic only, a floor dip's offset (CLASSIC FLOOR DIP)
+        self.clock, self.confirmed_t, self._dips = clock, None, set()   # last genuine confirmation; this frame's dips
 
     def _peak(self, crop, dx0, dy0, rx=1, ry=2):
         """(dx, dy, confidence): the colour-art peak within +-rx / +-ry of a candidate and its margin over the four
@@ -135,24 +150,37 @@ class RegistrationOffset:
                      key=lambda o: art(*o))
         margin = art(dx, dy) - max(art(dx - 1, dy), art(dx + 1, dy), art(dx, dy - 1), art(dx, dy + 1))
         conf = round(max(0.0, min(1.0, FLOOR_OK * margin / ART_MARGIN_OK)), 6)
-        if (conf < FLOOR_OK and self.client in CLASSIC_RULE_CLIENTS and margin >= CLASSIC_ART_MARGIN_OK
-                and self._fe(crop, self.geo, dx, dy) >= FLOOR_OK):
-            conf = FLOOR_OK                               # Classic only: both conditions at this peak (see the constants)
+        if conf < FLOOR_OK and self.client in CLASSIC_RULE_CLIENTS and margin >= CLASSIC_ART_MARGIN_OK:
+            if self._fe(crop, self.geo, dx, dy) >= FLOOR_OK:
+                conf = FLOOR_OK                           # Classic only: both conditions at this peak (see the constants)
+            else:
+                self._dips.add((dx, dy))                  # Classic only: a floor dip at this peak (CLASSIC FLOOR DIP)
         return dx, dy, conf
 
     def _confirmed(self, crop, dx, dy, rx=1, ry=2):
         dx, dy, conf = self._peak(crop, dx, dy, rx, ry)
         if conf >= FLOOR_OK:
-            self.votes[(dx, dy)] += 1; self.last = (dx, dy)
+            self.votes[(dx, dy)] += 1; self.last = (dx, dy); self.confirmed_t = self.clock()
         return dx, dy, conf
+
+    def _dip_anchor(self, dx, dy):
+        """CLASSIC FLOOR DIP: True, and (dx, dy) becomes the local-tracking anchor, when this frame's peak at (dx, dy)
+        was a Classic floor dip and the last genuine confirmation is at most CARRY_S old. Never for another client
+        (no dip is recorded) and never before a first confirmation. Confirms nothing."""
+        if (dx, dy) in self._dips and self.confirmed_t is not None and self.clock() - self.confirmed_t <= CARRY_S:
+            self.last = (dx, dy)
+            return True
+        return False
 
     def __call__(self, crop):
         if crop is None or crop.size == 0:
             return None
+        self._dips.clear()
         if self.votes and self.votes.most_common(1)[0][1] >= VOTES:
             off = self.votes.most_common(1)[0][0]
             dx, dy, conf = self._peak(crop, *off, rx=0, ry=0)                  # cheap re-check: still the sharp peak?
             if conf >= FLOOR_OK:
+                self.confirmed_t = self.clock()
                 return dx, dy, conf
             self.votes.clear()
         if self.last is not None:                         # scrolled a little: track locally first
@@ -161,6 +189,8 @@ class RegistrationOffset:
                                   dys=range(ly - self.TRACK, ly + self.TRACK + 1), art_x=self.ART_X)
             dx, dy, fe = self._confirmed(crop, dx, dy)
             if fe >= FLOOR_OK:
+                return dx, dy, fe
+            if self._dip_anchor(dx, dy):                  # Classic floor dip near the anchor: no full search
                 return dx, dy, fe
             self.last = None
         cands = self._reg(crop, self.geo, sized=True, step=self.STEP, art_x=self.ART_X, regions=True)
@@ -185,7 +215,9 @@ class RegistrationOffset:
             if len({a[:2] for a in alts}) == 1:
                 dx, dy, conf = max(alts, key=lambda o: o[2])
         if conf >= FLOOR_OK:
-            self.votes[(dx, dy)] += 1; self.last = (dx, dy)
+            self.votes[(dx, dy)] += 1; self.last = (dx, dy); self.confirmed_t = self.clock()
+        else:
+            self._dip_anchor(dx, dy)                      # Classic floor dip: the next frame tracks around it
         return dx, dy, conf
 
 
