@@ -1,5 +1,6 @@
 """Restricted Patrol Area in the app's start chain (0.1.7; owner OD-3, OD-9, OD-10 of 2026-12-14):
   - app_config.APP_PATROL_AREA_APPROVED is committed False: nothing is read, no note, no refusal (tests inject True);
+  - readiness (review F3): an area refusal is also Resolved.refusal, so readiness is "not ready" with its text;
   - with it True: no file / cleared = the whole map; a valid area = its rectangle, a note and the Start-confirmation
     line; a changed map (pin_changed), an invalid area, a damaged file or a newer version's file REFUSE the Start with
     what to do - never the whole map in its place (Resolved.area_refusal; FarmPanel's start chain shows it);
@@ -19,9 +20,11 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).parent))
 import test_smart_patrol_app_run_input as RI  # noqa: E402
 import test_smart_patrol_stage2 as T  # noqa: E402
+from tests import test_readiness_013 as RT  # noqa: E402
 
 from msbot import geometry_catalog as GC  # noqa: E402
 from msbot import patrol_area as PA  # noqa: E402
+from msbot import readiness as RD  # noqa: E402
 from msbot.farm.input import InputEngine  # noqa: E402
 from msbot.smart_patrol import app_config as AC  # noqa: E402
 from msbot.smart_patrol import app_run as AR  # noqa: E402
@@ -106,15 +109,16 @@ class TestResolve(Base):
                              "the saved patrol area cannot be used (No platform is inside the rectangle. Include at "
                              f"least one platform) - {FIX}"),
                  "damaged": (b"{not json", f"the saved patrol area of this map cannot be read - {FIX}"),
-                 "newer": (self.doc(schema=2), "the patrol area of this map was saved by a newer version of the bot, "
-                                               "and this version can neither use nor change it - use the newer version")}
+                 "newer": (self.doc(schema=2), "the patrol area of this map was saved by a newer version of the bot; "
+                                               "it is kept unchanged, and Smart Patrol does not start on this map "
+                                               "until the newer version changes or clears it")}
         for name, (doc, text) in cases.items():
             with self.subTest(name):
                 self.write(doc)
                 res = self.resolve()
                 self.assertEqual(res.area_refusal, text)
                 self.assertIsNone(res.patrol_area)                       # never the whole map in its place
-                self.assertIsNone(res.refusal)                           # (keys / potions: their own field)
+                self.assertEqual(res.refusal, text)                      # (F3: what readiness reports)
                 self.assertEqual(res.as_features()["patrol_area_refusal"], text)
 
     def test_a_check_that_fails_is_a_refusal(self):
@@ -123,6 +127,37 @@ class TestResolve(Base):
             res = self.resolve()
         self.assertEqual(res.area_refusal, f"the saved patrol area could not be checked (RuntimeError) - {FIX}")
         self.assertIsNone(res.patrol_area)
+
+
+class TestReadiness(RT._Store):
+    """review F3 (the M-3 readiness truth, R-m3): readiness reports app_config.resolve's refusal, so a saved area the
+    run cannot use makes it "not ready" with the area's text - before Start, not only at it."""
+
+    def report_with(self, doc=None):
+        if doc is not None:
+            p = PA.area_path(self.store.root, FSOE)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps(doc), encoding="utf-8")
+        with mock.patch.object(AC, "APP_PATROL_AREA_APPROVED", True):
+            return self.report(RT.development())
+
+    def test_an_area_the_run_cannot_use_is_not_ready(self):
+        base = RT.item(self.report_with(), "keys")
+        self.assertNotEqual(base["status"], RD.ACTION)
+        rep = self.report_with({"schema": 1, "map_id": FSOE, "rect": list(PA.area_for_platform(GEO, 13)),
+                                "geometry_pin": "g1:changed"})
+        k = RT.item(rep, "keys")
+        self.assertEqual(k["status"], RD.ACTION)
+        self.assertIn(f"the map data changed since the patrol area was saved - {FIX}", k["reason"])
+        self.assertIn("keys", rep["blocking"]); self.assertFalse(rep["start_ok"])
+        self.assertIn("the map data changed since the patrol area was saved", RD.refusal(rep)[0])
+
+    def test_a_valid_area_changes_nothing_in_readiness(self):
+        base = self.report_with()
+        rep = self.report_with({"schema": 1, "map_id": FSOE, "rect": list(PA.area_for_platform(GEO, 13)),
+                                "geometry_pin": GEO.pin})
+        self.assertEqual((rep["start_ok"], rep["blocking"], RT.item(rep, "keys")),
+                         (base["start_ok"], base["blocking"], RT.item(base, "keys")))
 
 
 class TestRun(Base):

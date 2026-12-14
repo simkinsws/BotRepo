@@ -57,7 +57,7 @@ export function cases(): Record<string, string> {
     "used, saved area": html({ loaded: L({ state: "ok", rect: AREA, validation: V_OK, used: true }), mode: "move" }),
     "used, map data changed": html({ loaded: L({ state: "ok", rect: AREA, validation: V_PIN, review: true, used: true }), mode: "move" }),
     "used, unreadable": html({ loaded: L({ state: "unreadable", used: true, note: "The saved patrol area for this map cannot be read. Smart Patrol does not start on this map until you save the area again or clear it." }) }),
-    "used, newer version": html({ loaded: L({ state: "other_schema", used: true, note: "The patrol area was saved by a newer version of the bot; this version does not overwrite it." }) }),
+    "used, newer version": html({ loaded: L({ state: "other_schema", used: true, note: "The patrol area for this map was saved by a newer version of the bot. It is kept unchanged, and Smart Patrol does not start on this map until the newer version changes or clears it." }) }),
     "entry": renderToStaticMarkup(<DsScope><PatrolAreaEntry map={MAP} label={<span>Patrol area</span>} /></DsScope>),
     "entry, no map": renderToStaticMarkup(<DsScope><PatrolAreaEntry map={null} label={<span>Patrol area</span>} /></DsScope>),
   };

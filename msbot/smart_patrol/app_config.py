@@ -120,7 +120,7 @@ class Resolved:
     patrol_area: tuple = None            # the saved patrol area's rectangle the run uses (APP_PATROL_AREA_APPROVED), or
                                          # None: the whole map (no area saved, or the constant False)
     area_refusal: object = None          # str: the saved area cannot be used - the Start is refused (OD-3: never the
-                                         # whole map in its place); kept apart from `refusal` (keys / potions)
+                                         # whole map in its place); also in `refusal`, so readiness is "not ready"
     area_platforms: tuple = ()           # the area's platform ids (validated on the map's geometry) - for the notes
 
     def as_features(self):
@@ -251,8 +251,9 @@ def patrol_area(store, map_id, catalog=None):
         if rr.status in (PA.NONE, PA.CLEARED):
             return None, (), None, None
         if rr.status == PA.OTHER_SCHEMA:
-            return None, (), None, ("the patrol area of this map was saved by a newer version of the bot, and this "
-                                    "version can neither use nor change it - use the newer version")
+            return None, (), None, ("the patrol area of this map was saved by a newer version of the bot; it is kept "
+                                    "unchanged, and Smart Patrol does not start on this map until the newer version "
+                                    "changes or clears it")
         if rr.status != PA.LOADED or rr.area is None:
             return None, (), None, f"the saved patrol area of this map cannot be read - {AREA_FIX}"
         if catalog is None:
@@ -288,7 +289,8 @@ def resolve(store, map_id, request, attack_key, guard_keys, catalog=None):
     False. 0.1.6 C3: the saved jump attacks (jump_attack.configured) through jump_attack.setup, only while
     JUMP_ATTACK_LIVE_APPROVED is True (else nothing is read): a note, never a refusal.
     0.1.7 patrol area (patrol_area(), only while APP_PATROL_AREA_APPROVED): the map's saved area, its note, or its
-    refusal in Resolved.area_refusal (catalog: the run's geometry catalog)."""
+    refusal in Resolved.area_refusal AND in `refusal` (review F3: readiness reports `refusal`, so the area makes it
+    "not ready" with its text, as the Start does; catalog: the run's geometry catalog)."""
     from dataclasses import replace
     from . import assembly
     from . import session_keys as SK
@@ -349,6 +351,8 @@ def resolve(store, map_id, request, attack_key, guard_keys, catalog=None):
     area, area_ids, area_note, area_refusal = patrol_area(store, map_id, catalog)   # 0.1.7 (inert while False)
     if area_note:
         notes.append(area_note)
+    if area_refusal:
+        refusals = refusals + [area_refusal]
     if TEST_BUILD:                          # a combat test build only: the FIRST note of every run (release: None)
         notes.insert(0, TEST_BUILD)
     return Resolved(farm_cfg=cfg, combat=combat, hp_potions=potions, native=on["native"],

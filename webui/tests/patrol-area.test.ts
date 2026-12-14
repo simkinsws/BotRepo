@@ -212,8 +212,11 @@ test("once Smart Patrol uses the area: the texts say so, and a file it cannot us
   assert.equal(M.entrySummary(L({ state: "unreadable" }), false).text, "The saved area cannot be read - Smart Patrol does not start until you fix it.");
   assert.equal(M.entrySummary(L({ state: "other_schema" }), false).text, "Saved by a newer version - Smart Patrol does not start on this map.");
   assert.equal(M.stateBanner(L({ state: "ok", rect: [1, 1, 9, 9], review: true }))!.text, `${M.REVIEW_TEXT} Until then Smart Patrol does not start on this map.`);
-  assert.match(M.stateBanner(L({ state: "other_schema", note: "Saved by a newer version." }))!.text,
-    /^Saved by a newer version\. Smart Patrol does not start on this map in this version\. You can look/);
+  const newer = "The patrol area for this map was saved by a newer version of the bot. It is kept unchanged, and Smart Patrol does not start on this map until the newer version changes or clears it.";
+  const nb = M.stateBanner(L({ state: "other_schema", note: newer }))!;
+  assert.equal(nb.text, `${newer} ${M.READ_ONLY}`);                       // one message (review M4), never "ignores"
+  assert.equal(nb.tone, "warning");
+  assert.match(M.USED_FILE_TEXT.other_schema!, /kept unchanged, so Smart Patrol does not start on this map until the newer version changes or clears it\./);
   assert.deepEqual(M.outcomeMessage(true, j({ outcome: "verified", state: "ok" }), "save", true),
     { tone: "success", text: "Saved. Smart Patrol farms inside this area from the next Start." });
   assert.deepEqual(M.outcomeMessage(true, j({ outcome: "verified", state: "cleared" }), "clear", true),

@@ -281,10 +281,9 @@ export const NOT_USED_FILE_TEXT: Partial<Record<SavedState, string>> = {
 /** ... once Smart Patrol uses the area (owner OD-3: such a file stops the Start, never the whole map in its place). */
 export const USED_FILE_TEXT: Partial<Record<SavedState, string>> = {
   unreadable: "The saved area cannot be read, so Smart Patrol does not start on this map. Save an area again or clear it.",
-  other_schema: "An area saved by a newer version is kept, so Smart Patrol does not start on this map in this version.",
+  other_schema: "An area saved by a newer version is kept unchanged, so Smart Patrol does not start on this map until the newer version changes or clears it.",
 };
 const NOT_STARTING = "Until then Smart Patrol does not start on this map.";
-const NEWER_NOT_STARTING = "Smart Patrol does not start on this map in this version.";
 export const REVIEW_TITLE = "Map data changed - review the area";
 export const REVIEW_TEXT = "The map's data was updated after this area was saved. Check which platforms are inside and save the area again.";
 export const RUNNING_TEXT = "Smart Patrol is running - stop it to change the patrol area.";
@@ -310,7 +309,7 @@ export function stateBanner(l: Loaded): { tone: Tone; title: string; text: strin
     case "no_geometry": return { tone: "warning", title: "Not available for this map", text: l.note ?? "This map has no map geometry, so a patrol area cannot be used on it." };
     case "unreadable": return { tone: "warning", title: "The saved area cannot be read", text: l.note ?? "The saved patrol area cannot be read, so it is ignored." };
     case "other_schema": return { tone: l.used ? "warning" : "info", title: "Saved by a newer version",
-      text: `${l.note ?? "The patrol area was saved by a newer version of the bot."} ${l.used ? `${NEWER_NOT_STARTING} ` : ""}${READ_ONLY}` };
+      text: `${l.note ?? "The patrol area was saved by a newer version of the bot."} ${READ_ONLY}` };
     case "ok": return l.review ? { tone: "warning", title: REVIEW_TITLE, text: l.used ? `${REVIEW_TEXT} ${NOT_STARTING}` : REVIEW_TEXT } : null;
     default: return null;
   }

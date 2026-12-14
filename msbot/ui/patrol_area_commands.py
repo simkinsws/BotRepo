@@ -46,6 +46,8 @@ UNREADABLE = "The saved patrol area for this map cannot be read, so it is ignore
 # ... once Smart Patrol uses the area (app_config.APP_PATROL_AREA_APPROVED; owner OD-3: never the whole map in its place)
 UNREADABLE_USED = ("The saved patrol area for this map cannot be read. Smart Patrol does not start on this map until "
                    "you save the area again or clear it.")
+OTHER_SCHEMA_USED = ("The patrol area for this map was saved by a newer version of the bot. It is kept unchanged, and "
+                     "Smart Patrol does not start on this map until the newer version changes or clears it.")
 NOT_SAVED = "Not saved: the patrol area could not be written. The saved area is unchanged."
 UNVERIFIED = "Not confirmed: the patrol area could not be checked after saving. Open this window again to see what is saved."
 INTERNAL = "Something went wrong. Open this window again to see what is saved."
@@ -199,7 +201,7 @@ class PatrolAreaCommands:
             log.warning("patrol area %s: %s", mid, r.note)
             out["note"] = UNREADABLE_USED if out["used"] else UNREADABLE
         elif r.status == PA.OTHER_SCHEMA:
-            out["note"] = PA.OTHER_SCHEMA_NOTE
+            out["note"] = OTHER_SCHEMA_USED if out["used"] else PA.OTHER_SCHEMA_NOTE
         elif r.status == PA.LOADED:
             v = PA.validate(r.area, m.geo)
             out.update(rect=[float(x) for x in r.area.rect], validation=_validation(v), review=_review(v))

@@ -147,6 +147,11 @@ class TestPatrolAreaCommands(unittest.TestCase):
             ok, d = self.cmd("get", {"map_id": MID})
         self.assertEqual((ok, d["state"], d["note"], d["used"]), (True, "unreadable", CMD.UNREADABLE_USED, True))
         self.assertNotIn("whole map", CMD.UNREADABLE_USED)
+        self.path.write_text(json.dumps({"schema": 2, "map_id": MID, "rects": [[1, 2, 3, 4]]}), encoding="utf-8")
+        with mock.patch.object(AC, "APP_PATROL_AREA_APPROVED", True):
+            ok, d = self.cmd("get", {"map_id": MID})
+        self.assertEqual((ok, d["state"], d["note"]), (True, "other_schema", CMD.OTHER_SCHEMA_USED))   # (review M4)
+        self.assertNotIn("ignores", CMD.OTHER_SCHEMA_USED)
         self.assertIs(self.cmd("get", {"map_id": MID})[1]["used"], False)
 
     def test_get_no_geometry(self):
