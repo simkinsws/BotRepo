@@ -19,6 +19,7 @@ import { NavItem } from "@/components/ui/nav-item";
 import { ProductMark } from "@/components/ui/product-mark";
 import { useApp, useMapPicture, useNow, usePages, useSnapshot, useWindowSize } from "@/bridge/hooks";
 import type { AppInfo, ReceivedSnapshot } from "@/bridge/types";
+import { PRODUCT_NAME } from "@/lib/brand";
 import { cn } from "@/lib/utils";
 import "./styles/appShell.css";
 import AccountScreens, { AccountPanel } from "./screens/account";
@@ -111,7 +112,7 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
         <DsScope className="app-shell__sidebar-scope">
           <div className="app-shell__brand">
             <span className="app-shell__brand-mark"><ProductMark /></span>
-            <span className="app-shell__brand-name">MS Farm Bot</span>
+            <span className="app-shell__brand-name">{PRODUCT_NAME}</span>
           </div>
           <nav className="app-shell__nav">{navFor(release).map(navItem)}</nav>
           <div className="app-shell__sidebar-bottom">

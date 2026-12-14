@@ -222,7 +222,7 @@ test("the outcome cards: success (updated) and rollback, with their words", asyn
   assert.match(r, /not offered again; a newer version will be/);
   assert.doesNotMatch(r, />Try again</);
   const ok = c["card up to date"];
-  assert.match(ok, /MS Farm Bot is up to date/);
+  assert.match(ok, /VORQETIX is up to date/);
   assert.match(ok, /latest version, 0\.1\.4/);
 });
 

@@ -15,6 +15,7 @@ import { Card } from "@/components/ui/card";
 import { confirmLocal, send, subscribe } from "@/bridge/client";
 import { useApp } from "@/bridge/hooks";
 import type { Reply } from "@/bridge/types";
+import { PRODUCT_NAME } from "@/lib/brand";
 import { cn } from "@/lib/utils";
 import { ACTION_TEXT, EMAIL_MAX, PASSWORD_MAX, PASSWORD_MIN_NEW, STATUS_TEXT, formatRemaining, normalizeAccount,
          validEmail, type Account } from "./model";
@@ -76,7 +77,7 @@ function Frame({ title, subtitle, icon: I, children }: { title: string; subtitle
       <div className="flex items-center gap-3 border-b border-border bg-sidebar px-4 py-3">
         <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary text-white"><Swords className="size-5" /></div>
         <div className="min-w-0 flex-1">
-          <div className="text-[17px] font-bold leading-tight tracking-tight">MS Farm Bot</div>
+          <div className="text-[17px] font-bold leading-tight tracking-tight">{PRODUCT_NAME}</div>
           <div className="text-[12.5px] text-muted">Your account</div>
         </div>
         {app?.version && <div className="text-right text-[11.5px] text-faint">Version {app.version}</div>}
@@ -114,7 +115,7 @@ function Login({ a, go }: { a: Account; go: (v: View) => void }) {
     setLocal(refused(await sent));
   };
   return (
-    <Frame title="Sign in" icon={LogIn} subtitle="Sign in to use MS Farm Bot.">
+    <Frame title="Sign in" icon={LogIn} subtitle={`Sign in to use ${PRODUCT_NAME}.`}>
       <form className="flex flex-col gap-3" onSubmit={submit} autoComplete="off" noValidate>
         <Field label="Email" type="email" value={email} onChange={setEmail} maxLength={EMAIL_MAX} autoFocus disabled={a.busy} />
         <Field label="Password" type="password" value={pw} onChange={setPw} maxLength={PASSWORD_MAX} disabled={a.busy} />
@@ -303,7 +304,7 @@ export function AccountPanel({ className }: { className?: string }) {
   const a = useAccount();
   if (!a) return null;
   const out = async () => {
-    if (await confirmLocal({ title: "Log out", text: "Log out of MS Farm Bot on this PC? If the bot is farming, it stops.", confirm: "Log out" }))
+    if (await confirmLocal({ title: "Log out", text: `Log out of ${PRODUCT_NAME} on this PC? If the bot is farming, it stops.`, confirm: "Log out" }))
       logout();
   };
   return (

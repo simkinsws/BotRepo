@@ -54,6 +54,7 @@ from pathlib import Path
 
 from msbot import install_layout as L
 from msbot import release
+from msbot import branding
 from msbot.update.startup import MAX_START_ATTEMPTS, START_DEADLINE_S, app_running, choose_version, without_records
 
 GUARD_FLAG = "--msbot-release-guard"         # msbot.farm.release_guard.FROZEN_FLAG (not imported: keeps this EXE small)
@@ -61,7 +62,7 @@ AFTER_UPDATE = "--after-update"              # msbot.ui.update_commands.AFTER_UP
 AFTER_UPDATE_WAIT_S = 60
 POLL_MS = 250
 WATCH_POLL_S = 0.5                           # how often the pending version's readiness and process are looked at
-TITLE = "MS Farm Bot"
+TITLE = branding.PRODUCT_NAME                # display only; the EXE keeps its name (msbot.install_layout.LAUNCHER_EXE)
 _SYNCHRONIZE = 0x00100000
 _WAIT_OBJECT_0 = 0
 _MB_ICONERROR, _MB_ICONWARNING = 0x10, 0x30
@@ -80,9 +81,9 @@ def rolled_back_text(failed, back):
     version that did not finish starting, or None when it could not be read. Neutral (review M-3): to the launcher a
     crash and an interrupted start look the same."""
     if not failed:
-        return (f"The update did not finish starting, so MS Farm Bot went back to version {back}.\n\n"
+        return (f"The update did not finish starting, so {TITLE} went back to version {back}.\n\n"
                 f"Your settings, profiles and calibration are kept.")
-    return (f"The update to version {failed} did not finish starting, so MS Farm Bot went back to version {back}."
+    return (f"The update to version {failed} did not finish starting, so {TITLE} went back to version {back}."
             f"\n\n"
             f"Your settings, profiles and calibration are kept. Version {failed} will not be offered again; "
             f"a newer version will be.")
@@ -127,7 +128,7 @@ def watch_pending(root, data, proc, decision, start, *, sleep=time.sleep, clock=
         try:
             exe, nxt = target(root, data)               # counts the next attempt, or rolls back
         except L.LayoutError as e:
-            _message(f"MS Farm Bot cannot start: {e}.\n\nPlease reinstall MS Farm Bot. Your settings and data are "
+            _message(f"{TITLE} cannot start: {e}.\n\nPlease reinstall {TITLE}. Your settings and data are "
                      f"kept.")
             return 2
         if nxt.rolled_back:
@@ -216,18 +217,18 @@ def main(argv=None, root=None, popen=subprocess.Popen, data=None, wait=None, wat
     if argv[:1] == [AFTER_UPDATE]:
         pid = after_update_pid(argv)
         if pid is None:
-            _message("MS Farm Bot could not restart after the update (invalid arguments).\n\n"
-                     "Please start MS Farm Bot again."); return 2
+            _message(f"{TITLE} could not restart after the update (invalid arguments).\n\n"
+                     f"Please start {TITLE} again."); return 2
         if not (wait_for_exit if wait is None else wait)(pid, AFTER_UPDATE_WAIT_S):
-            _message("MS Farm Bot was updated, but the previous window did not close in time.\n\n"
-                     "Please start MS Farm Bot again."); return 3
+            _message(f"{TITLE} was updated, but the previous window did not close in time.\n\n"
+                     f"Please start {TITLE} again."); return 3
         argv = []                                        # then a normal start
     root = Path(sys.executable).resolve().parent if root is None else Path(root)
     pending = pending_version(root)                      # before the decision: the version a rollback names
     try:
         exe, decision = target(root, data)
     except L.LayoutError as e:
-        _message(f"MS Farm Bot cannot start: {e}.\n\nPlease reinstall MS Farm Bot. Your settings and data are kept.")
+        _message(f"{TITLE} cannot start: {e}.\n\nPlease reinstall {TITLE}. Your settings and data are kept.")
         return 2
     env = dict(os.environ)
     env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"          # the application is another frozen program: its own runtime

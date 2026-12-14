@@ -80,6 +80,7 @@ from pathlib import Path
 
 from .. import install_layout as L
 from .. import release
+from ..branding import PRODUCT_NAME
 from ..update import keys as update_keys
 from ..update.apply import Quiesced, apply_update
 from ..update.errors import ApplyError, ManifestError, PackageError, SignatureError, UpdateError
@@ -101,13 +102,15 @@ POLL_MS = 200                        # the UI-thread timer that pushes a worker'
 APPLY_DELAY_MS = 300                 # lets the page show "installing" before the UI thread is busy with apply
 MESSAGE_MAX = 400
 NOT_AVAILABLE = "updates are not available in this build"
+# The page matches this refusal by its exact text (webui update/model.ts READINESS_RUNNING; a test pins both): a
+# protocol token as well as a message, so it keeps the former product name (the 2026-12-14 rename is display only).
 READINESS_RUNNING = "MS Farm Bot is still recording its start - try again in a moment"
 COMMANDS = ("check", "state", "install", "dismiss", "ready")
 AFTER_UPDATE = "--after-update"      # release_build.launcher.AFTER_UPDATE (release_build is never bundled: not imported)
 FARM_BLOCKED = {"downloading": "an update is being downloaded - wait until it is installed",
                 "verifying": "an update is being checked - wait until it is installed",
                 "installing": "an update is being installed",
-                "ready": "an update was installed - MS Farm Bot restarts"}
+                "ready": f"an update was installed - {PRODUCT_NAME} restarts"}
 
 
 def production_updater(version, source, withheld):
@@ -219,7 +222,7 @@ def _err(code, message):
 def _core_error(e):
     """The page's error for a refusal of the update core (the core's own reason in brackets)."""
     if isinstance(e, SignatureError):
-        code, text = "signature", "The update was refused: it is not signed by the MS Farm Bot update key"
+        code, text = "signature", f"The update was refused: it is not signed by the {PRODUCT_NAME} update key"
     elif isinstance(e, ManifestError):
         code, text = "manifest", "The update information could not be read"
     elif isinstance(e, ApplyError):
@@ -332,7 +335,7 @@ class Updates:
         if newer:
             v = max(newer, key=parse_version)
             self._s.update(state="failed", error=_err(
-                "rolled_back", f"The update to version {v} did not finish starting, so MS Farm Bot went back to "
+                "rolled_back", f"The update to version {v} did not finish starting, so {PRODUCT_NAME} went back to "
                                f"version {self.build.version}. Your settings, profiles and calibration are kept."))
             log.warning("update: %s was rolled back; running %s", v, self.build.version)
 
@@ -621,7 +624,7 @@ class Updates:
             self.build.spawn([str(exe), AFTER_UPDATE, str(os.getpid())], exe.parent)
         except Exception as e:
             log.error("update %s installed, but the launcher could not be started: %s", version, e)
-            return _err("relaunch", f"Version {version} is installed, but MS Farm Bot could not restart by itself. "
+            return _err("relaunch", f"Version {version} is installed, but {PRODUCT_NAME} could not restart by itself. "
                                     f"It closes now: start it again from the Start menu.")
         log.info("update: the launcher was started to restart MS Farm Bot when this process has exited")
         return None

@@ -171,7 +171,7 @@ class Bridge(unittest.TestCase):
         f.push = mock.Mock(return_value=(True, "HTTP 200"))
         r = self.cmd("alerts.test", advance=20); self.assertTrue(r["ok"])
         pump(lambda: getattr(self.w, "_alert_test", {}).get("state") == "ok", 5)
-        f.push.assert_called_once_with(name, "MS Farm Bot test", "Test alert - phone alerts work.", priority="default", wait=True)
+        f.push.assert_called_once_with(name, "VORQETIX test", "Test alert - phone alerts work.", priority="default", wait=True)
         self.assertIn("less than 10 s", self.cmd("alerts.test", advance=1)["detail"])  # rate limited
         self.assertEqual(f.push.call_count, 1)
         from msbot.ui.page_data import PageData

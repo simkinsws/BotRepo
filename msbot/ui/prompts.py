@@ -28,9 +28,11 @@ import os
 import sys
 from dataclasses import dataclass, field
 
+from ..branding import PRODUCT_NAME
+
 log = logging.getLogger("msbot.ui.prompts")
 
-TITLE = "MS Farm Bot"
+TITLE = PRODUCT_NAME                                       # display only (msbot.branding)
 KINDS = ("info", "warning", "error", "confirm", "choice", "text")
 MESSAGES = ("info", "warning", "error")
 ROLES = ("primary", "secondary", "destructive", "cancel")

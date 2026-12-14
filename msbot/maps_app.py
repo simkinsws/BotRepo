@@ -44,7 +44,8 @@ def prepare_data(store, parent=None):
     except OSError as e:
         logging.getLogger("msbot.maps").error("data backup failed: %s", e)
         from .ui import prompts                   # before any window exists: a native message box
-        prompts.native_message("MS Farm Bot", "Your setup could not be backed up before this update, so the bot will "
+        from .branding import PRODUCT_NAME
+        prompts.native_message(PRODUCT_NAME, "Your setup could not be backed up before this update, so the bot will "
                                f"not start.\n\n{e}\n\nFree some disk space and start the bot again. Nothing was "
                                "changed.")
         return False

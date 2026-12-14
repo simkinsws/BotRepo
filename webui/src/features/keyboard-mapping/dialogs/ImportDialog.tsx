@@ -18,6 +18,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog } from "@/components/ui/dialog";
 import { AlertBanner } from "@/components/ui/feedback";
 import { cx } from "@/components/ui/ds-context";
+import { PRODUCT_NAME } from "@/lib/brand";
 import { RESERVED_CODE, checkDraft, codeText, diffKeys, keyViews } from "../state/characterKeys";
 import { type CatalogItem, itemsById } from "../state/itemCatalog";
 import { KEYS } from "../state/keyboardLayout";
@@ -143,7 +144,7 @@ function SourceStep({ im }: { im: ImportState }) {
         <Example good={false} />
       </div>
       <div className="km-sources" role="group" aria-label="Where the picture comes from">
-        <Source icon={MonitorDot} title="Use the game window now" sub="The picture MS Farm Bot already holds"
+        <Source icon={MonitorDot} title="Use the game window now" sub={`The picture ${PRODUCT_NAME} already holds`}
           busyText={busy === "scan" ? "Reading the keys…" : "Taking the picture…"}
           busy={busy === "game" || busy === "scan"} disabled={!!busy} onClick={() => picture("game")} />
       </div>

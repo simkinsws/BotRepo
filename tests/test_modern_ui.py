@@ -380,7 +380,7 @@ class TestAlertsPage(unittest.TestCase):
         self.type_channel("msbot-abcdef123456"); self.p.refresh()
         click(self.p.test_btn)
         self.assertTrue(pump(lambda: "Test sent" in self.p.feedback.text.text(), 5))
-        self.assertEqual(self.f.push.call_args[0][:3], ("msbot-abcdef123456", "MS Farm Bot test", "Test alert - phone alerts work."))
+        self.assertEqual(self.f.push.call_args[0][:3], ("msbot-abcdef123456", "VORQETIX test", "Test alert - phone alerts work."))
         self.f.push.return_value = (False, "URLError: offline")
         click(self.p.test_btn)
         self.assertTrue(pump(lambda: "Sending failed" in self.p.feedback.text.text(), 5))

@@ -42,7 +42,14 @@
   #define Label "-NOT-FOR-DISTRIBUTION"
 #endif
 
+; AppName is an IDENTIFIER: the default install folder {userpf}\<AppName> (msbot.release.APP_DIR_NAME,
+; msbot.install_layout.install_root) and the Start-menu / desktop shortcut FILE names (an upgrade overwrites them in
+; place; a new name would leave the old shortcut behind). Never derive a name from AppDisplayName.
+; AppDisplayName is DISPLAY ONLY (owner, 2026-12-14; msbot.branding.PRODUCT_NAME): the wizard's window titles and
+; texts, the Add/Remove Programs name and the folder-page messages. AppId below stays the same, so upgrades and the
+; uninstall entry are unchanged.
 #define AppName "MS Farm Bot"
+#define AppDisplayName "VORQETIX"
 #define AppExe "MSFarmBot.exe"
 #define VersionsDir "versions"
 #define StateFile "current.json"
@@ -67,9 +74,9 @@
 
 [Setup]
 AppId={{6E1B7C2A-3F4D-4B8E-9A51-2C7D0E5F8B13}
-AppName={#AppName}
+AppName={#AppDisplayName}
 AppVersion={#AppVersion}
-AppVerName={#AppName} {#AppVersion}{#Label}
+AppVerName={#AppDisplayName} {#AppVersion}{#Label}
 DefaultDirName={userpf}\{#AppName}
 DisableDirPage=auto
 DefaultGroupName={#AppName}
@@ -86,7 +93,7 @@ OutputBaseFilename=MSFarmBot-Setup-{#AppVersion}{#Label}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayName={#AppName}
+UninstallDisplayName={#AppDisplayName}
 UninstallDisplayIcon={app}\{#AppExe}
 SetupLogging=no
 LicenseFile={#TermsFile}
@@ -112,7 +119,7 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{ap
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#AppExe}"; Description: "Start {#AppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExe}"; Description: "Start {#AppDisplayName}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 ; Everything under {app} that an update may have added (later version folders, the record). User data is kept.
@@ -253,10 +260,10 @@ begin
     Result := 'This folder overlaps the folder that keeps your settings and calibration (' + DataDir() +
               '). Choose another folder.'
   else if InCheckout(Dir) then
-    Result := 'This folder is inside a source code folder of MS Farm Bot. Choose another folder.'
+    Result := 'This folder is inside a source code folder of {#AppDisplayName}. Choose another folder.'
   else if DirExists(Dir) and (not DirIsEmpty(Dir)) and (not IsInstallation(Dir)) then
     Result := 'This folder already contains other files. Choose a new or empty folder, or the folder of an ' +
-              'existing MS Farm Bot installation.';
+              'existing {#AppDisplayName} installation.';
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;

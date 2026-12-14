@@ -173,7 +173,7 @@ class TestM1AutomaticIdentityInRelease(Base):
         (_, ww, text, current, title), = self.attached()
         self.assertIs(ww, w)
         self.assertEqual((text, current, title), (f"Map: {LABEL[HHG2]} - identified at start-up from the minimap title",
-                                                  HHG2, "MS Farm Bot - Henesys Hunting Ground II"))
+                                                  HHG2, "VORQETIX - Henesys Hunting Ground II"))
         self.assertEqual(MF.sp_status(w)["state"], "recognised_startup")
         self.assertEqual(self.store.load_app()["active_profile"], maplib.UNKNOWN_MAP_ID)
 
@@ -313,7 +313,7 @@ class TestM3ManualChoice(Base):
         self.assertEqual(st["tile"], f"{w.farm._map_label(MG)} - chosen by hand, not verified")
         (_, _, text, current, title), = self.attached()
         self.assertEqual((text, current, title), (f"Map: {LABEL[MG]} - chosen by hand", MG,
-                                                  "MS Farm Bot - Mushroom Garden"))
+                                                  "VORQETIX - Mushroom Garden"))
         self.assertEqual(s.last_choice(), MG)
 
     def test_smart_patrol_identity_rules_apply_to_a_hand_choice(self):
@@ -356,7 +356,7 @@ class TestM3ManualChoice(Base):
         s, bp, ok = self.open(MG, frames=[game(img("hhg2_a")), game(img("hhg2_b"))])
         self.assertFalse(ok); self.assertEqual(bp.call_count, 0); self.assertIsNone(s.window)
         self.assertIsNone(s.identity); self.assertFalse(s._opening)
-        self.assertEqual(self.prompts[-1][1:], ("MS Farm Bot", f"The game shows {LABEL[HHG2]}, but you chose {LABEL[MG]}."
+        self.assertEqual(self.prompts[-1][1:], ("VORQETIX", f"The game shows {LABEL[HHG2]}, but you chose {LABEL[MG]}."
                                                 f"\n\nOpen the bot with {LABEL[MG]} anyway? Smart Patrol does not start "
                                                 "while the game shows another map."))
 
