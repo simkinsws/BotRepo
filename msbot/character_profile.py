@@ -18,7 +18,7 @@ from pathlib import Path
 
 import cv2
 
-from .config import PROVENANCE, ConfigStore, Profile, character_fingerprint
+from .config import LEGACY_CLIENT, PROVENANCE, ConfigStore, Profile, character_fingerprint
 
 log = logging.getLogger("msbot.character")
 NAME = "character"
@@ -56,7 +56,7 @@ def load(user_store):
 def character_only(p):
     """The map-independent part of a profile (no monsters)."""
     return Profile(name=NAME, character=p.character, minimap=p.minimap, vitals=p.vitals,
-                   monster_interval_s=p.monster_interval_s,
+                   monster_interval_s=p.monster_interval_s, clients=p.clients,
                    templates={k: v for k, v in p.templates.items() if k.startswith("character_")})
 
 
@@ -162,8 +162,13 @@ def status(user_store, current=None):
                       "hp_bar": v.hp_rect is not None, "mp_bar": v.mp_rect is not None})
         s.update({"source": (rep or {}).get("source"), "conflicts": [x["profile"] for x in (rep or {}).get("conflicts", [])],
                   "backups": len(backups)})
-        _cache.update(key=key, value=s, fp=(character_fingerprint(p) if p is not None else None))
+        bars = {} if p is None else {LEGACY_CLIENT: (p.vitals.hp_rect is not None, p.vitals.mp_rect is not None),
+                                     **{n: (c.hp_rect is not None, c.mp_rect is not None) for n, c in p.clients.items()}}
+        _cache.update(key=key, value=s, fp=(character_fingerprint(p) if p is not None else None), bars=bars)
     out = dict(_cache["value"])
+    if out["calibrated"]:       # 0.1.7 C1: the bars of the client whose calibration applies now (Cosmic: as before)
+        from .client import calibration_client
+        out["hp_bar"], out["mp_bar"] = _cache["bars"].get(calibration_client(), (False, False))
     cur = character_fingerprint(current) if current is not None else None
     out["in_use"] = cur is not None and cur == _cache["fp"]
     return out

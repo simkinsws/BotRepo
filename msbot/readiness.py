@@ -105,7 +105,7 @@ Levels, from the engine's verified behaviour (code read 2026-12-07):
 import logging
 import time
 
-from .config import head_print
+from .config import LEGACY_CLIENT, for_client, head_print
 from .perception.auto_template import FEET_RANGE
 
 log = logging.getLogger("msbot.readiness")
@@ -298,11 +298,18 @@ def _map(map_id, geometry, status, label, shown, picture, error=None, behind=Fal
                  f"map identity {status or 'unknown'}", "map")
 
 
-def _minimap(p, obs, now):
+def _for_client(slot):
+    """0.1.7 C1: ' for <Client>' in a calibration text when the values are another client's than Cosmic, else ''."""
+    from .client import NAMES
+    return "" if slot in (None, LEGACY_CLIENT) else f" for {NAMES.get(slot, slot)}"
+
+
+def _minimap(p, obs, now, slot=None):
     mm = p.minimap
     if mm.mode == "manual" and mm.manual_rect is None:
         return _item("minimap", "Minimap and marker", MANDATORY, ACTION,
-                     "Minimap set to manual, but its area is not calibrated", "minimap mode manual, no area", "map")
+                     f"Minimap set to manual{_for_client(slot)}, but its area is not calibrated",
+                     "minimap mode manual, no area", "map")
     ok, why = _picture(obs, now)
     if not ok:
         return _item("minimap", "Minimap and marker", MANDATORY, NOT_VERIFIED, "Minimap not checked yet",
@@ -424,12 +431,16 @@ def _mp_use_note():
     return MP_BAR_IN_USE if (app_config.skill_live() or app_config.mp_live()) else MP_BAR_UNUSED
 
 
-def _bar(p, obs, now, kind):
+def _bar(p, obs, now, kind, slot=None):
     rect = getattr(p.vitals, f"{kind}_rect")
     iid, label = f"{kind}_bar", f"{kind.upper()} bar"
     level = MANDATORY                                   # HP: the engine's stops; MP: acceptance K-2 (module docstring)
     note = "" if kind == "hp" else _mp_use_note()
     if rect is None:
+        if slot not in (None, LEGACY_CLIENT):           # 0.1.7 C1: another client's window: its own bars, never Cosmic's
+            return _item(iid, label, level, ACTION, f"{label} not calibrated{_for_client(slot)} - calibrate it for "
+                         "this game client", f"no {label} region{_for_client(slot)} (the window sizes differ){note}",
+                         "bars")
         return _item(iid, label, level, ACTION, f"{label} not calibrated", f"no {label} region{note}", "bars")
     ok, why = _picture(obs, now)
     if not ok:
@@ -849,6 +860,8 @@ def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id
     if profile is None:
         from .config import Profile
         profile = Profile()
+    slot = (client or {}).get("client") or LEGACY_CLIENT      # 0.1.7 C1: the identified client's own calibration
+    view = for_client(profile, slot)                        # Cosmic / not identified: the profile itself (as before)
     combat = bool(request.combat) and AC.approved("APP_COMBAT_APPROVED")
     index = None
     if map_id and map_geometry and monster_catalog is not None and getattr(rb8, "cat", None) is None:
@@ -863,8 +876,8 @@ def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id
         items.append(gi)
     behind = obs is not None and getattr(obs, "foreground", None) is False    # owner S2 UX 6: display text only
     items += [_map(map_id, map_geometry, map_status, map_label, shown_label, picture, map_error, behind),
-              _minimap(profile, obs, now), _head(profile), _feet(profile), _name(profile, obs, now),
-              _bar(profile, obs, now, "hp"), _bar(profile, obs, now, "mp"),
+              _minimap(view, obs, now, slot), _head(profile), _feet(profile), _name(profile, obs, now),
+              _bar(view, obs, now, "hp", slot), _bar(view, obs, now, "mp", slot),
               _with_advisory(_keys(resolved, unreadable, bool(map_id) and not map_geometry), keys_root),
               _monster_data(map_id if map_geometry else None, combat, rb8, index)]
     items += _caps(request, resolved, items, native_fault, native_test)

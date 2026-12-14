@@ -1958,7 +1958,7 @@ class Controller:
                 if self._idle_since is None or self._idle_since[0] != p:
                     self._idle_since = (p, now)
                 if now - self._idle_since[1] >= SG.CLEAR_S:          # nothing here although it is on screen
-                    half = SG.SCREEN_HALF_W / self.farm_cfg.screen_px_per_minimap_px
+                    half = SG.screen_half_w(getattr(obs, "frame_size", None)) / self.farm_cfg.screen_px_per_minimap_px   # 400 at 800 px
                     self.sightings.clear(p, loc.x - half, loc.x + half)
                 it = self._goal_step(p, loc, obs, now, fine)
                 if it is not None:

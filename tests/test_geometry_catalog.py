@@ -48,8 +48,9 @@ class TestBuild(TempCatalog):
         self.assertEqual(sorted(idx["maps"]), ALL8)
         self.assertTrue(all(e["status"] == "VALID" for e in idx["maps"].values()))
         self.assertEqual(len(idx["report"]["folder_name_differs"]), 4)                  # folder names are ignored
-        self.assertEqual(idx["maps"][HHG1]["titles"], {"cosmic": "titles/cosmic/104040000.png"})
-        self.assertEqual(idx["maps"][MG]["title_pending"], ["cosmic"])                  # no title != invalid
+        self.assertEqual(idx["maps"][HHG1]["titles"], {"cosmic": "titles/cosmic/104040000.png",       # 0.1.7 C3:
+                                                       "classic": "titles/classic/104040000.png"})  # + Classic
+        self.assertEqual(idx["maps"][MG]["title_pending"], ["classic", "cosmic"])       # no title != invalid
         self.assertEqual(before, tree())                                                # repo data untouched
 
     def test_a_new_map_folder_needs_no_code_or_index_edit(self):

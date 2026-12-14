@@ -33,14 +33,16 @@ class Frame:
     frame_id: int
     foreground: bool = None       # None = not applicable (file)
     source: str = ""
+    client: str = None            # 0.1.7 C1: the game client identified for THIS window at the grab (msbot.client);
+                                  # None = not a game window (file, test) or not identified: the profile's own values
 
     @property
     def ok(self):
         return self.status == CaptureStatus.OK
 
 
-def _frame(image, status, detail, foreground=None, source=""):
-    return Frame(image, status, detail, time.monotonic(), next(_ids), foreground, source)
+def _frame(image, status, detail, foreground=None, source="", client=None):
+    return Frame(image, status, detail, time.monotonic(), next(_ids), foreground, source, client)
 
 
 def check_image(image, expect=None):
@@ -292,7 +294,7 @@ class WindowSource:
         status, detail = check_image(img)
         if status == CaptureStatus.OK and not fg:
             detail = "game window is not in front: overlapping windows will appear in the capture"
-        return _frame(img, status, detail, fg, self.description)
+        return _frame(img, status, detail, fg, self.description, game_client.client())
 
     def _choose(self, found):
         """Several windows can contain the title (e.g. a browser tab 'MapleStory guide - Edge'). Prefer an exact title,

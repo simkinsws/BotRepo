@@ -242,7 +242,26 @@ def _keys(a):
 
 
 def _vitals(c):
-    return getattr(getattr(c, "profile", None), "vitals", None)
+    """The HP / MP bar calibration the Dashboard reads: the identified game client's own (0.1.7 C1; Cosmic and a client
+    not identified yet: the profile's own fields, exactly as before)."""
+    p = getattr(c, "profile", None)
+    if p is not None:
+        try:
+            from .. import client as CL, config as CF
+            p = CF.for_client(p, CL.calibration_client())
+        except Exception:
+            pass                                  # the profile's own bars, as before
+    return getattr(p, "vitals", None)
+
+
+def _client():
+    """0.1.7: the session's game client for the EXP figures (msbot.client.calibration_client(): Cosmic while not
+    identified, as before; Classic gets no Cosmic EXP rule - dashboard_stats.start)."""
+    try:
+        from .. import client as CL
+        return CL.calibration_client()
+    except Exception:
+        return None                               # not named: Cosmic's rules, as before
 
 
 def _loop(c):
@@ -486,7 +505,7 @@ class Dashboard:
             if self.farming:                      # a new run replaced the one the session followed: its last figures
                 self._log_stats(now, "ended, a new run started")
                 self._hist_end(now)               # the replaced run's own stop reason (before the figures restart)
-            self.stats.start(now, _count(snap))   # the new run's count: the session counts its bursts from it
+            self.stats.start(now, _count(snap), client=_client())   # the new run's count: its bursts count from it
             self.farming, self._loop, self._fed, self._log_at = True, loop, None, now + LOG_S
             self._hist_begin(now, loop, snap)
         elif not running and self.farming:        # the run's final count, when this snapshot is of that run
@@ -540,7 +559,7 @@ class Dashboard:
         _keys(a)
         now = self._open()
         if self.farming:
-            self.stats.start(now, _attacks(self._loop))   # bursts before the Reset are not this session's
+            self.stats.start(now, _attacks(self._loop), client=_client())   # bursts before the Reset: not this one's
             self._fed = None
             self._hist_reset()                            # the run's figures from now on: since the Reset
             detail = "new session started"

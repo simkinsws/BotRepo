@@ -90,8 +90,16 @@ def save(user_store, map_id, cfg, source=None):
     return d
 
 
+LINKED_SETUP_CLIENTS = ("cosmic",)
+
+
 def linked_dir(user_store, client, map_id, links_root=None):
-    """The legacy set-up folder LINKED to (client, map_id) in pack_links.json, if it has a farm.json, else None."""
+    """The legacy set-up folder LINKED to (client, map_id) in pack_links.json, if it has a farm.json, else None.
+    Cosmic only (0.1.7 C3): a Classic link gives the map's identity (title, pack) only. A legacy set-up's map values
+    (edges, learned minimap scale) are not known to be the Classic client's, so a Classic id never reads them (before
+    0.1.7 no Classic link existed, so nothing changes)."""
+    if client not in LINKED_SETUP_CLIENTS:
+        return None
     from . import geometry_catalog as GC
     links = GC.pack_links(links_root) if links_root is not None else GC.pack_links()
     for pack, l in links.items():

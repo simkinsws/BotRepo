@@ -11,7 +11,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from msbot.capture import WindowSource  # noqa: E402
-from msbot.config import ConfigStore  # noqa: E402
+from msbot.client import CLASSIC  # noqa: E402
+from msbot.config import ConfigStore, from_client  # noqa: E402
 from msbot.ui.main_window import MainWindow  # noqa: E402
 from tests import synthetic as S  # noqa: E402
 from tests.test_foundation import FakeApi  # noqa: E402
@@ -45,7 +46,10 @@ class FakeGuard:
 class _Base(unittest.TestCase):
     def setUp(self):
         self.d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.d, True)
-        self.store = ConfigStore(self.d); self.store.save_profile(S.profile())
+        # the fake game window is 1366x768: the Classic client, which reads its OWN calibration (0.1.7 C1) - the
+        # synthetic scene's bars, the same as the profile's Cosmic ones
+        self.store = ConfigStore(self.d); p = S.profile()
+        self.store.save_profile(from_client(p, p, CLASSIC))
         self.store.save_app({"window_title": "MapleStory", "active_profile": "test"})
 
     def window(self, factory):
@@ -120,6 +124,22 @@ class TestFarmPanelRegressions(_Base):
             w.farm.start_farm()
             kb.assert_not_called()
         self.assertIn("administrator", w.farm.warn.call_args[0][0])
+
+
+# 0.1.7 Classic compatibility: a 1366x768 fake game window identifies the Classic client (msbot.client keeps it in a
+# process global); later test modules start with the identification found before this one (the combat data and the
+# session EXP rules follow the identified client)
+_CLIENT = []
+
+
+def setUpModule():
+    from msbot import client
+    _CLIENT.append((client.measured(), client.manual()))
+
+
+def tearDownModule():
+    from msbot import client
+    client.observe(_CLIENT[-1][0]); client.set_manual(_CLIENT[-1][1])
 
 
 if __name__ == "__main__":

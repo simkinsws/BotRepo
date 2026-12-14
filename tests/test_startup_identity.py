@@ -126,10 +126,18 @@ class TestStartupIdentity(Base):
         self.assertIsNone(self.opened(s)); s.choose.assert_called_once()          # never two agreeing: ask
 
     def test_client_isolation(self):
-        """Classic: no catalog titles, no Classic links -> Cosmic evidence is never used for Classic."""
-        self.assertEqual(self.cat.titles("classic"), [])
+        """Classic: only its own catalog titles (0.1.7 C3: the offline-verified maps, titles/classic = the packs'
+        Classic titles), never a Cosmic lab title -> Cosmic evidence is never used for Classic, and the Classic titles
+        do not identify the recorded Cosmic pictures."""
+        classic = self.cat.titles("classic")
+        self.assertEqual([m for m, _ in classic], ["100040000", "104040000"])
+        for mid, t in classic:
+            self.assertEqual((GC.ROOT / "titles" / "classic" / f"{mid}.png").read_bytes(),
+                             (Path(GC.ROOT).parent / "maps" / {"100040000": "forest_south_of_ellinia",
+                                                               "104040000": "henesys_hunting_ground_1"}[mid]
+                              / "title.png").read_bytes())
         s = self.session([img("hhg1_a"), img("hhg1_b")], client="classic")
-        self.assertEqual(s.recognition_titles(), [])
+        self.assertEqual([m for m, _ in s.recognition_titles()], ["100040000", "104040000"])   # no linked lab title
         self.assertIsNone(self.opened(s)); self.assertIsNone(s.identity)
 
     def test_without_catalog_the_pack_path_is_unchanged(self):

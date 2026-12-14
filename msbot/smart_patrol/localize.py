@@ -51,6 +51,23 @@ CARRY_S, CARRY_MIN_FE = 5.0, 0.70
 # backgrounds) and <= 0.057 for every wrong catalog map. ART_MARGIN_OK is PROVISIONAL: inside that measured gap, supported
 # by the current evidence, not a universally proven value. Generic, no map values.
 ART_MARGIN_OK = 0.15
+# CLASSIC CONFIRMATION (0.1.7, owner-approved 2026-12-14; poc_out/v017_classic_compat/REGISTRATION_ROOT_CAUSE.md and
+# README section 13): the Classic client draws its minimap with a smoother horizontal fine structure than the catalog art
+# (and than Cosmic). The art peak is at the correct offset on every recorded Classic crop, but its margin over the x
+# neighbours is only 0.083-0.101, so ART_MARGIN_OK never confirms. A lower art limit alone does not separate maps on
+# Classic: a wrong map (105040305) has a margin of about 0.13 there, but its floors do not fit. So, for the CLASSIC
+# client ONLY, a peak also confirms when BOTH hold at that peak:
+#   - art margin >= CLASSIC_ART_MARGIN_OK;
+#   - geometry.floor_on_edge >= FLOOR_OK.
+# The correct maps measured margin 0.083-0.101 and floor_on_edge 0.855-0.944 on all 90 recorded crops.
+# Cosmic and an unidentified client (client None) keep the rule above exactly; nothing else changes (search, tracking,
+# votes, carry-over). PROVISIONAL: measured on 2 Classic maps, 3 recordings, one character and one client build only.
+# To be re-validated on more diverse Classic recordings before it is relied on. Generic, no map values.
+# 0.068 (owner, 2026-12-14; was 0.06): the middle of the measured gap. The highest wrong-map margin with
+# floor_on_edge >= FLOOR_OK was 0.0574; the lowest right-map margin was 0.0785. The stored scores give the same
+# right-map confirmations at 0.068 as at 0.06, and a higher limit can only remove confirmations.
+CLASSIC_ART_MARGIN_OK = 0.068
+CLASSIC_RULE_CLIENTS = ("classic",)
 
 
 @dataclass(frozen=True)
@@ -91,13 +108,17 @@ class RegistrationOffset:
     confirmation; a confirmed alternative is used only when all confirmed alternatives name one offset. When none of
     them confirms, the distinct peaks of the art correlation itself over the same search range (geometry.art_candidates)
     are the candidates, with the same confirmation and the same one-offset rule. Thresholds, the vote / tracking paths
-    and every result with a winner >= CARRY_MIN_FE are unchanged."""
+    and every result with a winner >= CARRY_MIN_FE are unchanged.
+    0.1.7: `client` = the identified game client of the frames (msbot.client: "cosmic" / "classic"), None = not
+    identified. Only CLASSIC_RULE_CLIENTS add the PROVISIONAL Classic confirmation (CLASSIC_ART_MARGIN_OK + floor_on_edge,
+    see the constants); its confidence is then FLOOR_OK. None and "cosmic" are today's provider exactly."""
 
     ART_X, TRACK, STEP = 3, 8, 2
 
-    def __init__(self, json_path, png_path):
-        from ..geometry import art_candidates, art_corr, art_x_peak, load_files, register
+    def __init__(self, json_path, png_path, client=None):
+        from ..geometry import art_candidates, art_corr, art_x_peak, floor_on_edge, load_files, register
         self._art, self._reg, self._art_x, self._art_cands = art_corr, register, art_x_peak, art_candidates
+        self._fe, self.client = floor_on_edge, client
         self.geo = load_files(str(json_path), str(png_path)); self.votes = Counter(); self.registrations = 0
         self.last = None                                  # last confirmed offset (local tracking while scrolling)
 
@@ -113,7 +134,11 @@ class RegistrationOffset:
         dx, dy = max(((x, y) for y in range(dy0 - ry, dy0 + ry + 1) for x in range(dx0 - rx, dx0 + rx + 1)),
                      key=lambda o: art(*o))
         margin = art(dx, dy) - max(art(dx - 1, dy), art(dx + 1, dy), art(dx, dy - 1), art(dx, dy + 1))
-        return dx, dy, round(max(0.0, min(1.0, FLOOR_OK * margin / ART_MARGIN_OK)), 6)
+        conf = round(max(0.0, min(1.0, FLOOR_OK * margin / ART_MARGIN_OK)), 6)
+        if (conf < FLOOR_OK and self.client in CLASSIC_RULE_CLIENTS and margin >= CLASSIC_ART_MARGIN_OK
+                and self._fe(crop, self.geo, dx, dy) >= FLOOR_OK):
+            conf = FLOOR_OK                               # Classic only: both conditions at this peak (see the constants)
+        return dx, dy, conf
 
     def _confirmed(self, crop, dx, dy, rx=1, ry=2):
         dx, dy, conf = self._peak(crop, dx, dy, rx, ry)

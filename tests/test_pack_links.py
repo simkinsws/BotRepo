@@ -44,8 +44,19 @@ class TestPackLinks(unittest.TestCase):
             same = [i for i, v in self.names.items() if (v.get("name"), v.get("street")) == (j["name"], j["region"])]
             self.assertEqual(same, [mid], pack)                                    # exactly one id: not ambiguous
             self.assertTrue((ROOT / "lab_titles" / f"{pack}.png").is_file())       # Cosmic evidence required
-            self.assertIsNone(l["classic"])                                        # no Classic id source: never linked
-        self.assertEqual(GC.pack_links(), {p: {"cosmic": l["cosmic"]["map_id"]} for p, l in self.data["links"].items()})
+            k = l["classic"]                                                       # 0.1.7 C3: only offline-verified
+            if k is None:
+                self.assertIn(pack, self.data["classic_unlinked"])                 # ... with the reason
+                continue
+            self.assertEqual((k["map_id"], k["level"]), (LP.CLASSIC_VERIFIED[pack][0], "verified"), pack)
+            self.assertEqual(k["map_id"], mid, pack)                               # the same map as the Cosmic link
+            self.assertEqual((GC.ROOT / "titles" / "classic" / f"{mid}.png").read_bytes(),
+                             (ROOT / "maps" / pack / "title.png").read_bytes(), pack)   # the pack's own Classic title
+            self.assertNotIn(pack, self.data["classic_unlinked"])
+        self.assertEqual(GC.pack_links(), {p: {c: l[c]["map_id"] for c in ("cosmic", "classic") if l[c]}
+                                           for p, l in self.data["links"].items()})
+        self.assertEqual(sorted(self.data["classic_unlinked"]),
+                         sorted(p for p in self.packs if p not in LP.CLASSIC_VERIFIED))
 
     def test_geometry_is_reported_never_implied(self):
         for l in self.data["links"].values():

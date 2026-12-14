@@ -56,6 +56,14 @@ EXPLORE_FAILS = 2             # cycle 2 (R2): this many trips to a platform that
 EXPLORE_OFF_S = 2 * UNSEEN_S  # ... suppress it for exploration this long (the trips rule cannot: 1 trip per gap)
 
 
+def screen_half_w(frame_size):
+    """0.1.7 C2: half the game picture's width in client px - what "on screen" means for clearing - from the picture's
+    own size (Observation.frame_size): exactly SCREEN_HALF_W (400.0) for the 800 px Cosmic window, 683.0 for Classic's
+    1366 px. No usable size (None, 0): SCREEN_HALF_W, as before."""
+    w = frame_size[0] if frame_size else 0
+    return w / 2.0 if w and w > 0 else SCREEN_HALF_W
+
+
 def in_view(world, hx, hy, px, py, w, h, sc):
     """INV-80: the platforms IN VIEW in one picture of w x h screen px, taken with the character's feet at screen (px,
     py) and at map (hx, hy); sc screen px per map px. A platform is in view when a part of one of its spans at least

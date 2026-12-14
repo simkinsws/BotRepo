@@ -400,7 +400,9 @@ class Screens:
             _want(self.calib.controller, "calib", False)
         s = self.calib = _Session(c)
         _want(c, "calib", True)
-        fl = s.flow = CalibrationFlow(c.profile, frame, grab_frame=c._current_frame)
+        from .. import client as game_client               # 0.1.7 C1: the bars / areas of the identified client
+        fl = s.flow = CalibrationFlow(c.profile, frame, grab_frame=c._current_frame,
+                                      client=game_client.calibration_client())
         P = self.ctx.prompts
         fl.confirm = lambda title, text: P.confirm(title, text) is True
         fl.ask_name = lambda default: _strip(P.text_input("Monster name", NAME_PROMPT, value=default, max_len=NAME_MAX))
