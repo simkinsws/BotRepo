@@ -260,6 +260,28 @@ class TestInstallerScript(unittest.TestCase):
     def test_the_application_cannot_be_running_while_setup_changes_it(self):
         self.assertEqual(self.setup["AppMutex"], single_instance.NAME)
 
+    def test_the_shown_name_is_the_brand_and_the_identifiers_are_unchanged(self):
+        """Owner, 2026-12-14: VORQETIX is the DISPLAY name (wizard, Add/Remove Programs, folder-page messages). The
+        AppId, the default folder, the shortcut file names, the EXE and the setup file name keep the former names, so
+        an upgrade finds and replaces the existing installation and leaves no second shortcut behind."""
+        from msbot.branding import PRODUCT_NAME
+        self.assertEqual(self.defines["AppDisplayName"], PRODUCT_NAME)
+        for key in ("AppName", "UninstallDisplayName"):
+            self.assertEqual(self.expand(self.setup[key]), PRODUCT_NAME, key)
+        self.assertEqual(self.expand(self.setup["AppVerName"]), PRODUCT_NAME + " 1.2.3{#Label}")
+        self.assertEqual(self.setup["AppId"], "{{6E1B7C2A-3F4D-4B8E-9A51-2C7D0E5F8B13}")
+        self.assertEqual(self.defines["AppName"], release.APP_DIR_NAME)
+        self.assertEqual(self.expand(self.setup["DefaultDirName"]), r"{userpf}\MS Farm Bot")
+        self.assertEqual(self.expand(self.setup["DefaultGroupName"]), "MS Farm Bot")
+        self.assertEqual([i.split(";", 1)[0] for i in map(self.expand, self.sec["Icons"])],
+                         [r'Name: "{autoprograms}\MS Farm Bot"', r'Name: "{autodesktop}\MS Farm Bot"'])
+        self.assertEqual((self.defines["AppExe"], self.setup["SetupMutex"]), ("MSFarmBot.exe", "MSFarmBotSetup"))
+        self.assertEqual(self.setup["OutputBaseFilename"], "MSFarmBot-Setup-{#AppVersion}{#Label}")
+        self.assertIn(f'Description: "Start {PRODUCT_NAME}"', self.expand(self.sec["Run"][0]))
+        shown = self.text.split("function DirProblem", 1)[1].split("function NextButtonClick", 1)[0]
+        self.assertNotIn("MS Farm Bot", shown)                                 # the messages the user reads
+        self.assertEqual(shown.count("{#AppDisplayName}"), 2)                  # the two folder-page messages
+
     def test_versions_side_by_side_the_launcher_and_the_record(self):
         files = [self.expand(f) for f in self.sec["Files"]]
         self.assertIn(r'DestDir: "{app}\%s\1.2.3"' % L.VERSIONS_DIR, files[0])
