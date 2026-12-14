@@ -242,7 +242,16 @@ def _keys(a):
 
 
 def _vitals(c):
-    return getattr(getattr(c, "profile", None), "vitals", None)
+    """The HP / MP bar calibration the Dashboard reads: the identified game client's own (0.1.7 C1; Cosmic and a client
+    not identified yet: the profile's own fields, exactly as before)."""
+    p = getattr(c, "profile", None)
+    if p is not None:
+        try:
+            from .. import client as CL, config as CF
+            p = CF.for_client(p, CL.calibration_client())
+        except Exception:
+            pass                                  # the profile's own bars, as before
+    return getattr(p, "vitals", None)
 
 
 def _loop(c):

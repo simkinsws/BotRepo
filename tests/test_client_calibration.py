@@ -274,3 +274,29 @@ class TestCalibrationFlow(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDashboardBars(unittest.TestCase):
+    """The Dashboard's HP / MP reader uses the identified client's own bars (lead, 0.1.7 C1 wiring)."""
+
+    def tearDown(self):
+        from msbot import client as CL
+        CL.set_manual(CL.AUTO)
+
+    def test_cosmic_keeps_the_profile_bars_and_classic_gets_its_own(self):
+        from dataclasses import replace
+        from types import SimpleNamespace
+        from msbot import client as CL, config as CF
+        from msbot.ui import dashboard_commands as DC
+        p = CF.Profile()
+        p = replace(p, vitals=replace(p.vitals, hp_rect=(1, 2, 3, 4)),
+                    clients={CL.CLASSIC: CF.ClientCalibration(hp_rect=(5, 6, 7, 8))})
+        c = SimpleNamespace(profile=p)
+        CL.set_manual(CL.COSMIC)
+        self.assertIs(DC._vitals(c), p.vitals)
+        CL.set_manual(CL.CLASSIC)
+        self.assertEqual(DC._vitals(c).hp_rect, (5, 6, 7, 8))
+        CL.set_manual(CL.CLASSIC)
+        empty = SimpleNamespace(profile=replace(p, clients={}))
+        self.assertIsNone(DC._vitals(empty).hp_rect)          # never the Cosmic bars for Classic
+        self.assertIsNone(DC._vitals(SimpleNamespace(profile=None)))
