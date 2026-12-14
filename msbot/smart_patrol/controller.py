@@ -1066,8 +1066,10 @@ class Controller:
 
     def _in_area(self, p, x):
         """the walkable piece of platform p at map x is inside the patrol area (review M1: a piece the clip misses is
-        outside, never the whole unclipped span)."""
-        a, b = self._span(p, x)
+        outside, never the whole unclipped span). The GEOMETRY piece, as _span finds it, not _span itself: the physical
+        edges found while walking can leave _span empty or inverted (left 24.5 > right 22.5 in recorded sessions), and
+        a whole-map area then read the character as outside."""
+        a, b = self.world.span_at(p, x) or self.world.spans[p][0]
         return self.area.inside(p, a, b)
 
     def _area_step(self, p, loc, obs, now, fine):

@@ -351,6 +351,23 @@ class TestOutside(unittest.TestCase):
         self.assertEqual(c._outside_t, 5.0)
         self.assertIn("outside the patrol area", it.reason)
 
+    def test_a_whole_map_area_never_reads_outside_beyond_the_physical_edges(self):
+        """QA identity regression (f476bef, 17 recorded sessions): physical edges found while walking (left 24.5 >
+        right 22.5 on the ground) left _span inverted, and a whole-map area read the character at x 21.5 - outside the
+        old farming bounds - as outside the patrol area. With WHOLE_MAP the tick equals OFF."""
+        ticks = []
+        for area in (None, AREA.WHOLE_MAP):
+            c = ready(ctl(area), 0)
+            c.edges[(0, "left")], c.edges[(0, "right")] = 24.5, 22.5
+            self.assertGreater(*c._span(0, 21.5))                            # (inverted)
+            if area is not None:
+                self.assertTrue(c._in_area(0, 21.5))
+            it = farm(c, 0, 5.0, 21.5)
+            self.assertNotIn("outside the patrol area", it.reason)
+            self.assertIsNone(c._outside_t)
+            ticks.append((it.state, it.action, it.reason, c.goal))
+        self.assertEqual(ticks[0], ticks[1])
+
     def test_a_located_tick_inside_resets_the_outside_timer(self):
         """review M2: the OD-4 time counts wall-clock time from the first outside tick; a recognized FARM tick or a
         LOCATED tick inside the area ends it."""
