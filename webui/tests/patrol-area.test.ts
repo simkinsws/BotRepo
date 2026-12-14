@@ -107,7 +107,7 @@ test("unsaved changes: any difference from the saved area (none on both sides is
 });
 
 test("Save and Clear: when they are possible, and the reason when not", () => {
-  const L = (over: Partial<M.Loaded> = {}): M.Loaded => ({ state: "none", note: null, rect: null, validation: null, review: false, running: false, geometry: G, ...over });
+  const L = (over: Partial<M.Loaded> = {}): M.Loaded => ({ state: "none", note: null, rect: null, validation: null, review: false, running: false, geometry: G, used: false, ...over });
   const R: M.Rect = [15, 25, 60, 55];
   const ok: M.Validation = { status: "ok", rect: R, findings: [], platforms: [] };
   const err: M.Validation = { status: "error", rect: R, findings: [{ level: "error", code: "no_platform", text: "No platform is inside the rectangle." }], platforms: [] };
@@ -136,8 +136,10 @@ test("the get reply is read as the app sends it; a state that needs geometry wit
   const geometry = { extent: [0, 0, 100, 60], min: [4, 1], floor_platform: [0, 1, 2, 3] };
   const v = { status: "ok", findings: [{ level: "ok", code: "platforms_inside", text: "1 platform is inside." }], rect: [1, 2, 30, 40], platforms: [{ id: 1, state: "full" }] };
   const l = M.asLoaded({ state: "ok", note: null, rect: [1, 2, 30, 40], validation: v, review: true, running: false, geometry })!;
-  assert.deepEqual(l, { state: "ok", note: null, rect: [1, 2, 30, 40], review: true, running: false,
+  assert.deepEqual(l, { state: "ok", note: null, rect: [1, 2, 30, 40], review: true, running: false, used: false,
     validation: { status: "ok", findings: v.findings, rect: [1, 2, 30, 40], platforms: [{ id: 1, state: "full" }] }, geometry: G });
+  assert.equal(M.asLoaded({ state: "none", geometry, used: true })!.used, true);
+  for (const u of [undefined, "yes", 1, null]) assert.equal(M.asLoaded({ state: "none", geometry, used: u })!.used, false, String(u));
   assert.equal(M.asLoaded({ state: "none", geometry: null })!.state, "no_geometry");
   assert.equal(M.asLoaded({ state: "unreadable", note: "x", rect: [1, 2, 3, 4], geometry })!.rect, null);   // only a loaded area has one
   for (const bad of [null, [], "x", { state: "deleted", geometry }, { geometry }]) assert.equal(M.asLoaded(bad), null, JSON.stringify(bad));
@@ -183,7 +185,7 @@ test("a saved but unused file is never described as 'no area is saved'", () => {
 });
 
 test("the Farming row's line and the state banners say what is true for each state", () => {
-  const L = (over: Partial<M.Loaded>): M.Loaded => ({ state: "none", note: null, rect: null, validation: null, review: false, running: false, geometry: G, ...over });
+  const L = (over: Partial<M.Loaded>): M.Loaded => ({ state: "none", note: null, rect: null, validation: null, review: false, running: false, geometry: G, used: false, ...over });
   assert.deepEqual(M.entrySummary(L({}), false), { text: "Whole map.", tone: null });
   assert.deepEqual(M.entrySummary(L({ state: "cleared" }), false), { text: "Whole map.", tone: null });
   assert.deepEqual(M.entrySummary(L({ state: "ok", rect: [1, 1, 9, 9] }), false), { text: "Area saved - not used by Smart Patrol yet.", tone: "success" });
@@ -196,6 +198,36 @@ test("the Farming row's line and the state banners say what is true for each sta
   assert.equal(M.stateBanner(L({ state: "ok", rect: [1, 1, 9, 9] })), null);
   assert.equal(M.stateBanner(L({ state: "ok", rect: [1, 1, 9, 9], review: true }))!.title, "Map data changed - review the area");
   assert.match(M.stateBanner(L({ state: "other_schema", note: "Saved by a newer version." }))!.text, /cannot be changed in this version/);
+});
+
+test("once Smart Patrol uses the area: the texts say so, and a file it cannot use stops the Start (OD-3, OD-9)", () => {
+  const L = (over: Partial<M.Loaded>): M.Loaded => ({ state: "none", note: null, rect: null, validation: null, review: false, running: false, geometry: G, used: true, ...over });
+  const j = (o: unknown) => JSON.stringify(o);
+  assert.equal(M.notice(L({})), M.USED);
+  assert.equal(M.notice(L({ used: false })), M.NOT_USED);
+  assert.equal(M.notice(null), M.NOT_USED);
+  assert.deepEqual(M.entrySummary(L({}), false), { text: "Whole map.", tone: null });
+  assert.deepEqual(M.entrySummary(L({ state: "ok", rect: [1, 1, 9, 9] }), false), { text: "Area saved - Smart Patrol farms inside it.", tone: "success" });
+  assert.equal(M.entrySummary(L({ state: "ok", rect: [1, 1, 9, 9], review: true }), false).text, "Map data changed - review and save the area again.");
+  assert.equal(M.entrySummary(L({ state: "unreadable" }), false).text, "The saved area cannot be read - Smart Patrol does not start until you fix it.");
+  assert.equal(M.entrySummary(L({ state: "other_schema" }), false).text, "Saved by a newer version - Smart Patrol does not start on this map.");
+  assert.equal(M.stateBanner(L({ state: "ok", rect: [1, 1, 9, 9], review: true }))!.text, `${M.REVIEW_TEXT} Until then Smart Patrol does not start on this map.`);
+  const newer = "The patrol area for this map was saved by a newer version of the bot. It is kept unchanged, and Smart Patrol does not start on this map until the newer version changes or clears it.";
+  const nb = M.stateBanner(L({ state: "other_schema", note: newer }))!;
+  assert.equal(nb.text, `${newer} ${M.READ_ONLY}`);                       // one message (review M4), never "ignores"
+  assert.equal(nb.tone, "warning");
+  assert.match(M.USED_FILE_TEXT.other_schema!, /kept unchanged, so Smart Patrol does not start on this map until the newer version changes or clears it\./);
+  assert.deepEqual(M.outcomeMessage(true, j({ outcome: "verified", state: "ok" }), "save", true),
+    { tone: "success", text: "Saved. Smart Patrol farms inside this area from the next Start." });
+  assert.deepEqual(M.outcomeMessage(true, j({ outcome: "verified", state: "cleared" }), "clear", true),
+    { tone: "success", text: "The patrol area is removed. Smart Patrol uses the whole map." });
+  assert.equal(M.areaLines(null, null, null, false, "none", true)[0].text, M.WHOLE_MAP_TEXT);
+  for (const s of ["unreadable", "other_schema"] as const) {
+    const t = M.areaLines(null, null, null, false, s, true)[0].text;
+    assert.match(t, /does not start on this map/);
+    assert.doesNotMatch(t, /whole map|No patrol area is saved|\d|\.json|pin|code/);
+  }
+  for (const t of [M.USED, ...Object.values(M.USED_FILE_TEXT)]) assert.doesNotMatch(t!, /\d|\.json|pin|code/);
 });
 
 test("zoom: fit, steps between the fitted zoom and 16x", () => {
@@ -227,7 +259,8 @@ test("every state: the runtime notice, a title, and no coordinate, code, pin or 
     if (k.startsWith("entry")) continue;
     const t = text(h);
     assert.ok(t.startsWith("Patrol area Synthetic Forest"), `${k}: ${t.slice(0, 60)}`);
-    assert.ok(t.includes(M.NOT_USED), `${k}: the runtime notice`);
+    assert.ok(t.includes(k.startsWith("used") ? M.USED : M.NOT_USED), `${k}: the runtime notice`);
+    assert.ok(!t.includes(k.startsWith("used") ? M.NOT_USED : M.USED), `${k}: one notice only`);
     assert.doesNotMatch(t.replace(/\d+ %/, ""), INTERNAL, k);
     assert.doesNotMatch(h, /data-ds-tip="[^"]*(?:\d+\.\d+|\[)[^"]*"/, `${k}: a tooltip with coordinates`);
   }

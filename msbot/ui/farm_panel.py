@@ -1106,7 +1106,8 @@ class FarmPanel(QGroupBox):
         0.1.6 settings (review MAJOR-1): a TEST BUILD (app_config.TEST_BUILD) names itself on the FIRST line, in
         capitals; jump attacks set up for a combat run get their ON line (the fixed jump key, no kind names); a combat
         skill or jump attacks that resolve() switched off get their note's line; INV-80 exploration, when on, its ON
-        line. The 0.1.6 release (owner D-a) has no TEST_BUILD line; the other lines appear as resolved."""
+        line. The 0.1.6 release (owner D-a) has no TEST_BUILD line; the other lines appear as resolved. 0.1.7: a run
+        with a saved patrol area (app_config.APP_PATROL_AREA_APPROVED) gets its ON line; the whole map gets none."""
         from ..smart_patrol import app_config as AC
         fc, nl = res.farm_cfg, chr(10)
         used = {fc.key_attack} if res.combat else set()
@@ -1147,6 +1148,10 @@ class FarmPanel(QGroupBox):
             lines.append(off_line("jump attacks off"))
         if res.combat and getattr(res, "explore_unseen", False):                   # INV-80 (0.1.6, owner D-a)
             lines.append("Exploration of platforms out of view (INV-80): ON.")
+        if getattr(res, "patrol_area", None) is not None:                          # 0.1.7 patrol area (OD-9)
+            n = len(getattr(res, "area_platforms", ()) or ())
+            lines.append(f"Patrol area: ON - {n} platform{'' if n == 1 else 's'}; other platforms are only crossed on "
+                         f"the way, and outside the area Smart Patrol returns first.")
         if fc.mp_potion_key:                                                       # 0.1.6 C2: only when resolved
             # round 4 MINOR-4: the same number as the run note (assembly.combat_extras, :g); the character's level is a
             # whole number, a map's may keep a decimal - printed as it is, never rounded to another value
@@ -1296,9 +1301,10 @@ class FarmPanel(QGroupBox):
         roles = CK.roles(self.main.store)               # K-3: the character's attack key while its keys file is in force
         req = self.sp_request()
         attack = self.settings_model.attack_key if roles is None else roles.attack_key
-        keys = sorted(set(AC.resolve(self.main.store, mid, req, attack, sorted(SCAN)).session_keys)
+        cat = self._sp_catalog()                        # 0.1.7: the run's geometry (the patrol area is checked on it)
+        keys = sorted(set(AC.resolve(self.main.store, mid, req, attack, sorted(SCAN), catalog=cat).session_keys)
                       | set(guard_keys(self.cfg)))
-        return keys, AC.resolve(self.main.store, mid, req, attack, keys)
+        return keys, AC.resolve(self.main.store, mid, req, attack, keys, catalog=cat)
 
     def sp_readiness(self, res=None, mid=None, check_input=False):
         """0.1.3 C1: the Smart Patrol readiness report (msbot.readiness.evaluate) from this panel's own sources: the
@@ -1465,6 +1471,8 @@ class FarmPanel(QGroupBox):
                                    f"No input is sent.")
         if res.refusal:
             return self._sp_refuse(f"Smart Patrol cannot start: {res.refusal}. No input is sent.")
+        if getattr(res, "area_refusal", None):          # 0.1.7 patrol area (OD-3): the user decides, never the whole map
+            return self._sp_refuse(f"Smart Patrol cannot start: {res.area_refusal}. No input is sent.")
         root = self.main.store.root / "smart_patrol_runs"   # text-only, bounded evidence (app_run), every configuration
         detailed = self._sp_detailed()                  # 0.1.6 D-2: the run's evidence mode, decided ONCE, here
         ok, why = AR.evidence_room(root, detailed=detailed, seconds=res.seconds)

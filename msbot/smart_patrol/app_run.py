@@ -643,6 +643,11 @@ class SmartPatrolRun:
         explore = bool(getattr(resolved, "explore_unseen", False))   # INV-80: the approval constant AND combat, again
         if explore and not (resolved.combat and AC.approved("APP_EXPLORE_UNSEEN_APPROVED")):
             raise ValueError("exploration (INV-80) is not approved for this build - nothing was built")
+        area = getattr(resolved, "patrol_area", None)           # 0.1.7: the approval constant again; a refused area
+        if getattr(resolved, "area_refusal", None):              # never runs as the whole map (OD-3)
+            raise ValueError(f"Smart Patrol refused: {resolved.area_refusal}")
+        if area is not None and not AC.approved("APP_PATROL_AREA_APPROVED"):
+            raise ValueError("the patrol area is not approved for this build - nothing was built")
         if resolved.combat and rb8 is None:
             raise ValueError("combat needs R-B8 (its monster source) - nothing was built")
         if rb8 is not None and getattr(rb8, "fatal", None):
@@ -652,7 +657,7 @@ class SmartPatrolRun:
         _, reg = assembly.registration(self.catalog, self.map_id)
         sp_cfg, ex_cfg, limits = PROFILE.product(combat=resolved.combat, stand_jump_grab=resolved.stand_jump_grab,
                                                  located_walk=resolved.located_walk, seconds=resolved.seconds,
-                                                 explore_unseen=explore)
+                                                 explore_unseen=explore, patrol_area=area)
         ex_cfg = replace(ex_cfg, key_attack=resolved.farm_cfg.key_attack)   # the React key (resolve checked it)
         if skill is not None:                                               # 0.1.6 C2: resolve's skill (its key is
             ex_cfg = replace(ex_cfg, skill=skill,                           # in session_keys, so the guard's list;

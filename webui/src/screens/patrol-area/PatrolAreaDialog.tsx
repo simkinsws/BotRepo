@@ -209,7 +209,7 @@ export function PatrolAreaEditor({ map, onClose, initial }: EditorProps) {
     const r = await send("patrol_area.save", { map_id: map.id, rect }, SAVE_WAIT_MS);
     setBusy(null);
     const d = M.parseDetail(r.detail);
-    setMsg(M.outcomeMessage(r.ok, r.detail, "save"));
+    setMsg(M.outcomeMessage(r.ok, r.detail, "save", !!loaded?.used));
     if (r.ok && d?.outcome === "verified") {
       const back = M.asRect(d.rect) ?? rect, nv = M.asValidation(d.validation);
       setLoaded((l) => l && { ...l, state: "ok", note: null, rect: back, validation: nv, review: false });
@@ -226,7 +226,7 @@ export function PatrolAreaEditor({ map, onClose, initial }: EditorProps) {
     const r = await send("patrol_area.clear", { map_id: map.id }, SAVE_WAIT_MS);
     setBusy(null);
     const d = M.parseDetail(r.detail);
-    setMsg(M.outcomeMessage(r.ok, r.detail, "clear"));
+    setMsg(M.outcomeMessage(r.ok, r.detail, "clear", !!loaded?.used));
     if (r.ok && d?.outcome === "verified") {
       const state: M.SavedState = d.state === "cleared" ? "cleared" : "none";
       setLoaded((l) => l && { ...l, state, note: null, rect: null, validation: null, review: false });
@@ -299,7 +299,7 @@ export function PatrolAreaEditor({ map, onClose, initial }: EditorProps) {
   const blocked = M.viewReason(loaded, !!picture);
   const saveWhy = busy ? "Please wait." : M.saveReason(loaded, !!picture, edited, v, vFor);
   const clearOk = !busy && M.canClear(loaded, !!picture, edited);
-  const lines = loaded?.geometry ? M.areaLines(edited, v, vFor, checkFailed, loaded.state) : [];
+  const lines = loaded?.geometry ? M.areaLines(edited, v, vFor, checkFailed, loaded.state, loaded.used) : [];
   const badge = M.areaBadge(loaded, dirty);
   const states = M.floorStates(g, current, floors.length);
   const hovered = M.platformFloors(g, mode === "select" && canEdit ? hover : null, floors.length);
@@ -371,7 +371,7 @@ export function PatrolAreaEditor({ map, onClose, initial }: EditorProps) {
             <p id="patrol-area-help" className="patrol-area-help">{help}</p>
           </div>
           <aside className="patrol-area-side" aria-label="Patrol area status">
-            <AlertBanner tone="info" icon={Info} role="note" className="patrol-area-notice">{M.NOT_USED}</AlertBanner>
+            <AlertBanner tone="info" icon={Info} role="note" className="patrol-area-notice">{M.notice(loaded)}</AlertBanner>
             <section className="patrol-area-panel" aria-labelledby="patrol-area-selected">
               <div className="patrol-area-panel__head">
                 <h3 id="patrol-area-selected">Selected area</h3>

@@ -10,7 +10,8 @@ handlers(ctx) -> the five patrol_area.* commands. Like combat.save: an open map 
 open-prompt rule applies, and they run synchronously on the Qt thread. Each works on ONE map: the map whose farm values
 the open window holds (MainWindow.settings_map(), the Farming page's "values_for"); another map id is refused.
 - get {map_id}: the saved area (patrol_area.read) with its validation, and what the editor needs of the map's geometry
-  (the picture's extent, the minimum size, the platform id of every floor of the map.preview payload, in its order);
+  (the picture's extent, the minimum size, the platform id of every floor of the map.preview payload, in its order),
+  and "used": whether Smart Patrol uses a saved area in this build (the page's texts follow it);
 - check {map_id, rect}: patrol_area.validate of a drawn rectangle (the live check; nothing is written);
 - pick {map_id, platform}: patrol_area.area_for_platform and its validation (nothing is written);
 - save {map_id, rect}: patrol_area.make_area + patrol_area.save; refused while a run is active;
@@ -42,9 +43,20 @@ BAD_ARGS = "The request was not understood. Nothing was changed."
 RUNNING = "Smart Patrol is running. Stop it first, then change the patrol area."
 NOT_A_PLATFORM = "That is not a platform of this map."
 UNREADABLE = "The saved patrol area for this map cannot be read, so it is ignored and the whole map is used."
+# ... once Smart Patrol uses the area (app_config.APP_PATROL_AREA_APPROVED; owner OD-3: never the whole map in its place)
+UNREADABLE_USED = ("The saved patrol area for this map cannot be read. Smart Patrol does not start on this map until "
+                   "you save the area again or clear it.")
+OTHER_SCHEMA_USED = ("The patrol area for this map was saved by a newer version of the bot. It is kept unchanged, and "
+                     "Smart Patrol does not start on this map until the newer version changes or clears it.")
 NOT_SAVED = "Not saved: the patrol area could not be written. The saved area is unchanged."
 UNVERIFIED = "Not confirmed: the patrol area could not be checked after saving. Open this window again to see what is saved."
 INTERNAL = "Something went wrong. Open this window again to see what is saved."
+
+
+def _used():
+    """Whether Smart Patrol uses a saved area in this build (the page's texts follow it; owner OD-9 / OD-10)."""
+    from ..smart_patrol import app_config as AC
+    return AC.approved("APP_PATROL_AREA_APPROVED")
 
 
 def _refused(code, reason, **extra):
@@ -180,16 +192,16 @@ class PatrolAreaCommands:
         c, mid = self._open(a, ("map_id",))
         m = self._map(c, mid)
         out = {"state": None, "note": None, "rect": None, "validation": None, "review": False,
-               "running": _running(c), "geometry": None}
+               "running": _running(c), "geometry": None, "used": _used()}
         if m is None:
             return dict(out, state="no_geometry", note=self._no_geometry())
         r = PA.read(Path(c.store.root), mid)
         out.update(state=r.status, geometry=m.editor())
         if r.status == PA.UNREADABLE:
             log.warning("patrol area %s: %s", mid, r.note)
-            out["note"] = UNREADABLE
+            out["note"] = UNREADABLE_USED if out["used"] else UNREADABLE
         elif r.status == PA.OTHER_SCHEMA:
-            out["note"] = PA.OTHER_SCHEMA_NOTE
+            out["note"] = OTHER_SCHEMA_USED if out["used"] else PA.OTHER_SCHEMA_NOTE
         elif r.status == PA.LOADED:
             v = PA.validate(r.area, m.geo)
             out.update(rect=[float(x) for x in r.area.rect], validation=_validation(v), review=_review(v))
