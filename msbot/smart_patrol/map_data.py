@@ -22,36 +22,42 @@ def load(catalog, mid, farm_cfg):
                 msbot.wz_map.x_extent; world.World.map_edge; read only by the jump attacks' R1 rule). Without it every
                 platform end stays uncertain, as before (a logged note).
       farm_cfg  screen_px_per_minimap_px = the map's WZ scale (2 ** mag) when known, else unchanged (default 16.0)
-      info      what was used, for the session record: scale, its source ('wz' | 'default'), counts, notes"""
+      info      what was used, for the session record: scale, its source ('wz' | 'default'), counts, notes
+    0.1.7 (T3): the catalog's WZ getters get the IDENTIFIED game client (msbot.client.client()). Not identified (None)
+    and Cosmic: the stored WZ data, exactly as before; Classic: the catalog has no Classic WZ data, so the map is loaded
+    as a map without WZ semantics (never Cosmic's values for Classic; Smart Patrol refuses Classic anyway)."""
+    from .. import client as game_client
+    wz = game_client.client()
     e = catalog.maps[mid]
     j = GG.load(catalog.root / e["json"])
-    scale = catalog.scale(mid)
+    scale = catalog.scale(mid, wz)
     info = dict(scale=farm_cfg.screen_px_per_minimap_px, scale_source="default", ladders=None, no_fall_down=None,
                 no_jump_down=None, x_extent=None, notes=[])
     if scale is None:
-        info["notes"].append(f"map {mid}: no WZ semantics in the catalog - map scale {farm_cfg.screen_px_per_minimap_px} "
-                             f"(default), ladder and foothold flags unknown")
+        whose = "" if wz in (None, game_client.COSMIC) else f" for the {game_client.NAMES.get(wz, wz)} client"
+        info["notes"].append(f"map {mid}: no WZ semantics in the catalog{whose} - map scale "
+                             f"{farm_cfg.screen_px_per_minimap_px} (default), ladder and foothold flags unknown")
         log.warning(info["notes"][-1])
         return j, farm_cfg, info
     if scale != farm_cfg.screen_px_per_minimap_px:
         info["notes"].append(f"map {mid}: map scale {scale} from the WZ data replaces {farm_cfg.screen_px_per_minimap_px}")
         log.info(info["notes"][-1])
     farm_cfg = replace(farm_cfg, screen_px_per_minimap_px=scale)
-    j["ladder"] = catalog.ladders(mid)
+    j["ladder"] = catalog.ladders(mid, wz)
     # the map's fieldLimit: None = UNKNOWN (a schema-1 sidecar, which did not carry it; wz_map.summary). Unknown applies
     # no map-wide limit - exactly what such a map got before fieldLimit was carried (9825d69) - while the WZ data the
     # sidecar does carry (scale, ladder and foothold flags) stays in use; info says None (unknown), never False
-    fl = catalog.field_limit(mid)
+    fl = catalog.field_limit(mid, wz)
     no_jump_down = None if fl is None else bool(fl & CANNOT_JUMP_DOWN)
     j["no_fall_down"] = (list(range(len(j["floors"]))) if no_jump_down else
-                         sorted(i for i, f in catalog.floor_flags(mid).items() if f.get(NO_FALL_DOWN)))
+                         sorted(i for i, f in catalog.floor_flags(mid, wz).items() if f.get(NO_FALL_DOWN)))
     if no_jump_down:
         info["notes"].append(f"map {mid}: the WZ fieldLimit forbids down-jumps on the whole map - no drop-through")
         log.info(info["notes"][-1])
     elif no_jump_down is None:
         info["notes"].append(f"map {mid}: the WZ fieldLimit is unknown (old sidecar) - no map-wide down-jump limit")
         log.warning(info["notes"][-1])
-    xe = catalog.x_extent(mid)
+    xe = catalog.x_extent(mid, wz)
     if xe is None:
         info["notes"].append(f"map {mid}: the WZ foothold extent is unknown (old sidecar) - every platform end stays "
                              f"uncertain for jump attacks")
