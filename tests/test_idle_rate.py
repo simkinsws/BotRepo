@@ -100,7 +100,7 @@ class TestWorkerRate(unittest.TestCase):
         from tests.test_calibration_checks import _frame
         eng = E.PerceptionEngine(S.profile())
         self.assertTrue(eng.scale_learning)                            # the default: every other caller unchanged
-        eng._minimap = lambda img, now: {"marker": (10.0, 10.0)}       # a marker, so only the switch decides
+        eng._minimap = lambda img, now, cfg=None: {"marker": (10.0, 10.0)}       # a marker, so only the switch decides
         fed = []
         eng.scale_meter.feed = lambda *a: fed.append(a[1] is not None)
         eng.process(_frame(S.scene(), CaptureStatus.OK, "t"))

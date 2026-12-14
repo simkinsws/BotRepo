@@ -22,6 +22,7 @@ from msbot.smart_patrol import jumps as JM
 from msbot.smart_patrol import map_data
 from msbot.smart_patrol.controller import Controller, SmartPatrolConfig
 from msbot.smart_patrol.world import World
+from tests.client_isolation import setUpModule, tearDownModule  # noqa: F401  (an unidentified client, as run alone)
 
 REPO = GC.ROOT
 COSMIC = Path(r"C:\GIT\MapleStoryCosmicV83\Cosmic")

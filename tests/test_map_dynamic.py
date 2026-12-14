@@ -13,6 +13,7 @@ from msbot import geometry_catalog as GC
 from msbot import maplib
 from tests.test_map_display import MG, HHG1, MG_TITLE, REPO, Clock, WithMG, frame, result
 from tests.test_modern_ui import HAVE
+from tests.client_isolation import setUpModule, tearDownModule  # noqa: F401  (an unidentified client, as run alone)
 
 HHG1_TITLE = cv2.imread(str(REPO / "titles/cosmic/104040000.png"))
 

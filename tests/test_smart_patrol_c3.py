@@ -81,6 +81,7 @@ from msbot.smart_patrol import map_data  # noqa: E402
 from msbot.smart_patrol import policy as P  # noqa: E402
 from msbot.smart_patrol.controller import Controller, Episode, Intent, SmartPatrolConfig  # noqa: E402
 from msbot.smart_patrol.executor import ExecConfig, Executor, SessionLimits, SmartPatrolSession  # noqa: E402
+from tests.client_isolation import setUpModule, tearDownModule  # noqa: F401,E402  (an unidentified client, as run alone)
 from msbot.smart_patrol.localize import Loc  # noqa: E402
 from msbot.smart_patrol.world import State as WState, World  # noqa: E402
 

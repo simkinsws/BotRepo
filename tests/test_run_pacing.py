@@ -348,7 +348,7 @@ class TestScaleLearningAtTheRunRate(unittest.TestCase):
         from tests.test_calibration_checks import _frame
         eng = E.PerceptionEngine(S.profile())
         w = E.VisionWorker(FakeSource(0), eng, max_fps=30.0)
-        eng._minimap = lambda img, now: {"marker": (10.0, 10.0)}       # a marker, so only the switch decides
+        eng._minimap = lambda img, now, cfg=None: {"marker": (10.0, 10.0)}       # a marker, so only the switch decides
         fed = []
         eng.scale_meter.feed = lambda *a: fed.append(a[1] is not None)
         w.set_paced(RUN_FPS); eng.process(_frame(S.scene(), CaptureStatus.OK, "t"))

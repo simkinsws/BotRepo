@@ -58,6 +58,7 @@ from msbot.smart_patrol import skill as SKILL  # noqa: E402
 from msbot.smart_patrol.controller import Controller, Intent, SmartPatrolConfig  # noqa: E402
 from msbot.smart_patrol.executor import ExecConfig, SessionLimits, SmartPatrolSession  # noqa: E402
 from msbot.smart_patrol.policy import permit, snapshot  # noqa: E402
+from tests.client_isolation import setUpModule, tearDownModule  # noqa: F401,E402  (an unidentified client, as run alone)
 
 # 0.1.6: the tests marked INERT_PIN pin the inert state (the live constants False, no app authorization naming skill /
 # mp_potions / jump_attack, their texts). Skipped while the live constants are on: the combat test builds and, since
