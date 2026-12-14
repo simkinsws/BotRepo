@@ -410,33 +410,71 @@ def _row(r):
     return row
 
 
-def view(path, open_id=None, limit=PAGE, offset=0, raw=None):
+def _started(r):
+    """The epoch time (s) of record `r`'s started_at, or None when it has none or it cannot be read."""
+    v = r.get("started_at")
+    if not isinstance(v, str):
+        return None
+    try:
+        return datetime.fromisoformat(v).timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def _maps(records):
+    """The maps of `records` for a map filter: [{id, name, count}], most runs first; a run without a map id is not
+    listed; the name is the newest run's that has one (None: the catalog had none)."""
+    by = {}
+    for r in records:
+        mid = r.get("map_id")
+        if not isinstance(mid, str) or not mid:
+            continue
+        m = by.setdefault(mid, {"id": mid, "name": None, "count": 0})
+        m["count"] += 1
+        if isinstance(r.get("map_name"), str) and r["map_name"]:
+            m["name"] = _text(r["map_name"])
+    return sorted(by.values(), key=lambda m: (-m["count"], m["name"] or m["id"]))
+
+
+def view(path, open_id=None, limit=PAGE, offset=0, raw=None, since=None, map_id=None, statuses=None):
     """READ-ONLY view of the history file at `path` for a history list (msbot.ui.dashboard_commands dash.history):
-    {schema, readable, count, offset, limit, more, corrupt_lines, sessions, totals}. sessions: the runs newest first,
-    `offset` runs skipped, at most `limit` (1..PAGE_MAX); every "running" run but `open_id` (the run this process is
-    recording) shown as INTERRUPTED (load()). count: the runs in the file; more: older runs beyond this page;
-    corrupt_lines: the lines skipped (read()); totals: totals() of EVERY run in the file. readable False: the file could
-    not be read (logged; nothing in the view - never an error text with a path). A missing file is an empty history.
-    Never writes, never raises (a failure is an unreadable view), JSON-safe. raw: read_raw()'s result to use instead of
-    reading `path` - then no file is opened (pure: dash.history parses it off the UI thread)."""
+    {schema, readable, count, count_all, offset, limit, more, corrupt_lines, sessions, totals, maps, status_counts}.
+    Filters (None: not filtered): since - runs that started at or after this epoch time (s; a run whose start cannot be
+    read is left out); map_id - that map's runs; statuses - runs with one of these statuses (as shown: an unfinished run
+    of an earlier process is "interrupted"). sessions: the filtered runs newest first, `offset` skipped, at most `limit`
+    (1..PAGE_MAX); every "running" run but `open_id` (the run this process is recording) shown as INTERRUPTED (load()).
+    count: the filtered runs; count_all: every run in the file; more: older filtered runs beyond this page; totals:
+    totals() of the filtered runs; maps: _maps() of EVERY run (the map filter's choices); status_counts: {status: n} of
+    the runs within the date and map filters (the status filter ignored: its choices); corrupt_lines: the lines skipped
+    (read()). readable False: the file could not be read (logged; nothing in the view - never an error text with a
+    path). A missing file is an empty history. Never writes, never raises (a failure is an unreadable view), JSON-safe.
+    raw: read_raw()'s result to use instead of reading `path` - then no file is opened (pure: dash.history parses it
+    off the UI thread)."""
     limit = max(1, min(PAGE_MAX, int(limit)))
     offset = max(0, min(OFFSET_MAX, int(offset)))
-    out = {"schema": VIEW_SCHEMA, "readable": True, "count": 0, "offset": offset, "limit": limit, "more": False,
-           "corrupt_lines": 0, "sessions": [], "totals": totals([])}
+    out = {"schema": VIEW_SCHEMA, "readable": True, "count": 0, "count_all": 0, "offset": offset, "limit": limit,
+           "more": False, "corrupt_lines": 0, "sessions": [], "totals": totals([]), "maps": [], "status_counts": {}}
     try:
         records, info = load(path, open_id, raw)
         if info["error"] is not None:
             log.warning("session history: the history could not be read: %s", info["error"])
             out["readable"] = False
             return out
-        newest = records[::-1]
-        out.update(count=len(records), more=len(newest) > offset + limit, corrupt_lines=int(info["corrupt"]),
-                   sessions=[_row(r) for r in newest[offset:offset + limit]], totals=totals(records))
+        scoped = [r for r in records
+                  if (since is None or ((t := _started(r)) is not None and t >= since))
+                  and (map_id is None or r.get("map_id") == map_id)]
+        chosen = scoped if statuses is None else [r for r in scoped if r.get("status") in statuses]
+        newest = chosen[::-1]
+        out.update(count=len(chosen), count_all=len(records), more=len(newest) > offset + limit,
+                   corrupt_lines=int(info["corrupt"]), sessions=[_row(r) for r in newest[offset:offset + limit]],
+                   totals=totals(chosen), maps=_maps(records),
+                   status_counts=dict(Counter(str(r.get("status")) for r in scoped)))
         json.dumps(out, allow_nan=False)            # JSON-safe, or the unreadable view below
         return out
     except Exception:
         log.exception("session history: the history view failed")
-        return {**out, "readable": False, "count": 0, "more": False, "sessions": [], "totals": totals([])}
+        return {**out, "readable": False, "count": 0, "count_all": 0, "more": False, "sessions": [],
+                "totals": totals([]), "maps": [], "status_counts": {}}
 
 
 # ---------------------------------------------------------------------------------------------- writing
@@ -545,9 +583,9 @@ class SessionHistory:
     def totals(self):
         return totals(self.load()[0])
 
-    def view(self, limit=PAGE, offset=0):
+    def view(self, limit=PAGE, offset=0, **filters):
         """view() of this file, the run being recorded shown as running."""
-        return view(self.path, self.open_id, limit, offset)
+        return view(self.path, self.open_id, limit, offset, **filters)
 
     # ------------------------------------------------------------------ internals (under the lock)
     def _new(self, now, wall, mode, map_id, log_mode, run_folder, name):

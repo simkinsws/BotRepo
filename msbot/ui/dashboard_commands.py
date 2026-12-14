@@ -72,8 +72,8 @@ Commands:
   Review M-3: the report is asked WITH game input (sp_readiness(check_input=True): the Start chain's own pre-checks,
   read only), so where Smart Patrol cannot send game input the line is "Not ready to start: Game input — Not available
   in this version: ..." (no Setup step) and each switched-on capability reads "On - not available in this version".
-- dash.history {} / {"limit": n, "offset": k, "request": r} (0.1.7, non-visual read path of the future history
-  screen): the session history list, ASYNCHRONOUS - the reply {"request": r} at once, then on channel "history"
+- dash.history {} / {"limit": n, "offset": k, "request": r, "since": t, "map_id": m, "statuses": [s]} (0.1.7, the
+  Session History screen; the filters are applied here, so they hold across pages): the session history list, ASYNCHRONOUS - the reply {"request": r} at once, then on channel "history"
   {schema, request: r, view}: msbot.session_history.view() of the open map's data folder - the runs newest first (a
   page), the totals of every run, the corrupt lines skipped; the run this Dashboard records reads "running", any other
   unfinished run "interrupted". The bytes are read on the UI thread (~1 ms), the parse (~40-80 ms for a full history,
@@ -663,16 +663,12 @@ class Dashboard:
         parse runs in a background thread on those bytes only; the timer sends its result. One parse at a time: a newer
         request waiting replaces an older one. READ-ONLY: no sync, no write; a controller without a store has no
         history (an empty view); a parse that fails or is given up sends an unreadable view."""
-        if not isinstance(a, dict) or set(a) - {"limit", "offset", "request"} \
-                or any(not isinstance(v, int) or isinstance(v, bool) for v in a.values()) \
-                or not 1 <= a.get("limit", SH.PAGE) <= SH.PAGE_MAX or not 0 <= a.get("offset", 0) <= SH.OFFSET_MAX \
-                or not 0 <= a.get("request", 0) <= REQUEST_MAX:
-            raise Rejected(f'expected {{}} or {{"limit": 1-{SH.PAGE_MAX}, "offset": 0 or more, "request": 0 or more}}')
+        filters = _history_args(a)
         c = self.ctx.controller
         if c is None:
             raise Rejected("open a map first")
         request = a.get("request", 0)
-        self._hist_next = _HistoryJob(c, request, a.get("limit", SH.PAGE), a.get("offset", 0))
+        self._hist_next = _HistoryJob(c, request, a.get("limit", SH.PAGE), a.get("offset", 0), filters)
         self._hist_begin_job()
         return json.dumps({"request": request})
 
@@ -711,19 +707,47 @@ class Dashboard:
             job.finish(_empty_history(job.limit, job.offset, readable=False))
 
 
+HISTORY_ARGS = {"limit", "offset", "request", "since", "map_id", "statuses"}
+MAP_ID_MAX = 40                         # a map filter's id: a catalog id is 9 digits
+
+
+def _history_args(a):
+    """dash.history's arguments checked (Rejected, nothing done, for anything else) -> its filters for view()."""
+    def bad():
+        return Rejected(f'expected {{}} or any of {{"limit": 1-{SH.PAGE_MAX}, "offset": 0 or more, "request": 0 or more, '
+                        f'"since": epoch seconds, "map_id": a map id, "statuses": [statuses]}} (null: no filter)')
+    if not isinstance(a, dict) or set(a) - HISTORY_ARGS:
+        raise bad()
+    for k, lo, hi in (("limit", 1, SH.PAGE_MAX), ("offset", 0, SH.OFFSET_MAX), ("request", 0, REQUEST_MAX)):
+        v = a.get(k, lo)
+        if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
+            raise bad()
+    since, map_id, statuses = a.get("since"), a.get("map_id"), a.get("statuses")
+    if since is not None and (not isinstance(since, (int, float)) or isinstance(since, bool) or not math.isfinite(since)
+                              or not 0 <= since <= 1e11):
+        raise bad()
+    if map_id is not None and (not isinstance(map_id, str) or not 0 < len(map_id) <= MAP_ID_MAX):
+        raise bad()
+    if statuses is not None and (not isinstance(statuses, list) or len(statuses) > len(SH.STATUSES)
+                                 or any(x not in SH.STATUSES for x in statuses)):
+        raise bad()
+    return {"since": since, "map_id": map_id, "statuses": None if statuses is None else tuple(statuses)}
+
+
 class _HistoryJob:
     """One dash.history request. run() (a background thread) parses bytes read on the UI thread; it opens no file. The
     bytes are dropped once parsed; view and done are read by the UI thread after done is set."""
 
-    def __init__(self, controller, request, limit, offset):
+    def __init__(self, controller, request, limit, offset, filters=None):
         self.controller, self.request, self.limit, self.offset = controller, request, limit, offset
+        self.filters = dict(filters or {})
         self.raw = self.open_id = self.view = None
         self.t0 = 0.0
         self.done = threading.Event()
 
     def run(self):
         try:
-            self.view = SH.view(None, self.open_id, self.limit, self.offset, raw=self.raw)   # never raises
+            self.view = SH.view(None, self.open_id, self.limit, self.offset, raw=self.raw, **self.filters)   # never raises
         except Exception:                                   # defensive: the timer then sends an unreadable view
             log.exception("dashboard: the session history view failed")
         finally:
@@ -737,8 +761,8 @@ class _HistoryJob:
 
 def _empty_history(limit, offset, readable=True):
     """A dash.history view with no runs (readable: no store, so no history is written; not readable: a failed read)."""
-    return {"schema": SH.VIEW_SCHEMA, "readable": readable, "count": 0, "offset": offset, "limit": limit,
-            "more": False, "corrupt_lines": 0, "sessions": [], "totals": SH.totals([])}
+    return {"schema": SH.VIEW_SCHEMA, "readable": readable, "count": 0, "count_all": 0, "offset": offset, "limit": limit,
+            "more": False, "corrupt_lines": 0, "sessions": [], "totals": SH.totals([]), "maps": [], "status_counts": {}}
 
 
 def _thread(fn):

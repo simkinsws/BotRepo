@@ -139,6 +139,42 @@ class TestView(Base):
         with mock.patch.object(SH, "load", side_effect=RuntimeError("bug")), self.assertLogs("msbot.session_history"):
             self.assertEqual(SH.view(self.path)["readable"], False)           # never raises
 
+    def test_filters_hold_across_pages_with_their_choices(self):
+        """Screen filters (0.1.7): since / map / statuses filter the runs, the count, the page and the totals; maps
+        (every run) and status_counts (date + map, the status filter ignored) are the filters' choices."""
+        h = self.hist()
+        for i in range(1, 7):                                                # runs at T0 + 100 i, two maps
+            h.begin(now=1000.0 * i, wall=T0 + 100 * i, mode="smart_patrol", map_id="100040000" if i % 2 else "104040001",
+                    name="Map A" if i % 2 else "Map B")
+            h.end("session time limit 60 s" if i != 4 else "stopped by user (STOP FARM)",
+                  dash(exact=10 * i, lo=10 * i, hi=10 * i, per_hour=600.0, ph=(600.0, 600.0), levels=0),
+                  run(), now=1000.0 * i + 60, wall=T0 + 100 * i + 60)
+        h.begin(now=9000.0, wall=T0 + 900, mode="smart_patrol", map_id=None)  # no map id: never in the map list
+        v = SH.view(self.path)
+        self.assertEqual((v["count"], v["count_all"]), (7, 7))
+        self.assertEqual(v["maps"], [{"id": "100040000", "name": "Map A", "count": 3},
+                                     {"id": "104040001", "name": "Map B", "count": 3}])
+        b = SH.view(self.path, map_id="104040001")
+        self.assertEqual([s["started_at"] for s in b["sessions"]], [SH.iso(T0 + 100 * i)[0] for i in (6, 4, 2)])
+        self.assertEqual((b["count"], b["count_all"], b["totals"]["sessions"], b["totals"]["exp_gained"]), (3, 7, 3, 120))
+        self.assertEqual(b["status_counts"], {SH.COMPLETED: 2, SH.STOPPED_BY_USER: 1})
+        self.assertEqual(b["maps"], v["maps"])                               # the choices: every run
+        s = SH.view(self.path, map_id="104040001", statuses=(SH.STOPPED_BY_USER,))
+        self.assertEqual((s["count"], s["sessions"][0]["status"]), (1, SH.STOPPED_BY_USER))
+        self.assertEqual(s["status_counts"], b["status_counts"])            # the status filter ignored for its chips
+        late = SH.view(self.path, since=T0 + 450)
+        self.assertEqual(late["count"], 3)                                   # runs 5, 6 and the unfinished one
+        self.assertEqual(late["status_counts"], {SH.COMPLETED: 2, SH.INTERRUPTED: 1})
+        paged = SH.view(self.path, since=T0 + 150, limit=2, offset=2)
+        self.assertEqual(([x["started_at"] for x in paged["sessions"]], paged["more"], paged["count"]),
+                         ([SH.iso(T0 + 500)[0], SH.iso(T0 + 400)[0]], True, 6))   # 900, 600 skipped
+        self.assertEqual(SH.view(self.path, statuses=())["count"], 0)       # an empty status list: nothing
+        bad = dict(SH.read(self.path)[0][0], started_at="not a time", id="x-bad-start")
+        with open(self.path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(bad) + "\n")
+        self.assertEqual(SH.view(self.path, since=0)["count"], 7)            # a start that cannot be read: left out
+        self.assertEqual(SH.view(self.path)["count"], 8)
+
     def test_a_read_never_writes(self):
         h = self.hist()
         ended(h, 1)
@@ -282,9 +318,14 @@ class TestCommand(CommandRig):
         v = self.call({"limit": 2, "offset": 1, "request": 41})
         self.assertEqual(([s["map_name"] for s in v["sessions"]], v["more"]), (["Map 2", "Map 1"], False))
         self.assertEqual(self.call({})["count"], 3)                  # {}: request 0
+        f = self.call({"map_id": "100040000", "statuses": [SH.COMPLETED], "since": 0, "request": 5})
+        self.assertEqual((f["count"], f["count_all"]), (3, 3))
+        self.assertEqual(self.call({"map_id": "999999999", "since": None, "statuses": None})["count"], 0)
         for bad in ([], {"limit": 0}, {"limit": SH.PAGE_MAX + 1}, {"limit": True}, {"limit": 2.0}, {"offset": -1},
                     {"offset": "1"}, {"page": 1}, {"request": -1}, {"request": DC.REQUEST_MAX + 1},
-                    {"request": "1"}, None):
+                    {"request": "1"}, {"since": -1}, {"since": True}, {"since": "0"}, {"since": float("inf")},
+                    {"map_id": ""}, {"map_id": 100040000}, {"map_id": "x" * 41}, {"statuses": "completed"},
+                    {"statuses": ["finished"]}, {"statuses": [1]}, None):
             with self.subTest(bad=bad), self.assertRaises(Rejected):
                 self.h["dash.history"](bad)
         self.ctx.controller = None
