@@ -72,14 +72,20 @@ Commands:
   Review M-3: the report is asked WITH game input (sp_readiness(check_input=True): the Start chain's own pre-checks,
   read only), so where Smart Patrol cannot send game input the line is "Not ready to start: Game input — Not available
   in this version: ..." (no Setup step) and each switched-on capability reads "On - not available in this version".
-- dash.history {} / {"limit": n, "offset": k} (0.1.7, non-visual read path of the future history screen): the session
-  history list in the REPLY only, JSON msbot.session_history.view() of the open map's data folder - the runs newest
-  first (a page), the totals of every run, the corrupt lines skipped; the run this Dashboard records reads "running",
-  any other unfinished run "interrupted". Read-only: nothing synced, pushed or written."""
+- dash.history {} / {"limit": n, "offset": k, "request": r} (0.1.7, non-visual read path of the future history
+  screen): the session history list, ASYNCHRONOUS - the reply {"request": r} at once, then on channel "history"
+  {schema, request: r, view}: msbot.session_history.view() of the open map's data folder - the runs newest first (a
+  page), the totals of every run, the corrupt lines skipped; the run this Dashboard records reads "running", any other
+  unfinished run "interrupted". The bytes are read on the UI thread (~1 ms), the parse (~40-80 ms for a full history,
+  measured 2026-12-14) runs in a background thread. Read-only: nothing synced or written.
+Channel "history_changed" {schema, seq}: the history file changed (a run's start, progress or end line, written by this
+timer), at most once per HISTORY_PUSH_S, so an open history view asks again. Sent by the timer only: never on a run's
+stop path or the input path (a run's end is seen by this timer after the run stopped)."""
 import json
 import logging
 import math
 import os
+import threading
 import time
 
 from .. import session_history as SH
@@ -91,6 +97,11 @@ log = logging.getLogger("msbot.ui.dashboard_commands")
 
 CHANNEL = "dash"
 RESOURCES = "resources"
+HISTORY = "history"                    # a dash.history result: {schema, request, view} (session_history.view())
+HISTORY_CHANGED = "history_changed"    # the history file changed (a run began, progressed or ended): {schema, seq}
+HISTORY_PUSH_S = 1.0                   # at most one "history_changed" per second
+HISTORY_JOB_MAX_S = 10.0               # a history parse not done by then is given up (an unreadable view is sent)
+REQUEST_MAX = 2**31 - 1                # dash.history's "request": the page's own number, echoed
 SCHEMA = 1
 INPUT_MODE = "smart_patrol"   # msbot.smart_patrol.app_run.INPUT_MODE (not imported: that module is heavy; a test pins it)
 FEED_MS = 250          # the timer period: frames fed at about 4 Hz (the provider reads the status bar at most ~3 Hz and
@@ -305,17 +316,25 @@ def _attacks(loop):
 class Dashboard:
     """The open map's session statistics (one per shell; the handlers are its bound methods)."""
 
-    def __init__(self, ctx, ticker=None, clock=time.monotonic, factory=None, wall=time.time, sampler=None, history=None):
+    def __init__(self, ctx, ticker=None, clock=time.monotonic, factory=None, wall=time.time, sampler=None, history=None,
+                 start=None):
         """ticker(callback): an object with start(ms) / stop() calling callback (default: a Qt timer on the UI thread).
         clock: the host's monotonic clock (the frames' obs.t are time.monotonic()). factory(vitals) -> DashboardStats.
         wall: the wall clock (s) of the push's time stamp (G9) and of the session history. sampler: the System Resources
         sampler (default: msbot.ui.app_resources.ResourceSampler, off until dash.resources switches it on). history: a
         msbot.session_history.SessionHistory for every run (tests); None: the history of the controller's data folder
-        (store.root), resolved when a run starts."""
+        (store.root), resolved when a run starts. start(fn): fn in a background thread (dash.history's parse; default:
+        a daemon thread)."""
         self.ctx, self.clock, self.wall = ctx, clock, wall
         self._history_given = history
         self.history = None            # the session history of the run followed (None: none written)
         self._hist_logged = False
+        self.start = start or _thread
+        self._hist_job = None          # the dash.history parse running (a _HistoryJob), at most one
+        self._hist_next = None         # the latest request waiting for it (an older waiting one is replaced)
+        self._hist_dirty = False       # the history file changed since the last "history_changed"
+        self._hist_seq = 0             # "history_changed" pushes sent
+        self._hist_sent = None         # clock time of the last one
         self.resources = sampler if sampler is not None else ResourceSampler()
         self._res_v = None             # the sampler version last looked at
         self._res_sent = None          # the "resources" message last sent (pushed only when it changes)
@@ -336,6 +355,7 @@ class Dashboard:
         self.resources.stop()
         if self.ticker is not None:
             self.ticker.stop(); self.ticker = None
+        self._hist_job = self._hist_next = None           # a parse still running is ignored
         if self.stats is not None and self.farming:
             now = self.clock()
             self.stats.stop(now)
@@ -362,6 +382,27 @@ class Dashboard:
             self._push_resources()
         except Exception:
             self._failed("dashboard statistics tick failed")
+        self._hist_tick()
+
+    def _hist_tick(self):
+        """The history view's part of the timer: a finished dash.history parse is sent ("history") and the next waiting
+        request started; a history change is announced ("history_changed", at most once per HISTORY_PUSH_S). Never
+        raises (logged once)."""
+        try:
+            now = self.clock()
+            job = self._hist_job
+            if job is not None and (job.done.is_set() or now - job.t0 > HISTORY_JOB_MAX_S):
+                self._hist_job = None
+                if job.controller is self.ctx.controller:       # a map change drops it (the page asks again)
+                    view = job.view if job.done.is_set() and job.view is not None else _empty_history(
+                        job.limit, job.offset, readable=False)
+                    self.ctx.push(HISTORY, {"schema": SCHEMA, "request": job.request, "view": view})
+                self._hist_begin_job()
+            if self._hist_dirty and (self._hist_sent is None or now - self._hist_sent >= HISTORY_PUSH_S):
+                self._hist_dirty, self._hist_sent, self._hist_seq = False, now, self._hist_seq + 1
+                self.ctx.push(HISTORY_CHANGED, {"schema": SCHEMA, "seq": self._hist_seq})
+        except Exception:
+            self._hist_failed("the history view's push")
 
     def _push_resources(self):
         """The resource sampler's cached reading, sent when it changed (the UI thread never samples). Off: one
@@ -437,6 +478,7 @@ class Dashboard:
                     log_mode=(("detailed" if detailed else "standard")
                               if mode == INPUT_MODE and isinstance(detailed, bool) else None),
                     run_folder=log_dir if isinstance(log_dir, (str, os.PathLike)) else None)
+            self._hist_dirty = True                 # an open history view refreshes (the timer announces it)
         except Exception:
             self._hist_failed("the run's start")
 
@@ -447,6 +489,7 @@ class Dashboard:
             return
         try:
             h.progress(self._hist_figures(now), _run_status(self._loop), now=now, wall=self.wall())
+            self._hist_dirty = True
         except Exception:
             self._hist_failed("the run's progress")
 
@@ -477,6 +520,7 @@ class Dashboard:
             elif closing:
                 reason, status = SH.APP_CLOSED, SH.APP_CLOSED_STATUS       # owner H-1: its own status
             h.end(reason, self._hist_figures(now), snap, now=now, wall=self.wall(), status=status)
+            self._hist_dirty = not closing          # closing: the map / app goes, no view to refresh
         except Exception:
             self._hist_failed("the run's end")
 
@@ -609,41 +653,96 @@ class Dashboard:
             return NOT_CHECKED
 
     def dash_history(self, a):
-        """The session history list (0.1.7), in the REPLY only: JSON msbot.session_history.view() of the open map's data
-        folder (store.root: the file the runs are recorded in; lab and normal folders stay separate, H-4), the run this
-        Dashboard records shown as running, every other unfinished run as interrupted. {} or {"limit": 1..PAGE_MAX,
-        "offset": >= 0}, else Rejected. READ-ONLY: no sync, no push, no write (the run's start / end are recorded by
-        the timer only); a controller without a store has no history (an empty view); never raises past the checks."""
-        if not isinstance(a, dict) or set(a) - {"limit", "offset"} \
+        """The session history list (0.1.7). ASYNCHRONOUS (a full history takes about 40-80 ms to parse, measured: never
+        on the UI thread): the reply is {"request": n} at once, the view follows on the channel "history" as {schema,
+        request, view} - msbot.session_history.view() of the open map's data folder (store.root: the file the runs are
+        recorded in; lab and normal folders stay separate, H-4), the run this Dashboard records shown as running, every
+        other unfinished run as interrupted. Arguments: {} or any of {"limit": 1..PAGE_MAX, "offset": >= 0, "request":
+        the page's own number, echoed}, else Rejected. The file's bytes are read on the UI thread when the parse starts
+        (about 1 ms; the only file access, so never concurrent with the writer, which runs on the UI thread too); the
+        parse runs in a background thread on those bytes only; the timer sends its result. One parse at a time: a newer
+        request waiting replaces an older one. READ-ONLY: no sync, no write; a controller without a store has no
+        history (an empty view); a parse that fails or is given up sends an unreadable view."""
+        if not isinstance(a, dict) or set(a) - {"limit", "offset", "request"} \
                 or any(not isinstance(v, int) or isinstance(v, bool) for v in a.values()) \
-                or not 1 <= a.get("limit", SH.PAGE) <= SH.PAGE_MAX or not 0 <= a.get("offset", 0) <= SH.OFFSET_MAX:
-            raise Rejected(f'expected {{}} or {{"limit": 1-{SH.PAGE_MAX}, "offset": 0 or more}}')
+                or not 1 <= a.get("limit", SH.PAGE) <= SH.PAGE_MAX or not 0 <= a.get("offset", 0) <= SH.OFFSET_MAX \
+                or not 0 <= a.get("request", 0) <= REQUEST_MAX:
+            raise Rejected(f'expected {{}} or {{"limit": 1-{SH.PAGE_MAX}, "offset": 0 or more, "request": 0 or more}}')
         c = self.ctx.controller
         if c is None:
             raise Rejected("open a map first")
-        limit, offset = a.get("limit", SH.PAGE), a.get("offset", 0)
+        request = a.get("request", 0)
+        self._hist_next = _HistoryJob(c, request, a.get("limit", SH.PAGE), a.get("offset", 0))
+        self._hist_begin_job()
+        return json.dumps({"request": request})
+
+    def _hist_source(self, c):
+        """(history file, the id of the run being recorded in it) of controller `c`; (None, None): no store."""
+        h = self._history_given
+        if h is not None:
+            return h.path, h.open_id
+        root = getattr(getattr(c, "store", None), "root", None)
+        if root is None:
+            return None, None
+        path = SH.path_for(root)
+        h = self.history
+        return path, (h.open_id if h is not None and h.path == path else None)
+
+    def _hist_begin_job(self):
+        """UI thread: the waiting request's parse starts when none runs - its source resolved and its bytes read here,
+        the parse in a background thread. Never raises: a failure is an unreadable view (sent by the timer)."""
+        job = self._hist_next
+        if job is None or self._hist_job is not None:
+            return
+        self._hist_next = None
+        if job.controller is not self.ctx.controller:
+            return                                          # the map changed: the page asks again
+        job.t0 = self.clock()
+        self._hist_job = job
         try:
-            h = self._history_given
-            if h is None:
-                root = getattr(getattr(c, "store", None), "root", None)
-                path = None if root is None else SH.path_for(root)
-                h = self.history if self.history is not None and self.history.path == path else None
-            else:
-                path = h.path
-            out = (_empty_history(limit, offset) if path is None
-                   else SH.view(path, None if h is None else h.open_id, limit, offset))
-            return json.dumps(out, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+            path, job.open_id = self._hist_source(job.controller)
+            if path is None:
+                job.finish(_empty_history(job.limit, job.offset))
+                return
+            job.raw = SH.read_raw(path)
+            self.start(job.run)
         except Exception:
+            self._hist_failed("the history view's read")
+            job.finish(_empty_history(job.limit, job.offset, readable=False))
+
+
+class _HistoryJob:
+    """One dash.history request. run() (a background thread) parses bytes read on the UI thread; it opens no file. The
+    bytes are dropped once parsed; view and done are read by the UI thread after done is set."""
+
+    def __init__(self, controller, request, limit, offset):
+        self.controller, self.request, self.limit, self.offset = controller, request, limit, offset
+        self.raw = self.open_id = self.view = None
+        self.t0 = 0.0
+        self.done = threading.Event()
+
+    def run(self):
+        try:
+            self.view = SH.view(None, self.open_id, self.limit, self.offset, raw=self.raw)   # never raises
+        except Exception:                                   # defensive: the timer then sends an unreadable view
             log.exception("dashboard: the session history view failed")
-            out = _empty_history(limit, offset)
-            out["readable"] = False
-            return json.dumps(out, ensure_ascii=True, separators=(",", ":"))
+        finally:
+            self.raw = None
+            self.done.set()
+
+    def finish(self, view):
+        self.view, self.raw = view, None
+        self.done.set()
 
 
-def _empty_history(limit, offset):
-    """dash.history's view with no runs (no store: no history is written)."""
-    return {"schema": SH.VIEW_SCHEMA, "readable": True, "count": 0, "offset": offset, "limit": limit, "more": False,
-            "corrupt_lines": 0, "sessions": [], "totals": SH.totals([])}
+def _empty_history(limit, offset, readable=True):
+    """A dash.history view with no runs (readable: no store, so no history is written; not readable: a failed read)."""
+    return {"schema": SH.VIEW_SCHEMA, "readable": readable, "count": 0, "offset": offset, "limit": limit,
+            "more": False, "corrupt_lines": 0, "sessions": [], "totals": SH.totals([])}
+
+
+def _thread(fn):
+    threading.Thread(target=fn, name="dash-history", daemon=True).start()
 
 
 def _qt_ticker(callback):
@@ -656,8 +755,9 @@ def _qt_ticker(callback):
 COMMANDS = ("state", "reset", "readiness", "resources", "history")
 
 
-def handlers(ctx, ticker=None, clock=time.monotonic, factory=None, wall=time.time, sampler=None, history=None):
+def handlers(ctx, ticker=None, clock=time.monotonic, factory=None, wall=time.time, sampler=None, history=None,
+             start=None):
     """The dash.* commands for CommandBridge.extend (one Dashboard per shell; handler.__self__ is the Dashboard). The
     Dashboard's timer starts here."""
-    d = Dashboard(ctx, ticker, clock, factory, wall, sampler, history)
+    d = Dashboard(ctx, ticker, clock, factory, wall, sampler, history, start)
     return {f"dash.{n}": getattr(d, f"dash_{n}") for n in COMMANDS}

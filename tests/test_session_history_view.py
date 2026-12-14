@@ -19,7 +19,10 @@ from msbot import session_history as SH                                       # 
 from msbot.ui import dashboard_commands as DC                                 # noqa: E402
 from msbot.ui.command_bridge import CommandBridge, Rejected                   # noqa: E402
 from tests.test_session_history import T0, Base, dash, run                   # noqa: E402
-from tests.test_session_history_hook import DashRig                          # noqa: E402
+from msbot import dashboard_stats as ds                                       # noqa: E402
+from tests.test_dashboard_commands import FakeTicker                         # noqa: E402
+from tests.test_dashboard_stats import FakeReader                            # noqa: E402
+from tests.test_session_history_hook import DashRig, RunLoop                 # noqa: E402
 
 ROW = set(SH.VIEW_TEXT) | set(SH.VIEW_NUM) | {"stats", "unknown"}
 
@@ -152,37 +155,101 @@ class TestView(Base):
         self.assertEqual(sorted(os.listdir(self.tmp.name)), names)              # no temporary or new file
 
 
-class TestCommand(DashRig):
-    def call(self, a=None):
-        return json.loads(self.h["dash.history"]({} if a is None else a))
+class CommandRig(DashRig):
+    """The Dashboard with a manual background runner: start(fn) only queues fn; parse_jobs() runs the queued parses (as the
+    thread would), tick() runs the timer."""
 
-    def test_registered_with_the_bridge_and_read_only(self):
+    def setUp(self):
+        super().setUp()
+        self.started = []
+        self.h = DC.handlers(self.ctx, ticker=FakeTicker, clock=self.clock,
+                             factory=lambda v: ds.DashboardStats(vitals=v, reader=FakeReader()),
+                             wall=lambda: T0 + self.clock.t, start=self.started.append)
+        self.d = self.h["dash.state"].__self__
+        self.request = 0
+
+    def parse_jobs(self):
+        jobs, self.started[:] = list(self.started), []
+        for fn in jobs:
+            fn()
+
+    def ask(self, a=None):
+        """dash.history: its reply (the request number echoed at once)."""
+        self.request += 1
+        a = {"request": self.request} if a is None else a
+        self.assertEqual(json.loads(self.h["dash.history"](a)), {"request": a.get("request", 0)})
+        return a.get("request", 0)
+
+    def pushed(self, channel):
+        return [p for ch, p in self.ctx.pushes if ch == channel]
+
+    def call(self, a=None):
+        """dash.history, its parse, one timer tick: the view sent for that request."""
+        r = self.ask(a)
+        self.parse_jobs()
+        self.tick()
+        got = [p for p in self.pushed(DC.HISTORY) if p["request"] == r]
+        self.assertTrue(got)
+        self.assertEqual(got[-1]["schema"], 1)
+        json.dumps(got[-1], allow_nan=False)                          # as the shell sends it
+        return got[-1]["view"]
+
+
+class TestCommand(CommandRig):
+    def test_registered_with_the_bridge(self):
         self.assertIs(self.h["dash.history"].__self__, self.d)
         bridge = CommandBridge(None, None, reply=lambda d: None)
         self.assertIn("dash.history", bridge.extend("dash", self.h))
         self.assertIn("dash.history", bridge.HANDLERS)
 
+    def test_the_reply_comes_at_once_and_the_parse_off_the_ui_thread(self):
+        ended(SH.SessionHistory(self.path, version="9.9.9"), 1)
+        r = self.ask()
+        self.assertEqual(len(self.started), 1)                       # the parse handed to the background runner
+        self.tick()
+        self.assertEqual(self.pushed(DC.HISTORY), [])                # not parsed yet: nothing sent
+        with mock.patch.object(SH, "open", create=True, side_effect=AssertionError("file opened off the UI thread")), \
+                mock.patch.object(SH, "read_raw", side_effect=AssertionError("file read off the UI thread")):
+            self.parse_jobs()                                               # the parse opens no file: bytes read before
+        self.tick()
+        (got,) = self.pushed(DC.HISTORY)
+        self.assertEqual((got["request"], got["view"]["count"]), (r, 1))
+        self.tick()
+        self.assertEqual(len(self.pushed(DC.HISTORY)), 1)            # sent once
+
+    def test_a_real_background_thread(self):
+        h = DC.handlers(self.ctx, ticker=FakeTicker, clock=self.clock,
+                        factory=lambda v: ds.DashboardStats(vitals=v, reader=FakeReader()))
+        d = h["dash.state"].__self__
+        ended(SH.SessionHistory(self.path, version="9.9.9"), 1)
+        h["dash.history"]({"request": 7})
+        self.assertTrue(d._hist_job.done.wait(5))
+        d.tick()
+        got, = [p for ch, p in self.ctx.pushes if ch == DC.HISTORY]
+        self.assertEqual((got["request"], got["view"]["sessions"][0]["map_name"]), (7, "Map 1"))
+
     def test_the_followed_run_reads_running_then_its_end(self):
-        self.assertEqual(self.call()["sessions"], [])                         # no file yet: empty, not an error
-        self.assertFalse(self.path.exists())                                  # ... and nothing created
+        self.assertEqual(self.call()["sessions"], [])                # no file yet: empty, not an error
+        self.assertFalse(self.path.exists())                         # ... and nothing created
         self.loop.running = True
         self.tick()
         before = self.path.read_bytes()
         v = self.call()
         self.assertEqual((v["count"], v["sessions"][0]["status"]), (1, SH.RUNNING))
-        self.assertEqual(self.path.read_bytes(), before)                     # the command wrote nothing
+        self.assertEqual(self.path.read_bytes(), before)            # the command wrote nothing
         self.loop.running, self.loop.reason = False, "stopped by user (STOP FARM)"
         self.tick()
         s = self.call()["sessions"][0]
         self.assertEqual((s["status"], s["end_reason"]), (SH.STOPPED_BY_USER, "stopped by user (STOP FARM)"))
 
-    def test_the_command_neither_syncs_pushes_nor_writes(self):
-        self.loop.running = True                                             # a run the timer has NOT seen yet
-        pushes = list(self.ctx.pushes)
-        self.assertEqual(self.call()["sessions"], [])
-        self.assertFalse(self.path.exists())                                 # no start written by the read
-        self.assertEqual(self.ctx.pushes, pushes)                            # nothing pushed
+    def test_the_command_neither_syncs_nor_writes(self):
+        self.loop.running = True                                     # a run the timer has NOT seen yet
+        self.ask()
+        self.assertFalse(self.path.exists())                         # no start written by the request
         self.assertIsNone(self.d.history)
+        self.assertEqual(self.ctx.pushes, [])                        # the reply only
+        self.parse_jobs()
+        self.assertFalse(self.path.exists())
         self.assertEqual(self.c.touched, [])
 
     def test_an_unfinished_run_of_another_process_reads_interrupted(self):
@@ -207,24 +274,119 @@ class TestCommand(DashRig):
         self.c.store = None
         v = self.call()
         self.assertEqual((v["readable"], v["count"], v["sessions"]), (True, 0, []))
+        self.assertEqual(self.started, [])                           # nothing to parse
 
     def test_arguments_and_phase(self):
         for i in range(1, 4):
             ended(SH.SessionHistory(self.path, version="9.9.9"), i)
-        v = self.call({"limit": 2, "offset": 1})
+        v = self.call({"limit": 2, "offset": 1, "request": 41})
         self.assertEqual(([s["map_name"] for s in v["sessions"]], v["more"]), (["Map 2", "Map 1"], False))
+        self.assertEqual(self.call({})["count"], 3)                  # {}: request 0
         for bad in ([], {"limit": 0}, {"limit": SH.PAGE_MAX + 1}, {"limit": True}, {"limit": 2.0}, {"offset": -1},
-                    {"offset": "1"}, {"page": 1}, None):
+                    {"offset": "1"}, {"page": 1}, {"request": -1}, {"request": DC.REQUEST_MAX + 1},
+                    {"request": "1"}, None):
             with self.subTest(bad=bad), self.assertRaises(Rejected):
                 self.h["dash.history"](bad)
         self.ctx.controller = None
         with self.assertRaises(Rejected):
-            self.call()
+            self.h["dash.history"]({"request": 1})
+        self.assertEqual(self.started, [])
 
-    def test_never_raises_past_its_checks(self):
-        with mock.patch.object(SH, "view", side_effect=RuntimeError("bug")), self.assertLogs("msbot.ui.dashboard_commands"):
-            v = self.call()
-        self.assertEqual((v["readable"], v["sessions"]), (False, []))
+    def test_one_parse_at_a_time_a_newer_waiting_request_replaces_an_older_one(self):
+        ended(SH.SessionHistory(self.path, version="9.9.9"), 1)
+        first, second, third = self.ask(), self.ask(), self.ask()
+        self.assertEqual(len(self.started), 1)                       # only the first parses
+        self.parse_jobs()
+        self.tick()                                                  # the first sent, the third started
+        self.assertEqual([p["request"] for p in self.pushed(DC.HISTORY)], [first])
+        self.parse_jobs()
+        self.tick()
+        self.assertEqual([p["request"] for p in self.pushed(DC.HISTORY)], [first, third])
+        self.assertNotIn(second, [p["request"] for p in self.pushed(DC.HISTORY)])
+
+    def test_a_parse_that_fails_or_never_ends_sends_an_unreadable_view(self):
+        r = self.ask()
+        with mock.patch.object(SH, "view", side_effect=RuntimeError("bug")), \
+                self.assertLogs("msbot.ui.dashboard_commands"):
+            self.parse_jobs()
+        self.tick()
+        got, = self.pushed(DC.HISTORY)
+        self.assertEqual((got["request"], got["view"]["readable"], got["view"]["sessions"]), (r, False, []))
+        r2 = self.ask()                                              # never run: given up after HISTORY_JOB_MAX_S
+        self.tick()
+        self.assertEqual(len(self.pushed(DC.HISTORY)), 1)
+        self.clock.t += DC.HISTORY_JOB_MAX_S + 1
+        self.tick()
+        late = self.pushed(DC.HISTORY)[-1]
+        self.assertEqual((late["request"], late["view"]["readable"]), (r2, False))
+        self.assertEqual(len(self.started), 1)
+        self.ask()                                                   # the next request starts at once
+        self.assertEqual(len(self.started), 2)
+
+    def test_a_map_change_drops_the_parse(self):
+        self.ask()
+        self.ctx.controller = None
+        self.parse_jobs()
+        self.tick()
+        self.assertEqual(self.pushed(DC.HISTORY), [])
+
+
+class TestChanged(CommandRig):
+    """history_changed: a run's start, progress and end lines are announced by the timer, at most once per second."""
+
+    def test_start_progress_and_end_are_announced(self):
+        self.tick()
+        self.assertEqual(self.pushed(DC.HISTORY_CHANGED), [])        # nothing written: nothing announced
+        self.loop.running = True
+        self.tick()                                                  # the start line, announced in the same tick
+        self.assertEqual(self.pushed(DC.HISTORY_CHANGED), [{"schema": 1, "seq": 1}])
+        for _ in range(int(DC.LOG_S / 0.25) + 1):                    # the progress line, once a minute
+            self.tick()
+        self.assertEqual([p["seq"] for p in self.pushed(DC.HISTORY_CHANGED)], [1, 2])
+        self.loop.running, self.loop.reason = False, "session time limit 60 s"
+        self.tick()                                                  # the end line, 0.25 s after the progress one
+        self.assertEqual(len(self.pushed(DC.HISTORY_CHANGED)), 2)    # ... held back (at most once per second)
+        self.tick(1.0)
+        self.assertEqual([p["seq"] for p in self.pushed(DC.HISTORY_CHANGED)], [1, 2, 3])
+        for _ in range(10):
+            self.tick()
+        self.assertEqual(len(self.pushed(DC.HISTORY_CHANGED)), 3)    # no change: no announcement
+
+    def test_at_most_once_per_second(self):
+        self.loop.running = True
+        self.tick()                                                  # start: announced
+        self.loop.running, self.loop.reason = False, "restarted"
+        self.c.farm.loop = self.loop = new = RunLoop(running=True)
+        self.tick(0.25)                                              # end + a new start 0.25 s later: held back
+        self.assertEqual(len(self.pushed(DC.HISTORY_CHANGED)), 1)
+        self.tick(0.5)
+        self.assertEqual(len(self.pushed(DC.HISTORY_CHANGED)), 1)
+        self.tick(0.25)                                              # 1 s after the first: one for both
+        self.assertEqual(len(self.pushed(DC.HISTORY_CHANGED)), 2)
+        self.assertTrue(new.running)
+
+    def test_never_on_the_stop_path(self):
+        """The map or the app closing during a run ends its record (APP_CLOSED) in map_closed / close, which run
+        before the host stops the farm: nothing is pushed there, and nothing is announced for the closing map."""
+        self.loop.running = True
+        self.tick()
+        n = len(self.ctx.pushes)
+        self.d.map_closed()
+        self.assertEqual(len(self.ctx.pushes), n)                    # map_closed pushes nothing
+        self.assertEqual(SH.load(self.path)[0][0]["status"], SH.APP_CLOSED_STATUS)
+        self.ctx.controller = None
+        self.tick(2.0)
+        self.assertEqual(len(self.pushed(DC.HISTORY_CHANGED)), 1)    # only the start's
+        self.d.close()
+        self.assertEqual(len(self.pushed(DC.HISTORY_CHANGED)), 1)
+
+    def test_a_push_that_fails_never_breaks_the_timer(self):
+        self.loop.running = True
+        self.ctx.fail = True
+        with self.assertLogs("msbot.ui.dashboard_commands"):
+            self.tick()
+        self.ctx.fail = False
+        self.assertEqual(self.d.history.open_id is not None, True)   # the run is still recorded
 
 
 if __name__ == "__main__":

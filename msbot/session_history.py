@@ -272,7 +272,15 @@ def read(path):
     """(records, info) of the history file at `path`. records: the LAST line of each id, in the order the ids first
     appeared (oldest run first), every field kept. info: {"lines", "corrupt", "bytes", "error"}: non-empty lines seen,
     lines skipped (not JSON, not an object with a string id, cut off), the file's size, and the read error (None: read).
-    A missing file is an empty history. Reads at most READ_MAX bytes (the tail; its first, cut line is skipped)."""
+    A missing file is an empty history. Reads at most READ_MAX bytes (the tail; its first, cut line is skipped).
+    = parse(read_raw(path)): the file I/O and the parsing are separate so that a history view can read the bytes on the
+    UI thread (about 1 ms) and parse them elsewhere (dash.history), never opening the file off the UI thread."""
+    return parse(read_raw(path))
+
+
+def read_raw(path):
+    """The file part of read(): (raw bytes or None, info, cut). None: a missing file (info unchanged) or a read error
+    (info["error"]). cut: the file was over READ_MAX (raw is its tail). The bytes are not kept anywhere else."""
     info = {"lines": 0, "corrupt": 0, "bytes": 0, "error": None}
     try:
         with open(path, "rb") as f:
@@ -280,13 +288,22 @@ def read(path):
             size = info["bytes"] = f.tell()
             cut = size > READ_MAX
             f.seek(size - READ_MAX if cut else 0)
-            raw = f.read()
+            return f.read(), info, cut
     except FileNotFoundError:
-        return [], info
+        return None, info, False
     except OSError as e:
         info["error"] = f"{type(e).__name__}: {e}"
+        return None, info, False
+
+
+def parse(raw):
+    """The parsing part of read(): (records, info) of read_raw()'s result `raw`. Pure (no file access): safe in any
+    thread on bytes read elsewhere."""
+    data, info, cut = raw
+    info = dict(info)
+    if data is None:
         return [], info
-    lines = raw.split(b"\n")
+    lines = data.split(b"\n")
     if cut:
         lines, info["corrupt"] = lines[1:], 1
     by_id = {}
@@ -306,10 +323,10 @@ def read(path):
     return list(by_id.values()), info
 
 
-def load(path, open_id=None):
+def load(path, open_id=None, raw=None):
     """(records, info) as read(), with every "running" record but `open_id` (the run this process is recording) shown as
-    INTERRUPTED. Oldest run first."""
-    records, info = read(path)
+    INTERRUPTED. Oldest run first. raw: read_raw()'s result to parse instead of reading `path` (path is then unused)."""
+    records, info = read(path) if raw is None else parse(raw)
     return [interrupted(r) if r.get("status") == RUNNING and r.get("id") != open_id else r for r in records], info
 
 
@@ -393,20 +410,21 @@ def _row(r):
     return row
 
 
-def view(path, open_id=None, limit=PAGE, offset=0):
+def view(path, open_id=None, limit=PAGE, offset=0, raw=None):
     """READ-ONLY view of the history file at `path` for a history list (msbot.ui.dashboard_commands dash.history):
     {schema, readable, count, offset, limit, more, corrupt_lines, sessions, totals}. sessions: the runs newest first,
     `offset` runs skipped, at most `limit` (1..PAGE_MAX); every "running" run but `open_id` (the run this process is
     recording) shown as INTERRUPTED (load()). count: the runs in the file; more: older runs beyond this page;
     corrupt_lines: the lines skipped (read()); totals: totals() of EVERY run in the file. readable False: the file could
     not be read (logged; nothing in the view - never an error text with a path). A missing file is an empty history.
-    Never writes, never raises (a failure is an unreadable view), JSON-safe."""
+    Never writes, never raises (a failure is an unreadable view), JSON-safe. raw: read_raw()'s result to use instead of
+    reading `path` - then no file is opened (pure: dash.history parses it off the UI thread)."""
     limit = max(1, min(PAGE_MAX, int(limit)))
     offset = max(0, min(OFFSET_MAX, int(offset)))
     out = {"schema": VIEW_SCHEMA, "readable": True, "count": 0, "offset": offset, "limit": limit, "more": False,
            "corrupt_lines": 0, "sessions": [], "totals": totals([])}
     try:
-        records, info = load(path, open_id)
+        records, info = load(path, open_id, raw)
         if info["error"] is not None:
             log.warning("session history: the history could not be read: %s", info["error"])
             out["readable"] = False
