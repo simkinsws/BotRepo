@@ -63,7 +63,10 @@ ART_MARGIN_OK = 0.15
 # Cosmic and an unidentified client (client None) keep the rule above exactly; nothing else changes (search, tracking,
 # votes, carry-over). PROVISIONAL: measured on 2 Classic maps, 3 recordings, one character and one client build only.
 # To be re-validated on more diverse Classic recordings before it is relied on. Generic, no map values.
-CLASSIC_ART_MARGIN_OK = 0.06
+# 0.068 (owner, 2026-12-14; was 0.06): the middle of the measured gap. The highest wrong-map margin with
+# floor_on_edge >= FLOOR_OK was 0.0574; the lowest right-map margin was 0.0785. The stored scores give the same
+# right-map confirmations at 0.068 as at 0.06, and a higher limit can only remove confirmations.
+CLASSIC_ART_MARGIN_OK = 0.068
 CLASSIC_RULE_CLIENTS = ("classic",)
 
 

@@ -51,7 +51,7 @@ class TestRule(unittest.TestCase):
 
     def test_constants_are_the_approved_provisional_values(self):
         self.assertEqual((L.CLASSIC_ART_MARGIN_OK, L.CLASSIC_RULE_CLIENTS, L.ART_MARGIN_OK, L.FLOOR_OK),
-                         (0.06, ("classic",), 0.15, 0.80))
+                         (0.068, ("classic",), 0.15, 0.80))
 
     def test_cosmic_and_unidentified_are_todays_rule(self):
         for client in (None, "cosmic"):
@@ -64,7 +64,9 @@ class TestRule(unittest.TestCase):
     def test_classic_needs_both_criteria(self):
         (dx, dy, conf), calls = self.peak("classic", 0.6, 0.85)                      # margin 0.1 + floors 0.85
         self.assertEqual((dx, dy, conf, calls), (0, 0, L.FLOOR_OK, [(0, 0)]))
-        self.assertEqual(self.peak("classic", 0.56, 0.80)[0][2], L.FLOOR_OK)        # both exactly at their limits
+        self.assertEqual(self.peak("classic", 0.569, 0.80)[0][2], L.FLOOR_OK)       # margin 0.069, floors at the limit
+        for below in (0.567, 0.56):                                                  # margin 0.067 / the former 0.06
+            self.assertLess(self.peak("classic", below, 0.95)[0][2], L.FLOOR_OK)
         conf = self.peak("classic", 0.6, 0.79)[0][2]                                 # margin only
         self.assertEqual(conf, round(L.FLOOR_OK * 0.1 / L.ART_MARGIN_OK, 6))
         (_, _, conf), calls = self.peak("classic", 0.55, 0.99)                       # floors only (margin 0.05)
