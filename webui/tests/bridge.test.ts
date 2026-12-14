@@ -140,6 +140,12 @@ test("contract: 0.1.3 catalog chooser rows keep their facts, note and summary", 
   assert.equal(b.note, null); assert.equal(b.summary, null);
 });
 
+test("contract: 0.1.7 the chooser opened without a game picture (no_game) only when explicitly true", () => {
+  assert.equal(normalizeApp({ phase: "choose_map", maps: [], no_game: true, note: "No game detected on screen." })!.no_game, true);
+  for (const v of [undefined, null, false, 1, "true"])
+    assert.equal(normalizeApp({ phase: "choose_map", maps: [], no_game: v })!.no_game, false, String(v));
+});
+
 test("contract and toasts: notify", () => {
   assert.deepEqual(normalizeNotify({ level: "bogus", title: "T", text: "x" }), { level: "info", title: "T", text: "x" });
   assert.equal(normalizeNotify({ level: "info" }), null);

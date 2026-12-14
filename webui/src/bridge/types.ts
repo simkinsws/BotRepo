@@ -58,6 +58,7 @@ export interface AppInfo {
   current_map: string | null;                       // a map id (an object with an id is accepted too, see appCurrentMap)
   note: string | null;                              // why the chooser opened (the start-up check), or null
   summary: string | null;                           // 0.1.3: the catalog chooser's summary line, or null
+  no_game: boolean;                                 // 0.1.7: the chooser opened without a game picture (note = why)
 }
 
 export type PromptKind = "info" | "warning" | "error" | "confirm" | "choice" | "text";

@@ -186,10 +186,11 @@ class TestM1AutomaticIdentityInRelease(Base):
             self.assertEqual(s.window.map_id, mid); self.assertEqual(s.window.farm.smart_patrol_map(), (mid, None))
             self.assertEqual(self.chooser_notes(), [], mid)
 
-    def test_without_a_game_picture_the_chooser_opens_as_before(self):
+    def test_without_a_game_picture_the_chooser_opens_with_the_no_game_notice(self):
+        from msbot.ui.shell.session import NO_GAME
         s = self.session([], size=None)
         self.assertTrue(s.start())
-        self.assertEqual(self.chooser_notes(), [None])                              # no picture: no note, as before
+        self.assertEqual(self.chooser_notes(), [NO_GAME])       # CHANGED in 0.1.7 (owner): tests/test_start_chooser_017
 
 
 # ---------------------------------------------------------------------------------------------------------- M-2
@@ -267,7 +268,8 @@ class TestM2CatalogChooser(Base):
         self.assertIn("windowed 800x600", self.prompts[-1][3])                      # no window: the Cosmic size
 
     def test_a_pack_chooser_switches_to_the_catalog_once_a_picture_identifies_cosmic(self):
-        s = self.session([], size=None)                                             # no game at start: pack chooser
+        other = (1024, 768)                        # a picture of a client not identified: pack chooser (0.1.7: with
+        s = self.session([game(size=other)], size=other)   # NO picture it is the catalog, tests/test_start_chooser_017)
         rows = s.chooser_rows()
         self.assertTrue(all("kind" not in r for r in rows)); self.assertIsNone(s.chooser_summary())
         frames = [game(img("hhg2_a")), game(img("hhg2_b"))]

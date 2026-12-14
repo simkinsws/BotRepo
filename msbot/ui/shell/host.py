@@ -522,12 +522,14 @@ def _classes():
         def app_state(self):
             chooser = self.phase == "choose_map"
             fn = getattr(self.session, "chooser_summary", None) if chooser else None
+            ng = getattr(self.session, "chooser_no_game", None) if chooser else None
             return {"phase": self.phase, "title": self.title, "version": self.version, "lab": self.lab,
                     "release": release.is_release(), "maps": list(self.rows) if chooser else [],
                     "current_map": self.current,
                     "note": self.note if chooser else
                     (self.gate.note() if self.phase == "account" else None),
-                    "summary": fn() if callable(fn) else None}     # 0.1.3: the catalog chooser's summary line
+                    "summary": fn() if callable(fn) else None,     # 0.1.3: the catalog chooser's summary line
+                    "no_game": bool(ng()) if callable(ng) else False}   # 0.1.7: opened without a game picture
 
         def push_app(self):
             self.push("app", self.app_state())

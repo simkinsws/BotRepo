@@ -3,7 +3,9 @@
    - Setups (Classic, the lab): cards with the map's picture, region, a Draft badge and the map the game shows now.
    - 0.1.3 catalog (a Cosmic client): a searchable list of the geometry catalog's maps (name, street, id), each with its
      four facts in words - map geometry, automatic recognition, monster data, lab validation - and "My map is not
-     listed". A map chosen by hand is always shown as not verified. */
+     listed". A map chosen by hand is always shown as not verified.
+   - 0.1.7: rows built without a game picture (app.no_game; the catalog for a Cosmic client, else the setups): the note
+     says so (its banner), and the "not recognised right now" line is not shown. */
 import { useEffect, useMemo, useState } from "react";
 import { Check, Info, LogOut, MapPin, Minus, Play, Search, Swords } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -114,7 +116,7 @@ export function MapChooser({ app }: { app: AppInfo }) {
               {catalog ? " - recognised from its minimap title." : "."}</span>
             {sel !== detected.id && <Button size="sm" onClick={() => setSel(detected.id)}>Select it</Button>}
           </div>
-        ) : (
+        ) : !app.no_game && (
           <div className="text-[12.5px] text-faint">{catalog
             ? "The map the game shows is not recognised automatically right now (is the minimap open with its title visible?). Search for it below and choose it by hand."
             : "The map the game shows is not recognised right now (is the minimap open?). Choose it from the list."}</div>
