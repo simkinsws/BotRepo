@@ -70,8 +70,10 @@ Commands:
   above, the Setup step of the first blocker (the Start refusal's step) and each capability's readiness row. A failed
   check replies the plain NOT_CHECKED line, as before.
   Review M-3: the report is asked WITH game input (sp_readiness(check_input=True): the Start chain's own pre-checks,
-  read only), so where Smart Patrol cannot send game input the line is "Not ready to start: Game input — Not available
-  in this version: ..." (no Setup step) and each switched-on capability reads "On - not available in this version".
+  read only), so where Smart Patrol cannot send game input the line is "Not ready to start: Game input — <reason>"
+  (no Setup step): "Not available in this version: ..." where it is not available in this build (each switched-on
+  capability then reads "On - not available in this version"); otherwise the refusal's own text - the account's
+  (V2-E, e.g. an expired trial) or the game window's - and the capabilities read "On - NOT READY: <it>".
 - dash.history {} / {"limit": n, "offset": k, "request": r, "since": t, "map_id": m, "statuses": [s]} (0.1.7, the
   Session History screen; the filters are applied here, so they hold across pages): the session history list, ASYNCHRONOUS - the reply {"request": r} at once, then on channel "history"
   {schema, request: r, view}: msbot.session_history.view() of the open map's data folder - the runs newest first (a
