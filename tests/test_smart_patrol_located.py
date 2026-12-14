@@ -470,9 +470,17 @@ class TestRecordedStops(unittest.TestCase):
         return replay_session(d, on, hide_from)
 
     def test_switch_off_replays_the_live_decisions(self):
-        for d in (STOP_A, STOP_B):
+        """stop B: its last 40 rows. Stop A: its rows from the occlusion on (13.12 s, as in the stop A test below).
+        Stop A's descent just before that was recorded with the 2026-12-03 code; two later intended changes decide it
+        differently: M1b (da5bb12, the down press only from rest) and v016 N-a (488bcdc, a retry press only from
+        another marker cell). Open loop, the recorded character keeps its own presses, so those rows cannot match the
+        recording any more. That the switch changes nothing before the occlusion is checked replay against replay in
+        test_stop_a_climb_is_suspended_never_verified."""
+        for d, since in ((STOP_A, 13.12), (STOP_B, None)):
             out = self.replay(d, False)
-            self.assertEqual([r["sent"] for r, _ in out[-40:]], [x["sent"] for _, x in out[-40:]], d.name)
+            win = out[-40:] if since is None else [(r, x) for r, x in out if r["t"] >= since]
+            self.assertGreaterEqual(len(win), 20, d.name)
+            self.assertEqual([r["sent"] for r, _ in win], [x["sent"] for _, x in win], d.name)
 
     def check_on(self, d, first_missing):
         live = self.replay(d, False); on = self.replay(d, True)
