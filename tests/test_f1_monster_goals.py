@@ -114,8 +114,11 @@ class TestSwitch(unittest.TestCase):
             self.assertIsNone(c.goal, rec)
 
     def test_the_session_row_names_the_goal(self):
-        g = CombatGame("105050000", 2, contact_dmg=8.0, **CombatGame.MEASURED)
-        recs = run_vitals("105050000", 2, 120, game=g, cfg=COMBAT, exec_cfg=ExecConfig(allow_attack=True))[4]
+        # The fixture is a mock run in which a goal starts. Seed 2 was one until M1b (da5bb12, rope alignment from
+        # rest) changed that run's timeline: its patrol then reaches no idle stretch with sightings elsewhere in 120 s
+        # (none in 240 s either), while seeds 1, 3 and 4 still start monster goals. Seed 4 starts its first at ~61 s.
+        g = CombatGame("105050000", 4, contact_dmg=8.0, **CombatGame.MEASURED)
+        recs = run_vitals("105050000", 4, 120, game=g, cfg=COMBAT, exec_cfg=ExecConfig(allow_attack=True))[4]
         started = [r for r in recs if "monster goal" in (r.get("reason") or "")]
         self.assertTrue(started)                                           # the mock run where a goal starts
         self.assertTrue(any(r.get("goal") is not None for r in recs))
