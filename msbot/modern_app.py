@@ -17,8 +17,10 @@ import os
 import sys
 import threading
 
+from .branding import PRODUCT_NAME
+
 LEGACY_ENV = "MSBOT_LEGACY_QT_UI"            # development only: "1" runs the former QFluentWidgets window
-TITLE = "MS Farm Bot"
+TITLE = PRODUCT_NAME                         # display only (msbot.branding)
 
 
 def legacy_requested(env=None):
@@ -60,7 +62,7 @@ def _prepare_session(store):
     from .capture import WindowSource
     from .ui import prompts
     if not single_instance.acquire():
-        prompts.native_message(TITLE, "MS Farm Bot is already running.\n\nOnly one bot may run at a time.")
+        prompts.native_message(TITLE, f"{PRODUCT_NAME} is already running.\n\nOnly one bot may run at a time.")
         return None
     _process_diagnostics(store)                   # after the lock: a refused second start writes nothing
     release.migrate_user_data()                  # release, first start: copy the user's set-up (development: nothing)
@@ -110,7 +112,7 @@ def startup_client(catalog):
 
 def missing_build_text(folder, release_build):
     if release_build:
-        return "The MS Farm Bot interface is missing from this installation.\n\nReinstall MS Farm Bot."
+        return f"The {PRODUCT_NAME} interface is missing from this installation.\n\nReinstall {PRODUCT_NAME}."
     return (f"The React interface was not found in {folder}.\n\nBuild it with `npm run build` in webui/ "
             f"(development), or set {LEGACY_ENV}=1 for the former developer window.")
 

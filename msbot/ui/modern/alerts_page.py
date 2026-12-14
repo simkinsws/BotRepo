@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout
 
+from ...branding import PRODUCT_NAME
 from . import theme as T
 from .components import Card, Collapsible, FlowButtons, Notice, button, icon_label, label, q
 from .pages import FieldRow, Page
@@ -100,7 +101,7 @@ class AlertsPage(Page):
         push = self.c.farm.push
 
         def run():
-            self._result = push(t, "MS Farm Bot test", "Test alert - phone alerts work.", priority="default", wait=True)
+            self._result = push(t, f"{PRODUCT_NAME} test", "Test alert - phone alerts work.", priority="default", wait=True)
         threading.Thread(target=run, daemon=True, name="test-push").start()
         self._poll.start(150)
         return True

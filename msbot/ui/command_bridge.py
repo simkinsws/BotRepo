@@ -56,6 +56,8 @@ import time
 from collections import deque
 from pathlib import Path
 
+from ..branding import PRODUCT_NAME
+
 log = logging.getLogger("msbot.ui.commands")
 
 PREFIX = "MSBOT_CMD "
@@ -380,7 +382,7 @@ class CommandBridge:
 
         def run():
             try:
-                ok, detail = push(t, "MS Farm Bot test", "Test alert - phone alerts work.", priority="default", wait=True)
+                ok, detail = push(t, f"{PRODUCT_NAME} test", "Test alert - phone alerts work.", priority="default", wait=True)
             except Exception as e:                                   # network trouble never reaches the bot
                 ok, detail = False, type(e).__name__
             w._alert_test = {"state": "ok" if ok else "failed", "detail": "" if ok else str(detail)[:120],

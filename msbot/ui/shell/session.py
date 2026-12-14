@@ -28,6 +28,7 @@ as above. With a game picture nothing changes."""
 import logging
 
 from ... import maplib
+from ...branding import PRODUCT_NAME
 from .. import prompts as P
 from ...maps_app import MapSession
 
@@ -226,7 +227,7 @@ class ShellSession(MapSession):
             return False
         names = [m["id"] for m in self.monsters(pack) if m["checked"]]
         if not names:
-            P.info("MS Farm Bot", "Tick at least one monster to hunt.")
+            P.info(PRODUCT_NAME, "Tick at least one monster to hunt.")
             return False
         self._opening = True
         try:
@@ -234,7 +235,7 @@ class ShellSession(MapSession):
             if frame is not None:
                 shown = maplib.recognised(frame, self.packs)
                 if shown is not None and shown.id != pack.id:
-                    if not P.confirm("MS Farm Bot", f"The game shows {shown.name}, but you chose {pack.name}.\n\n"
+                    if not P.confirm(PRODUCT_NAME, f"The game shows {shown.name}, but you chose {pack.name}.\n\n"
                                      f"Open the bot with {pack.name} anyway?"):
                         return False
             if self.window is not None or self.shell.phase != "choose_map":
@@ -252,7 +253,7 @@ class ShellSession(MapSession):
     @staticmethod
     def _character_notice(profile):
         if "character_left" not in profile.templates:
-            P.info("MS Farm Bot", "Your character is not set up yet.\n\nCalibrate your character (both facings), then "
+            P.info(PRODUCT_NAME, "Your character is not set up yet.\n\nCalibrate your character (both facings), then "
                    "save. This is needed once; other maps reuse it.")
 
     def _open_catalog(self, row_id):
@@ -281,7 +282,7 @@ class ShellSession(MapSession):
                 shown, _ = self.catalog_seen(TC.CONFIRMATIONS)
                 if shown is not None and shown != row_id:
                     other = self.catalog.label(shown) if shown in self.catalog.maps else shown
-                    if not P.confirm("MS Farm Bot", f"The game shows {other}, but you chose {identity[2]}.\n\n"
+                    if not P.confirm(PRODUCT_NAME, f"The game shows {other}, but you chose {identity[2]}.\n\n"
                                      f"Open the bot with {identity[2]} anyway? Smart Patrol does not start while the "
                                      "game shows another map."):
                         return False
@@ -317,7 +318,7 @@ class ShellSession(MapSession):
                 name, current = NOT_LISTED, maplib.UNKNOWN_MAP_ID
                 text = "Map: not listed - chosen by hand"
             self._last_catalog = current
-        title = ("[COSMIC LAB] " if maplib.lab_mode() else "") + f"MS Farm Bot - {name}"
+        title = ("[COSMIC LAB] " if maplib.lab_mode() else "") + f"{PRODUCT_NAME} - {name}"
         w.setWindowTitle(title)
         self.window = w
         self.apply_identity(w)

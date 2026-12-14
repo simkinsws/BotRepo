@@ -21,6 +21,7 @@ from ..overlay import draw_observation
 from .calibration import CalibrationDialog
 from .farm_panel import FarmPanel
 from .. import release
+from ..branding import PRODUCT_NAME
 from . import prompts as P
 from ..settings_model import NO_KEY_MODES, SMART_PATROL_MODES, SettingsModel
 from .settings_binding import bind
@@ -340,7 +341,7 @@ class MainWindow(QMainWindow):
         if not release.is_release():
             return False
         log.warning("%s: a developer dialog - refused in the release build", title)
-        P.info(title, "This window belongs to the developer interface. Use the screens of MS Farm Bot instead.", self)
+        P.info(title, f"This window belongs to the developer interface. Use the screens of {PRODUCT_NAME} instead.", self)
         return True
 
     def choose_file(self):

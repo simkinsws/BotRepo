@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QGridLayout, 
 
 from .. import character_keys as CK
 from .. import client as game_client
+from ..branding import PRODUCT_NAME
 from .. import notify
 from .. import run_notices as RN
 from ..perception.verification import THRESHOLD as LD_THRESHOLD, find_lie_detector
@@ -366,7 +367,7 @@ class FarmPanel(QGroupBox):
         if not t:
             self.warn("Set a channel name first (press New)."); return
         token = self.delivery.begin(RN.TEST)
-        ok, detail = self.push(t, "MS Farm Bot test", "Test alert - phone alerts work.", priority="default", wait=True)
+        ok, detail = self.push(t, f"{PRODUCT_NAME} test", "Test alert - phone alerts work.", priority="default", wait=True)
         self.delivery.done(token, ok, detail)
         (P.info if ok else P.warning)(
             "Phone alerts", "Test sent: ntfy.sh accepted it. Check that your phone shows it." if ok

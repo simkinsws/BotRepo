@@ -365,7 +365,7 @@ class TestShellSession(unittest.TestCase):
     def test_opening_needs_a_ticked_monster(self):
         self.s.set_ticks("m1", [])
         self.assertFalse(self.s.open_choice("m1"))
-        self.assertEqual(self.prompts, [("info", "MS Farm Bot", "Tick at least one monster to hunt.")])
+        self.assertEqual(self.prompts, [("info", "VORQETIX", "Tick at least one monster to hunt.")])
         self.assertEqual(self.built, []); self.assertIsNone(self.s.window)
         self.assertFalse(self.s.open_choice("nope"))
 
@@ -373,8 +373,8 @@ class TestShellSession(unittest.TestCase):
         self.shown = self.packs[1]
         with mock.patch.object(P, "confirm", side_effect=lambda *a, **k: (self.prompts.append(("confirm",) + a), False)[1]):
             self.assertFalse(self.s.open_choice("m1"))
-        self.assertEqual(self.prompts[-1][1:], ("MS Farm Bot", "The game shows Map Two, but you chose Map One.\n\n"
-                                                                "Open the bot with Map One anyway?"))
+        self.assertEqual(self.prompts[-1][1:], ("VORQETIX", "The game shows Map Two, but you chose Map One.\n\n"
+                                                             "Open the bot with Map One anyway?"))
         self.assertNotIn("<", self.prompts[-1][2])                            # plain text, no HTML
         self.assertEqual(self.built, []); self.assertIsNone(self.s.window)
         self.assertFalse(self.s._opening)
@@ -387,7 +387,7 @@ class TestShellSession(unittest.TestCase):
         self.assertEqual(args[1].id, "m1"); self.assertEqual(kw["enabled"], {"Snail", "Blue Snail"})
         self.assertEqual(self.store.load_app()["active_profile"], "m1")
         _, w, text, current, title = self.shell.calls[-1]
-        self.assertEqual((text, current, title), ("Map: Map One (R)", "m1", "MS Farm Bot - Map One"))
+        self.assertEqual((text, current, title), ("Map: Map One (R)", "m1", "VORQETIX - Map One"))
         self.assertIs(w, self.s.window); self.assertFalse(w.shown)            # the controller is never shown
         self.assertEqual(w.title, title)
         self.assertEqual([p[0] for p in self.prompts], ["confirm"])           # character set up: no notice
@@ -400,7 +400,7 @@ class TestShellSession(unittest.TestCase):
         with mock.patch("msbot.maplib.lab_mode", return_value=True):
             self.assertTrue(self.s.open_choice("m2"))
         self.assertEqual(self.prompts[-1][0], "info"); self.assertIn("not set up yet", self.prompts[-1][2])
-        self.assertEqual(self.shell.calls[-1][4], "[COSMIC LAB] MS Farm Bot - Map Two (draft)")
+        self.assertEqual(self.shell.calls[-1][4], "[COSMIC LAB] VORQETIX - Map Two (draft)")
         self.assertTrue(self.shell.calls[-1][2].startswith("Map: Map Two (R)"))
 
     def test_find_my_map(self):
@@ -487,7 +487,7 @@ class TestShellWindow(unittest.TestCase):
         a = p["chooser_app"]
         self.assertEqual((a["phase"], a["current_map"], a["note"]), ("choose_map", "m2", "why it opened"))
         self.assertEqual([r["id"] for r in a["maps"]], ["m1", "m2"])
-        self.assertEqual(a["title"], "MS Farm Bot - choose your map")
+        self.assertEqual(a["title"], "VORQETIX - choose your map")
         r = p["chooser_replies"]
         self.assertEqual({k: v for k, v in r.items()}, {"1": [True], "2": [False], "3": [False], "4": [True],
                                                         "5": [False], "6": [False], "7": [False], "8": [True]})

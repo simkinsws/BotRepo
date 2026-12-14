@@ -75,7 +75,7 @@ class TestAfterUpdate(LauncherCase):
         rc, popen, msg = self.run_launcher([launcher.AFTER_UPDATE, "4242"], waited=False)
         self.assertEqual(rc, 3)
         popen.assert_not_called()
-        self.assertIn("start MS Farm Bot again", msg.call_args[0][0])
+        self.assertIn("start VORQETIX again", msg.call_args[0][0])
         self.assertEqual(L.read_state(root), L.InstallState("1.0.0"))
         self.assertFalse(self.data.exists())                                    # nothing counted or recorded
 
@@ -93,7 +93,7 @@ class TestAfterUpdate(LauncherCase):
                 self.assertEqual(rc, 2)
                 popen.assert_not_called()
                 self.assertEqual(self.events, [])                               # not even a wait
-                self.assertIn("start MS Farm Bot again", msg.call_args[0][0])
+                self.assertIn("start VORQETIX again", msg.call_args[0][0])
 
     def test_without_the_flag_nothing_waits(self):
         self.install()

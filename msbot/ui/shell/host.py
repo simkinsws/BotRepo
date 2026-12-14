@@ -62,13 +62,14 @@ from collections import deque
 from pathlib import Path
 
 from ... import release
+from ...branding import PRODUCT_NAME
 from .. import prompts as P
 
 log = logging.getLogger("msbot.ui.shell")
 
 ENV = "MSBOT_REACT_PREVIEW"          # development only: another React build folder (ignored in a release build)
 JS_HEAP_MB = 128                     # V8 old-space cap (measured 2026-11-27: ~10 MB retained, lazy GC up to ~550 MB)
-TITLE = "MS Farm Bot"
+TITLE = PRODUCT_NAME                 # the window title (display only: msbot.branding)
 TICK_MS = 250                        # the session tick (AppFacade.session_tick), as the Qt window's timer
 RESERVED = ("app", "prompt", "prompt_closed")      # the bridge's own channels: not for extensions
 # (module, any phase): the extension modules, loaded when present. any phase: its commands also work while the chooser
