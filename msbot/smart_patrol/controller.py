@@ -26,6 +26,7 @@ from dataclasses import dataclass, replace
 
 from ..farm.planner import Planner, State
 from ..observation import Status
+from . import area as AREA
 from . import geograph as GG
 from . import jumps as JM
 from . import policy as P
@@ -172,6 +173,12 @@ class SmartPatrolConfig:
                                       # platform EXPLORE_FAILS trips did not see is no exploration goal for
                                       # EXPLORE_OFF_S); the M5 progress goal picks the platform out of view longest
                                       # instead of the nearest. No new key, transition or guard
+    patrol_area: tuple = None         # Restricted Patrol Area (0.1.7, area.py; OFF = None = today's navigation): the
+                                      # saved rectangle (x0, y0, x1, y1) in catalog geometry px. Product mode only
+                                      # (never in strict validation or without recovery). Patrol, rope round, T1 / T2
+                                      # and goals target its platforms only; outside platforms are transit; outside, the
+                                      # way back comes first, and area.OUTSIDE_MAX_S outside ends the run with a
+                                      # functional stop (OD-1..OD-4). Start-up, recovery, legs and every stop unchanged
 
 
 @dataclass(frozen=True)
@@ -280,6 +287,12 @@ class Controller:
         # INV-77 (v016 N-c; CLIMBABLE_ENTRY_SIMPLIFICATION.md 3c): routes that are the ONLY link between groups of
         # platforms keep the plain cooldown (_hold); HHG II rope 3, the top group's one link, was held back 73 % of 12 min
         self.sole_links = self._sole_links()
+        # Restricted Patrol Area (area.py): None = OFF, every hook skipped. The transition sets above stay built from
+        # the WHOLE graph (outside platforms are transit); only the round's targets are the area's platforms
+        self.area = None
+        if cfg.patrol_area is not None and not cfg.validate_transitions and cfg.recovery:
+            self.area = AREA.AreaPolicy(self.world, cfg.patrol_area)
+            self.nav.targets = self.area.allowed_set
         self.planner = Planner(farm_cfg); self._ep_n = 0    # M2.3: the last episode id, per controller (a plain int)
         self.reset()
 
@@ -409,6 +422,8 @@ class Controller:
         self.jump_chain = False                            # arrived by a verified jump: a rope-less stepping stone is
                                                            # left at once (no scan - tiny pieces are where turns fall)
         self.n1_trip = False                               # N1 excursion in progress (the patrol may take N1's drops)
+        self._outside_t = None                             # patrol area (OD-4): first FARM tick outside it, since the
+        #                                                    last FARM tick inside (None: inside, or no area)
         self.snap, self._occ = P.snapshot(None), None      # M3.1: this tick's policy.Snapshot; its ORM (LOCATED)
         if self.jattack is not None:
             self.jattack.reset()                           # 0.1.6 C3: no plan, no pending landing
@@ -584,8 +599,14 @@ class Controller:
         """the speed-aware turn margin (D72: a walk glides on after release): max(edge_lookahead_px, speed x turn_stop_s)."""
         return max(self.farm_cfg.edge_lookahead_px, self.walk_speed * self.cfg.turn_stop_s)
 
-    def _planner_cfg(self, p, gx, off):
+    def _patrol_span(self, p, gx):
+        """the patrol span (the planner's turn points, the scan): _span, clipped to the patrol area on an allowed
+        platform (area.py; OFF: _span). Take-offs, drops, rope alignment and jump attacks keep the unclipped _span."""
         a, b = self._span(p, gx)
+        return (a, b) if self.area is None else self.area.span(p, a, b, self._turn_margin())
+
+    def _planner_cfg(self, p, gx, off):
+        a, b = self._patrol_span(p, gx)
         ya, yb = self.world.surface_y(p, a), self.world.surface_y(p, b)
         la = self._turn_margin()
         return replace(self.farm_cfg, left_bound=a + off[0], right_bound=b + off[0],
@@ -910,7 +931,7 @@ class Controller:
         if (not self.cfg.jump_up or self.cfg.validate_transitions or not self.cfg.recovery or not self.height_trusted
                 or p in self.rope_platforms or not self.jump_edges):
             return None
-        e = JM.escape(p, self.jump_edges, self.rope_platforms, frozenset(self.jump_blocked),
+        e = JM.escape(p, self.jump_edges, self._homes(), frozenset(self.jump_blocked),
                       feasible=lambda e: e.kind == "stand" or self._side_plan(e) is not None)
         if e is None or e.start != p:
             return None
@@ -960,15 +981,16 @@ class Controller:
         if (not drops or self.cfg.validate_transitions or not self.cfg.recovery or not self.height_trusted
                 or p not in drops or self.nav.has_unvisited(p)):
             return None
-        if p not in self.rope_platforms and JM.escape(p, self.jump_edges, self.rope_platforms,
+        if p not in self.rope_platforms and JM.escape(p, self.jump_edges, self._homes(),
                                                       frozenset(self.jump_blocked)) is not None:
             return None                                          # T1 leads home from here
         ok = lambda e: self._ekey(e) not in self.jump_blocked and (e.kind == "drop" or (              # noqa: E731
             self.walk_speed_steady <= JM.OFF_SPEED and (e.start, e.direction) not in self.edges))
         exits = self.exit_drops.get(p, ())                               # (never held back by the coverage round)
-        cand = [e for e in drops[p] if ok(e) and (e.to not in self.drop_seen or e in exits)]
-        if not cand:
-            if not any(ok(e) and e.to not in self.drop_seen for s in self.drop_seen for e in drops.get(s, ())):
+        cand = [e for e in drops[p] if ok(e) and (e.to not in self.drop_seen or e in exits) and self._target(e.to)]
+        if not cand:                                             # (patrol area: landings on its platforms only)
+            if not any(ok(e) and e.to not in self.drop_seen and self._target(e.to)
+                       for s in self.drop_seen for e in drops.get(s, ())):
                 self.drop_seen = {p}                             # nothing unseen is reachable by a drop: a new round,
             return None                                          # and the rope round goes first (no drop this time)
         length = lambda q: sum(b - a for a, b in self.world.spans[q])                                    # noqa: E731
@@ -1022,6 +1044,71 @@ class Controller:
     def _explore_on(self):
         """INV-80: exploration only where monster goals are on (its switch is OFF by default)."""
         return self.cfg.explore_unseen and self._goals_on()
+
+    # --- Restricted Patrol Area (area.py; OFF: self.area None - every hook below answers as without it) -------------
+    def _target(self, q):
+        """q may be a patrol target (a goal, a T2 landing): with a patrol area only its platforms (OD-2, OD-5)."""
+        return self.area is None or self.area.allowed(q)
+
+    def _homes(self):
+        """T1's escape targets: the platforms with an accessible rope leg - with a patrol area only its own (OD-7: a
+        rope-less platform of the area with no such escape is farmed, never left)."""
+        return self.rope_platforms if self.area is None else self.rope_platforms & self.area.allowed_set
+
+    def _area_step(self, p, loc, obs, now, fine):
+        """a FARM tick on confirmed platform p with a patrol area (OD-1..OD-4). Returns (intent or None, stray):
+          inside: (None, None) - patrol and goals as always (on the area's targets); a return route has arrived;
+          outside (OD-1): no farming and no new goal. The way back comes first, at once: the route of a goal in
+            progress (its target is the area's: transit, OD-2), else the nearest platform of the area - over the goal
+            transitions of sightings.edges (cool-downs and holds included) plus the dead-end exits, its first
+            transition checked as for goals; the leg starts NOW (no idle wait, no fight). No route: (None, stray text) -
+            _farm walks this platform without monsters, goals or patrol legs ("no known way back") and re-plans on the
+            next tick. A pending jump attack lands first (the same walk).
+          OUTSIDE_MAX_S (PROVISIONAL) after the first outside tick without an inside one: the functional stop (_latch,
+          the Step 1 class; the executor releases every key). Every safety stop runs before this and keeps priority."""
+        if self.area.allowed(p):
+            self._outside_t = None
+            if self.goal is not None and self.goal[2:] == ("return",):
+                self.goal = None; self.jump_chain = False        # back inside: farmed normally (as a goal's arrival)
+            return None, None
+        if self._outside_t is None:
+            self._outside_t = now
+        out_s = now - self._outside_t
+        if out_s >= AREA.OUTSIDE_MAX_S:
+            return self._latch(f"outside the patrol area for {out_s:.0f} s without getting back (limit "
+                               f"{AREA.OUTSIDE_MAX_S:.0f} s, PROVISIONAL) - functional stop, not a safety stop: "
+                               f"platform {p}"), None
+        if self._airborne():
+            return None, "outside the patrol area - landing first"
+        fwd, _ = SG.edges(self, now, n1=self.n1_trip or p in self.n1_home)
+        for s, es in self.exit_drops.items():                    # a dead-end group's ways out (patrol only today)
+            fwd[s] = fwd[s] + [(e.to, "drop", e) for e in es if self._ekey(e) not in self.jump_blocked]
+        prefer = self.goal[0] if self.goal is not None else None
+        res = self.area.plan_return(p, fwd, feasible=lambda kind, e: self._goal_feasible(kind, e, p, loc),
+                                    prefer=prefer)
+        if res is None:
+            if self.goal is not None and self.goal[2:] == ("return",):
+                self.goal = None
+            return None, "outside the patrol area - no known way back"
+        q = res["goal"]
+        if q != prefer:
+            self.goal = (q, now, "return")                       # (a goal route whose target is unreachable ends)
+        why = (f"outside the patrol area - {'in transit' if self.goal[2:] != ('return',) else 'returning'} to "
+               f"platform {q} ({res['transitions']} transitions, {out_s:.0f} s outside) - ")
+        nxt, kind, e = res["first"]
+        if kind == "rope":
+            rope, d = e
+            r = self.world.links[rope]
+            leg = Leg(rope, r["x"], d, p, nxt, self.nav.entry(rope, d))
+            self.mode, self.leg, self.mode_t, self.attempts = "TRAVEL", leg, now, 0
+            self._anchor_key, self._up_leg = None, None
+            self.flips, self.last_tap = 0, None
+            it = self._travel(obs, loc, now, fine)
+            return replace(it, reason=why + it.reason), None
+        if kind == "jump":
+            tx, win = self._jump_plan(e, loc)
+            return self._begin_jump(e, p, loc, now, tx, why, win), None
+        return self._begin_drop(e, p, loc, now, self._drop_tx(e, loc), why), None
 
     def _airborne(self):
         """0.1.6 C3: a jump attack is pending (sent, its landing not yet verified): the character may be in the air."""
@@ -1126,7 +1213,7 @@ class Controller:
             #   platform is idle again (as before any goal); _farm starts no patrol leg meanwhile (review MAJOR-1). Not
             #   on a rope-less stepping stone of a jump chain: the trip resumes at once there, as any goal route does
         last = self._last_progress()
-        seen = {q: n for q, n in self.sightings.live(now).items() if q != p}
+        seen = {q: n for q, n in self.sightings.live(now).items() if q != p and self._target(q)}   # (OD-5: the area's)
         if progress or explore:
             live = {self.goal[0]: 0}                             # a progress / exploration route needs no sightings
         elif en_route:                                           # the route in progress: not cut by the trips rule
@@ -1137,7 +1224,8 @@ class Controller:
         else:
             live = {q: n for q, n in seen.items() if not self.sightings.suppressed(q, now)}
         unseen = {} if en_route or not self._explore_on() or now - self._explore_t < SG.EXPLORE_GAP_S else {
-            q: s for q, s in self.sightings.unseen([q for q in self.world.spans if q != p], now).items()
+            q: s for q, s in self.sightings.unseen([q for q in self.world.spans if q != p and self._target(q)],
+                                                   now).items()
             if s >= SG.UNSEEN_S and not self.sightings.suppressed(q, now)
             and not self.sightings.explore_off(q, now)}                          # INV-80: exploration candidates
         stalled = not en_route and last is not None and now - last >= SG.STALL_S
@@ -1153,7 +1241,7 @@ class Controller:
         if res is None and stalled:                              # M5: nothing to fight within reach - move on
             progress = True
             new = [q for q in self.world.spans if q != p and now - self._stood.get(q, -1e9) > SG.NEW_W
-                   and not self.sightings.suppressed(q, now)]
+                   and not self.sightings.suppressed(q, now) and self._target(q)]
             age = self.sightings.unseen(new, now) if self._explore_on() else {}   # INV-80: out of view longest
             res = SG.plan(p, {q: age.get(q, 0) for q in new}, fwd, back, feasible=feasible)
         if res is None:
@@ -1786,8 +1874,14 @@ class Controller:
         if self.snap.identity == P.LOCATED:                          # P-10 (b): no planner, monsters, goals or legs
             return self._located_walk(p, loc, now)
         self._goal_arrival(p); self._n1_arrival(p)
+        stray = None                                                 # patrol area, outside with no route: the reason
+        if self.area is not None:
+            it, stray = self._area_step(p, loc, obs, now, fine)
+            if it is not None:
+                return it
         self.planner.cfg = self._planner_cfg(p, loc.x, off)
-        if self.cfg.movement_only:                                   # stage 2: patrol / travel / climb only
+        if self.cfg.movement_only or stray:                          # stage 2: patrol / travel / climb only (and a
+            #                                                          patrol area's outside walk: no monster target)
             from .monster_source import MonsterView
             monsters = MonsterView("movement-only", True, (), now, -1)
             obs = replace(obs, monster_bars=())                    # HP bars found in this frame are monsters too
@@ -1801,7 +1895,7 @@ class Controller:
         if self.jattack is not None:                             # 0.1.6 C3 (jump_attack.py): a pending landing, or
             d = self.jattack.decide(self, d, po, loc, now)       # this tick's jump attack; else d unchanged
         fun = (now, self._funnel(raw, po, obs, seen, now))       # logged only on the planner's own decisions below
-        if self._goals_on():
+        if self._goals_on() and not stray:
             self._sight(raw, obs, loc, now)
         engaged = d.state in (State.APPROACH, State.ATTACK) or d.reason.startswith("holding")
         kw = self._keep_walk(d, obs, now)                            # C1: the running walk may continue on its lease
@@ -1817,11 +1911,13 @@ class Controller:
                           p, leg, recovered="late grab")
         if stuck:                                                                               # physical edge
             self.edges[(p, d.action)] = loc.x; self.walk = None
-            self.nav.observe(p, loc.x, False, span=self._span(p, loc.x))
+            self.nav.observe(p, loc.x, False, span=self._patrol_span(p, loc.x))
             self.funnel = fun
             return Intent("WAIT", None, f"physical edge: walking {d.action} does not move (minimap x "
                           f"{obs.marker[0]:.1f}) - turning there", p)
-        self.nav.observe(p, loc.x, engaged, span=self._span(p, loc.x))
+        self.nav.observe(p, loc.x, engaged, span=self._patrol_span(p, loc.x))
+        if stray:                                                    # outside the patrol area, no way back (OD-1):
+            return Intent(d.state.value, d.action, f"{stray}: {d.reason}", p, keep_walking=kw)   # walk, no farming
         if d.state == State.ATTACK:
             self._s7_prev, self.last_attack_t = self.last_attack_t, now   # S7 mark (no_burst() withdraws it)
             self.sightings.attacked(p)
