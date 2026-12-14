@@ -10,7 +10,7 @@
      0.1.4 (this branch); NOTES_015 names only changes the owner accepted as completed (the Overlay V2 HUD, offline
      closure, tag overlay-v2-offline) and nothing unfinished. Neither is the published text: the owner writes and signs
      the real notes (release_build/PUBLISHING.md). */
-import type { UpdateInfo } from "../model";
+import { APP_NAME, type UpdateInfo } from "../model";
 
 export const SIZE = 231412345;
 const BASE = "0.1.3", CUR = "0.1.4", NEW = "0.1.5";
@@ -111,14 +111,14 @@ export const FIXTURES: Fixture[] = [
   { id: "ready", label: "Installed: the restart countdown", u: at({ state: "ready", size: null }), left: 3 },
   { id: "ready-relaunch", label: "Installed, but the app could not restart itself (error relaunch)", left: 2,
     u: at({ state: "ready", size: null, error: { code: "relaunch",
-      message: `Version ${NEW} is installed, but MS Farm Bot could not restart by itself. It closes now: start it again from the Start menu.` } }) },
+      message: `Version ${NEW} is installed, but ${APP_NAME} could not restart by itself. It closes now: start it again from the Start menu.` } }) },
   { id: "updated", label: `Success: ${NEW} started correctly (readiness recorded)`,
     u: at({ state: "updated", current_version: NEW, updated_from: CUR, ...atCheck }) },
   { id: "failed-farming", label: "Failed: farming running or the bot's state unreadable at the install step (farming)",
     u: failed("farming", "The update was not installed: farming was running, or the bot's state could not be read, at "
               + "the install step. Make sure farming is stopped and a map is open, then install again.") },
   { id: "failed-signature", label: "Failed: the signature could not be verified (signature)",
-    u: failed("signature", "The update was refused: it is not signed by the MS Farm Bot update key (no built-in key verifies the manifest's signature).", atCheck) },
+    u: failed("signature", `The update was refused: it is not signed by the ${APP_NAME} update key (no built-in key verifies the manifest's signature).`, atCheck) },
   { id: "failed-manifest", label: "Failed: update information unreadable (manifest)",
     u: failed("manifest", "The update information could not be read (GitHub could not be reached (timed out)).", atCheck) },
   { id: "failed-package", label: "Failed: the download was interrupted or the package was refused (package)",
@@ -133,7 +133,7 @@ export const FIXTURES: Fixture[] = [
     u: failed("manual_required", "Version 0.2.0 needs the full installer: this version is too old to update directly.",
               { available_version: "0.2.0", size: null }) },
   { id: "rolled-back", label: `Rollback: ${NEW} did not finish starting, ${CUR} restored (rolled_back, first start after it)`,
-    u: failed("rolled_back", `The update to version ${NEW} did not finish starting, so MS Farm Bot went back to version ${CUR}. `
+    u: failed("rolled_back", `The update to version ${NEW} did not finish starting, so ${APP_NAME} went back to version ${CUR}. `
               + "Your settings, profiles and calibration are kept.", atCheck) },
   { id: "unavailable", label: "Not available in this build (unavailable): nothing is shown, unchanged",
     u: { ...offer, ...atCheck, state: "idle", error: { code: "unavailable",

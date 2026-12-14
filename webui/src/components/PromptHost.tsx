@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { AlertTriangle, CircleHelp, CircleX, Info, ListChecks, TextCursorInput, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { PRODUCT_NAME } from "@/lib/brand";
 import { cn } from "@/lib/utils";
 import { answerPrompt } from "@/bridge/client";
 import { usePrompts, useNow } from "@/bridge/hooks";
@@ -107,7 +108,7 @@ function PromptModal({ e, more, footer }: { e: Entry; more: number; footer?: Rea
           className="flex max-h-full w-full max-w-[480px] flex-col rounded-xl border border-border-strong bg-card shadow-2xl outline-none">
           <div className="flex items-start gap-2.5 px-4 pt-3.5">
             <KI className={cn("mt-0.5 size-5 shrink-0", kcls)} />
-            <h2 id="prompt-title" className="min-w-0 flex-1 text-[15.5px] font-bold leading-snug">{p.title || "MS Farm Bot"}</h2>
+            <h2 id="prompt-title" className="min-w-0 flex-1 text-[15.5px] font-bold leading-snug">{p.title || PRODUCT_NAME}</h2>
             <button type="button" aria-label="Close (same as Cancel)" title="Close (same as Cancel)" disabled={e.busy}
               onClick={() => answer(escapeKey(p))}
               className="-mr-1 rounded-md p-1 text-muted hover:bg-card-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60">

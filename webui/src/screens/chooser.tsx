@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { act } from "@/bridge/client";
 import type { AppInfo, AppMap, MapFact } from "@/bridge/types";
+import { PRODUCT_NAME } from "@/lib/brand";
 import { cn } from "@/lib/utils";
 
 const DRAFT_NOTE = "Draft - built from recordings, not tested in the game yet. Start in Practice mode.";
@@ -100,7 +101,7 @@ export function MapChooser({ app }: { app: AppInfo }) {
           <div className="text-[12.5px] text-muted">{catalog ? "The map your character is standing on. Smart Patrol uses this map's geometry."
             : "The map your character is standing on. The bot opens with this map's setup."}</div>
         </div>
-        <div className="text-right text-[11.5px] text-faint">{app.title || "MS Farm Bot"}{app.version && <div>Version {app.version}</div>}</div>
+        <div className="text-right text-[11.5px] text-faint">{app.title || PRODUCT_NAME}{app.version && <div>Version {app.version}</div>}</div>
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">

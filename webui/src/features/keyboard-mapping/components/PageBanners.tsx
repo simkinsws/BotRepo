@@ -10,6 +10,7 @@ import {
 import { AlertBanner } from "@/components/ui/feedback";
 import { Button } from "@/components/ui/button";
 import { cx } from "@/components/ui/ds-context";
+import { PRODUCT_NAME } from "@/lib/brand";
 import { calibrationTime, codeText } from "../state/characterKeys";
 import { useKeys } from "../state/keysPageStore";
 import { type Tone, outcomeText } from "../state/saveKeys";
@@ -41,7 +42,7 @@ export function PageBanners() {
   }
   if (!page.mapOpen) {
     out.push(<Banner key="map" tone="info" icon={MapPinOff} title="Open your map first">
-      Your saved keys are shown; editing needs an open map in MS Farm Bot.</Banner>);
+      Your saved keys are shown; editing needs an open map in {PRODUCT_NAME}.</Banner>);
   }
   if (page.running) {
     out.push(<Banner key="run" tone="warning" icon={Play} title="Farming is running">

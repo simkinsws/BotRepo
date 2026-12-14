@@ -159,7 +159,7 @@ test("notice: the outcome - installed and closing, failed (retry), rolled back a
   assert.equal(r.tone, "ok"); assert.deepEqual(r.actions, ["close_now"]); assert.match(r.text, /restarts now/);
   assert.match(r.text, /previous version comes back/); assert.equal(restarts(ready), true);
   const noRestart = at({ state: "ready", available_version: "1.0.1", error: { code: "relaunch",
-    message: "Version 1.0.1 is installed, but MS Farm Bot could not restart by itself. Start it again from the Start menu." } });
+    message: "Version 1.0.1 is installed, but VORQETIX could not restart by itself. Start it again from the Start menu." } });
   const nr = notice(noRestart)!;
   assert.equal(nr.tone, "ok"); assert.deepEqual(nr.actions, ["close_now"]); assert.match(nr.text, /Start it again/);
   assert.doesNotMatch(nr.text, /restarts now/); assert.equal(restarts(noRestart), false);
@@ -362,7 +362,7 @@ test("UP-4: every failure code Python sends has a plain message and a next step"
   // missing or malformed signature, an unusable key or no verifier
   assert.doesNotMatch(FAILURES.farming.text, /Farming started/); assert.match(FAILURES.farming.text, /could not be read/);
   assert.match(FAILURES.farming.next, /farming is stopped and a map is open/);
-  assert.match(FAILURES.signature.text, /could not be verified as signed by the MS Farm Bot update key/);
+  assert.match(FAILURES.signature.text, /could not be verified as signed by the VORQETIX update key/);
   assert.doesNotMatch(FAILURES.signature.text, /is not signed/);
   assert.match(FAILURES.signature.next, /If it is refused again, keep using your current version/);
   const r = notice(at({ state: "ready", available_version: "1.0.1", error: { code: "relaunch", message: "Start it again." } }))!;

@@ -32,7 +32,7 @@ import { Component, useCallback, useEffect, useRef, useState, useSyncExternalSto
   type ReactNode } from "react";
 import { CH, act, confirmLocal, hub, send, subscribe } from "@/bridge/client";
 import { useApp, useNow, usePrompts, useWindowSize } from "@/bridge/hooks";
-import { ASK_START, AUTO_START, READY_RETRY_MS, READY_START, READY_TRIES, afterAutoCheck, closeIn, closing,
+import { APP_NAME, ASK_START, AUTO_START, READY_RETRY_MS, READY_START, READY_TRIES, afterAutoCheck, closeIn, closing,
   confirmDialog, notice, normalizeUpdate, screenHasData, shouldAutoCheck, wantsReady, wantsState, type AutoCheck, type NoticeAction,
   type ReadyTries, type Tries, type UpdateInfo } from "./model";
 import { UpdateCardView } from "./view";
@@ -86,7 +86,7 @@ function UpdateCard({ readied }: { readied: boolean }) {
   useEffect(() => {                                    // installed: close the app (the normal close) to finish
     if (left !== 0 || quitSent.current) return;
     quitSent.current = true;
-    void act("Close MS Farm Bot", "app.quit");
+    void act(`Close ${APP_NAME}`, "app.quit");
   }, [left]);
 
   useEffect(() => {                                    // inert while a question is open, as the rest of the page
@@ -103,7 +103,7 @@ function UpdateCard({ readied }: { readied: boolean }) {
     if (a === "install") void install(u);
     else if (a === "later" || a === "dismiss") { setManual(false); void act("Update", "update.dismiss"); }
     else if (a === "retry") { setManual(true); void act("Update", "update.check"); }
-    else if (a === "close_now") { quitSent.current = true; void act("Close MS Farm Bot", "app.quit"); }
+    else if (a === "close_now") { quitSent.current = true; void act(`Close ${APP_NAME}`, "app.quit"); }
   };
   return <UpdateCardView u={u} n={n} left={left} onAction={run} rootRef={root} />;
 }

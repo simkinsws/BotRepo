@@ -4,6 +4,10 @@
    and in the update core (signature, verification, install, rollback); the page only shows the state, asks the user
    and sends commands. */
 
+/** The product's display name: src/lib/brand.ts PRODUCT_NAME, repeated because this module has no imports (the node
+    tests load it directly); webui/tests/branding.test.ts pins the two equal. */
+export const APP_NAME = "VORQETIX";
+
 export const UPDATE_STATES = ["idle", "checking", "available", "downloading", "verifying", "ready", "installing", "failed",
   "up_to_date", "updated"] as const;
 export type UpdateStateName = (typeof UPDATE_STATES)[number];
@@ -153,7 +157,7 @@ export const FAILURES: Record<string, FailureCopy> = {
     text: "Farming was running, or the bot's state could not be read, at the install step, so nothing was installed. Your installed version is unchanged.",
     next: "Make sure farming is stopped and a map is open, then choose Try again." },
   signature: { title: "Update refused", tone: "bad", final: false,               // also: no or a malformed signature, no usable key or verifier
-    text: "The update could not be verified as signed by the MS Farm Bot update key, so it was refused. Nothing was installed and your installed version is unchanged.",
+    text: `The update could not be verified as signed by the ${APP_NAME} update key, so it was refused. Nothing was installed and your installed version is unchanged.`,
     next: "Wait a while, then choose Try again. If it is refused again, keep using your current version." },
   manifest: { title: "Update information unreadable", tone: "bad", final: false,
     text: "The update information could not be downloaded or read. Nothing was installed and your installed version is unchanged.",
@@ -196,21 +200,21 @@ export function notice(u: UpdateInfo | null, manual = false): Notice | null {
     case "verifying":
       return n("info", `Checking version ${v}`, "Checking that the download matches the signed update.", { busy: true });
     case "installing":
-      return n("info", `Installing version ${v}`, "MS Farm Bot closes when the update is installed.", { busy: true });
+      return n("info", `Installing version ${v}`, `${APP_NAME} closes when the update is installed.`, { busy: true });
     case "ready":
       return n("ok", `Version ${v} installed`,
-               (restarts(u) ? "MS Farm Bot restarts now to finish the update."
-                            : u.error?.message ?? "MS Farm Bot closes now. Start it again from the Start menu.") +
+               (restarts(u) ? `${APP_NAME} restarts now to finish the update.`
+                            : u.error?.message ?? `${APP_NAME} closes now. Start it again from the Start menu.`) +
                " If the new version cannot start, the previous version comes back by itself.",
                { actions: ["close_now"] });
     case "updated":
       return n("ok", `Updated to version ${u.current_version}`,
-               `MS Farm Bot was updated from version ${u.updated_from ?? "?"} and has started correctly. Your ` +
+               `${APP_NAME} was updated from version ${u.updated_from ?? "?"} and has started correctly. Your ` +
                "settings, profiles and calibration are kept.", { actions: ["dismiss"] });
     case "checking":
-      return manual ? n("info", "Checking for updates", "Looking for a new version of MS Farm Bot.", { busy: true }) : null;
+      return manual ? n("info", "Checking for updates", `Looking for a new version of ${APP_NAME}.`, { busy: true }) : null;
     case "up_to_date":
-      return manual ? n("ok", "MS Farm Bot is up to date", `You have the latest version, ${u.current_version}.`,
+      return manual ? n("ok", `${APP_NAME} is up to date`, `You have the latest version, ${u.current_version}.`,
                         { actions: ["dismiss"] }) : null;
     case "failed": {
       const code = u.error?.code ?? "error";
@@ -235,7 +239,7 @@ export function confirmDialog(u: UpdateInfo | null): { title: string; text: stri
     title: `Install version ${u.available_version}?`,
     text: [`You have version ${u.current_version}.\n${sizeLine(u)}`, notes,
            "The update is downloaded and its signature and contents are checked before anything is installed. " +
-           "Farming must be stopped. MS Farm Bot then restarts by itself. The previous version is kept until the new " +
+           `Farming must be stopped. ${APP_NAME} then restarts by itself. The previous version is kept until the new ` +
            "one has started correctly, and comes back by itself if it cannot start. Your settings, profiles and " +
            "calibration are kept."].join("\n\n"),
     confirm: `Install ${u.available_version}`,
@@ -249,7 +253,9 @@ export const AUTO_RETRY_MS = 30000;      // a refused automatic check (e.g. a qu
 export const AUTO_TRIES = 3;
 export const AUTO_WAIT_MS = 3000;        // a check refused because Python still records the start: tried again this
 export const AUTO_WAITS = 40;            // soon, without counting a try, at most this many times (2 minutes)
-/** Python's refusal while it records the start (msbot/ui/update_commands.py READINESS_RUNNING; a test pins it). */
+/** Python's refusal while it records the start (msbot/ui/update_commands.py READINESS_RUNNING; a test pins it). Matched
+    by its exact text, so it is a protocol token as well as a message: it keeps the former product name (the
+    2026-12-14 rename is display only). */
 export const READINESS_RUNNING = "MS Farm Bot is still recording its start - try again in a moment";
 export const CLOSE_AFTER_S = 3;          // "ready": the page closes the app (app.quit) after this countdown; the
                                          // launcher Python started then restarts it

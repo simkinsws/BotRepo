@@ -12,6 +12,7 @@ import { tip } from "@/components/ui/ds-context";
 import { NavItem } from "@/components/ui/nav-item";
 import { ProductMark } from "@/components/ui/product-mark";
 import { SelectInput } from "@/components/ui/select";
+import { PRODUCT_NAME } from "@/lib/brand";
 import { KeyboardMappingPage } from "../KeyboardMappingPage";
 import { type PreviewFixture, PREVIEW_STATES } from "./fixtures";
 import { MOCK_SAVES, type MockPicture, type MockSave } from "./mockData";
@@ -70,7 +71,7 @@ export function PreviewShell({ fixture }: { fixture: PreviewFixture }) {
       <aside className="kmp-sidebar" aria-label="Application navigation">
         <div className="kmp-logo">
           <span className="kmp-logo__mark"><ProductMark /></span>
-          <span className="kmp-logo__name">MS Farm Bot</span>
+          <span className="kmp-logo__name">{PRODUCT_NAME}</span>
         </div>
         <nav><ul className="kmp-nav">{NAV.map(item)}</ul></nav>
         <div className="kmp-sidebar__bottom">
