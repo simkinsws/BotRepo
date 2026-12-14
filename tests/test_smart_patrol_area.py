@@ -75,6 +75,12 @@ def rows(recs):
     return [(r["state"], r["action"], r["reason"], r["platform"]) for r in recs]
 
 
+def near(t, got, want):
+    t.assertEqual(len(got), len(want))
+    for g, w in zip(got, want):
+        t.assertAlmostEqual(g, w, places=6, msg=(got, want))
+
+
 class TestPolicy(unittest.TestCase):
     def test_the_whole_map_allows_every_platform_and_leaves_every_span(self):
         w = World(J.GEO)
@@ -104,6 +110,60 @@ class TestPolicy(unittest.TestCase):
         e = AREA.AreaPolicy(w, (lo, 150.0, lo + 4.0, 165.0))         # at the platform's end: shifted inside it
         self.assertEqual(e.span(0, lo, hi, 3.0), (lo, lo + 7.0))
         self.assertEqual(n.span(9, *w.spans[9][0], 3.0), w.spans[9][0])   # not allowed: unchanged
+
+    def test_c1_an_open_end_whose_fall_leaves_the_area_keeps_one_more_turn_margin(self):
+        """C1 (PA2 follow-up: 5 falls off the open right end of a 'Select platform' area while searching): an end of
+        the patrol span that is the platform's own walkable end, where walking or gliding off lands outside the area,
+        is pulled in by the turn margin passed in (the planner then turns one margin before it, as before)."""
+        w = World(J.GEO)
+        a = AREA.AreaPolicy(w, pick(14))                                   # 14's ends: onto 13 and onto the ground
+        self.assertEqual(a.out_ends, {(14, "left", 65.0), (14, "right", 96.9)})
+        near(self, a.span(14, 65.0, 96.9, 3.0), (68.0, 93.9))
+        near(self, a.span(14, 65.0, 96.9, 4.2), (69.2, 92.7))             # the speed-aware margin, as passed
+        near(self, a.span(14, 65.0, 95.0, 3.0), (68.0, 95.0))             # a physical edge narrowed it: no fall there
+        two = AREA.AreaPolicy(w, RECTS["13+14"][0])                        # 14's left end lands on 13, in the area
+        near(self, two.span(14, 65.0, 96.9, 3.0), (65.0, 93.9))
+        g = AREA.AreaPolicy(w, PA.area_for_platform(GEO, 0))               # no known floor below the ground's ends
+        near(self, g.span(0, 4.1, 213.1, 3.0), (7.1, 210.1))
+
+    def test_c1_an_allowed_landing_or_a_rectangle_edge_further_in_leaves_the_end(self):
+        w = World(J.GEO)
+        a = AREA.AreaPolicy(w, PA.area_for_platform(GEO, 2))               # 2 with 4 and 6 above it
+        self.assertEqual(a.allowed_set, {2, 4, 6})
+        self.assertEqual(a.span(4, 39.1, 47.2, 3.0), (39.1, 47.2))         # both ends land on 2: unchanged
+        self.assertNotIn((6, "left", 45.9), a.out_ends)                    # walked onto 4 (1.7 px lower: a step)
+        self.assertIn((6, "right", 54.6), a.out_ends)                      # falls onto 5, outside
+        r = PA.area_for_platform(GEO, 14)
+        cut = AREA.AreaPolicy(w, (70.0, r.y0, 90.0, r.y1))                 # the rectangle cuts both ends, > 1 margin in
+        self.assertEqual(cut.span(14, 65.0, 96.9, 3.0), (70.0, 90.0))
+        close = AREA.AreaPolicy(w, (66.0, r.y0, 96.0, r.y1))               # an edge closer than one margin: as the end
+        near(self, close.span(14, 65.0, 96.9, 3.0), (68.0, 93.9))
+
+    def test_c1_the_whole_map_is_unchanged_and_a_short_platform_keeps_the_od8_minimum(self):
+        w = World(J.GEO)
+        self.assertEqual(AREA.AreaPolicy(w, AREA.WHOLE_MAP).out_ends, set())   # every landing is inside: as before
+        a = AREA.AreaPolicy(w, pick(13))                                   # 7.8 px; both ends leave the area
+        self.assertEqual(len(a.out_ends), 2)
+        lo, hi = a.span(13, 57.9, 65.7, 3.0)
+        self.assertAlmostEqual(hi - lo, 7.0); self.assertAlmostEqual((lo + hi) / 2, 61.8)   # OD-8's 2 x 3 + 1, centred
+        self.assertEqual(a.span(13, 57.9, 65.7, 40.0), (57.9, 65.7))      # never beyond the platform
+
+    def test_c1_pa2s_area_on_hhg_ii(self):
+        """the lab evidence's own areas (HHG II, saved rectangles of PA1 / PA2): PA2's 'Select platform' 14 (30.7..91.8,
+        falls at the right end) turns one margin further in; PA1's drawn rectangle (14 clipped 5.6 px inside) is
+        unchanged on every platform."""
+        j, _, _ = map_data.load(CAT, "104040001", FarmConfig())
+        w = World(j)
+        pa2 = AREA.AreaPolicy(w, (30.7, 56.71, 91.8, 61.6))
+        self.assertEqual(pa2.allowed_set, {14})
+        near(self, pa2.span(14, 30.7, 91.8, 3.0), (33.7, 88.8))
+        pa1 = AREA.AreaPolicy(w, (36.3, 40.87, 86.2, 77.89))
+        for p in pa1.allowed_set:
+            sp = w.spans[p][0]
+            got = pa1.span(p, *sp, 3.0)
+            pa1.out_ends, keep = set(), pa1.out_ends
+            self.assertEqual(got, pa1.span(p, *sp, 3.0), p)
+            pa1.out_ends = keep
 
     def test_no_platform_inside_is_an_error_never_the_whole_map(self):
         with self.assertRaises(ValueError):
@@ -198,6 +258,17 @@ class TestHooks(unittest.TestCase):
         self.assertEqual((cfg.left_bound, cfg.right_bound), (w.spans[14][0][0] + 1, w.spans[14][0][1] + 1))
         off = ready(ctl(), 0)
         self.assertEqual(off._planner_cfg(0, 100.0, (1, -53)), ctl(AREA.WHOLE_MAP)._planner_cfg(0, 100.0, (1, -53)))
+
+    def test_c1_the_planner_turns_one_more_speed_aware_margin_before_an_open_end(self):
+        c = ready(ctl(pick(14)), 14)                                       # 8 px/s: margin max(3, 8 x 0.35) = 3
+        cfg = c._planner_cfg(14, 80.0, (1, -53))
+        near(self, (cfg.left_bound, cfg.right_bound, cfg.edge_lookahead_px), (69.0, 94.9, 3.0))
+        c.walk_speed = 12.0                                                # faster (buffs): margin 4.2, both places
+        cfg = c._planner_cfg(14, 80.0, (1, -53))
+        near(self, (cfg.left_bound, cfg.right_bound, cfg.edge_lookahead_px), (70.2, 93.7, 4.2))
+        self.assertEqual(c._span(14, 80.0), (65.0, 96.9))                  # take-offs, drops, alignment: unclipped
+        cfg = ready(ctl(), 14)._planner_cfg(14, 80.0, (1, -53))            # OFF: today's
+        self.assertEqual((cfg.left_bound, cfg.right_bound), (66.0, 97.9))
 
     def test_the_rope_round_targets_the_area_and_crosses_other_platforms(self):
         c = ctl(RECTS["8+14"][0])                                 # 14 -> 8 by rope

@@ -6,19 +6,34 @@ ONE policy object per run, built by Controller.__init__ from the controller's ow
 skipped and navigation is today's. The policy answers:
   - allowed(p): the platform is a patrol TARGET - exactly the platforms the editor highlights (patrol_area.platforms_in:
     fully inside, or >= PART_MIN of walkable length inside). Every other platform is TRANSIT only (OD-2);
-  - span(p, a, b, margin): the patrol span on an allowed platform, clipped to its inside part and widened to at least
-    WIDEN_K x the turn margin + 1 px (OD-8, PROVISIONAL), never beyond (a, b); unchanged elsewhere;
+  - span(p, a, b, margin): the patrol span on an allowed platform, clipped to its inside part, kept one extra turn
+    margin from an open end whose fall lands outside the area (C1, PA2 follow-up), and widened to at least WIDEN_K x
+    the turn margin + 1 px (OD-8, PROVISIONAL), never beyond (a, b); unchanged elsewhere;
   - plan_return(start, fwd, feasible, prefer): the fewest-transitions route over the controller's own goal transitions
     (sightings.edges' shape) to an allowed platform (OD-1, OD-4).
 No key, no timer of the executor, no threshold of perception or safety. Reads msbot.patrol_area (unchanged)."""
 from collections import deque
 
 from .. import patrol_area as PA
+from . import jumps as JM
 
 OUTSIDE_MAX_S = 120.0     # OD-4 (PROVISIONAL): outside the area this long without reaching it -> a FUNCTIONAL stop
                           # (Controller._latch, the Step 1 class), never a safety stop
 WIDEN_K = 2.0             # OD-8 (PROVISIONAL): a clip narrower than WIDEN_K x turn margin + 1 px is widened (turn jitter)
 WHOLE_MAP = (-1e9, -1e9, 1e9, 1e9)   # a rectangle around every platform (tests and the OFF-identity check: ON == OFF)
+STEP_UP = 2.0             # a floor this much ABOVE an end is walked onto, not fallen past (jumps._first_below's step)
+
+
+def _landing(world, p, x, y):
+    """the platform a walk or glide off p's end lands on, probed at x just beyond the end (jumps.drop_edges' walk-off
+    probe, end +- 0.1): the highest floor of ANOTHER platform at most STEP_UP above the end's height y (a neighbour walked
+    onto) or below it. jumps._first_below finds the same floor but answers None for a neighbour. None: no floor there."""
+    best = None
+    for q in world.segs:
+        yq = JM._surface(world, q, x) if q != p else None
+        if yq is not None and yq >= y - STEP_UP and (best is None or yq < best[0]):
+            best = (yq, q)
+    return None if best is None else best[1]
 
 
 class AreaPolicy:
@@ -38,6 +53,21 @@ class AreaPolicy:
         self.hits = tuple(hits)
         self.allowed_set = frozenset(h.id for h in hits)
         self.clip = {h.id: tuple(h.x_range) for h in hits}
+        # C1 (PA2 follow-up): (p, side, end) of every walkable-piece end of an allowed platform where walking or gliding
+        # off lands OUTSIDE the area: on a platform that is not allowed, on a piece the clip misses (inside(), as the
+        # controller reads it after the landing), or on no known floor. An area holding every platform completely (the
+        # whole map) has none: span() is then exactly as before, every landing being inside.
+        whole = all(p in self.clip and self.clip[p][0] <= s[0][0] + 1e-9 and self.clip[p][1] >= s[-1][1] - 1e-9
+                    for p, s in world.spans.items() if s)
+        self.out_ends = set()
+        for p in (() if whole else self.allowed_set):
+            for a, b in world.spans.get(p, ()):
+                for end, side, k in ((a, "left", -1), (b, "right", 1)):
+                    x = end + k * 0.1
+                    q = _landing(world, p, x, world.surface_y(p, end))
+                    piece = world.span_at(q, x) if q is not None else None
+                    if piece is None or not self.inside(q, *piece):
+                        self.out_ends.add((p, side, end))
 
     def allowed(self, p):
         return p in self.allowed_set
@@ -49,16 +79,23 @@ class AreaPolicy:
         return c is not None and max(a, c[0]) <= min(b, c[1])
 
     def span(self, p, a, b, margin):
-        """the patrol span on platform p whose walkable span here is (a, b): its inside part, at least WIDEN_K x margin
-        + 1 px wide (symmetric, shifted into (a, b)), never beyond (a, b). Not allowed, or no inside part on THIS span
-        (a platform whose walkable pieces are separate and only another piece counts; the controller then treats this
-        piece as outside, inside()): (a, b) unchanged."""
+        """the patrol span on platform p whose walkable span here is (a, b): its inside part, kept at least one more
+        margin (the controller's speed-aware turn margin) from an end of (a, b) that is the piece's own open end with a
+        landing outside the area (out_ends; C1: the planner already turns one margin before the span's end, and PA2's
+        glide past that turn reached the end - an end a physical edge narrowed, or a rectangle edge further inside, is
+        unchanged), then at least WIDEN_K x margin + 1 px wide (symmetric, shifted into (a, b)), never beyond (a, b).
+        Not allowed, or no inside part on THIS span (a platform whose walkable pieces are separate and only another
+        piece counts; the controller then treats this piece as outside, inside()): (a, b) unchanged."""
         c = self.clip.get(p)
         if c is None:
             return a, b
         lo, hi = max(a, c[0]), min(b, c[1])
         if lo > hi:
             return a, b
+        if (p, "left", a) in self.out_ends:
+            lo = max(lo, a + margin)
+        if (p, "right", b) in self.out_ends:
+            hi = min(hi, b - margin)
         need = WIDEN_K * margin + 1.0
         if hi - lo < need:
             m = (lo + hi) / 2.0
