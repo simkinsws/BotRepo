@@ -49,6 +49,11 @@ TEST_BUILD_CAPABILITIES = APP_C2_CAPABILITIES      # (the test builds' name for 
 # lower floors in every 5-minute window, no collapse): on in the 0.1.6 release.
 APP_EXPLORE_UNSEEN_APPROVED = True       # 0.1.6 release (owner D-a, 2026-12-13)
 EXPLORE_NOTE = "exploration of platforms out of view (INV-80): on"
+# Restricted Patrol Area (0.1.7, SmartPatrolConfig.patrol_area, area.py; owner OD-10, 2026-12-14): the run uses the map's
+# saved area (msbot.patrol_area) only while this is True. False: nothing is read, no note, no refusal - the whole map, as
+# before. Stays False until the owner accepts it (tests inject it).
+APP_PATROL_AREA_APPROVED = False
+AREA_FIX = "open Patrol area on the Farming page, then save the area again or clear it"
 
 MAX_SECONDS = 18000.0                    # 0.1.6 D-1 (owner, 2026-12-12): the longest app session, 300 minutes (was P4's
                                          # 40-minute lab sizing). There is NO unlimited mode.
@@ -112,6 +117,11 @@ class Resolved:
     skill: object = None                 # 0.1.6 C2: the combat skill the run presses (skill.SkillSpec) or None
     jump_attack: tuple = ()              # 0.1.6 C3: the jump attack kinds the run uses (jump_attack.setup) or ()
     explore_unseen: bool = False         # INV-80: combat AND APP_EXPLORE_UNSEEN_APPROVED (the 0.1.6 release: True with combat)
+    patrol_area: tuple = None            # the saved patrol area's rectangle the run uses (APP_PATROL_AREA_APPROVED), or
+                                         # None: the whole map (no area saved, or the constant False)
+    area_refusal: object = None          # str: the saved area cannot be used - the Start is refused (OD-3: never the
+                                         # whole map in its place); kept apart from `refusal` (keys / potions)
+    area_platforms: tuple = ()           # the area's platform ids (validated on the map's geometry) - for the notes
 
     def as_features(self):
         """The summary's 'features', in the lab session tool's field names (plus the app's own capabilities)."""
@@ -134,6 +144,9 @@ class Resolved:
                     jump_attack=list(self.jump_attack), jump_attack_live_approved=_jump().live(),
                     explore_unseen=self.explore_unseen,
                     explore_unseen_approved=approved("APP_EXPLORE_UNSEEN_APPROVED"),
+                    patrol_area=None if self.patrol_area is None else list(self.patrol_area),
+                    patrol_area_platforms=list(self.area_platforms), patrol_area_refusal=self.area_refusal,
+                    patrol_area_approved=approved("APP_PATROL_AREA_APPROVED"),
                     test_build=TEST_BUILD)                     # 0.1.6 combat test build only
 
 
@@ -221,7 +234,45 @@ def _refusals(notes):
     return out
 
 
-def resolve(store, map_id, request, attack_key, guard_keys):
+def patrol_area(store, map_id, catalog=None):
+    """(rectangle or None, platform ids, note or None, refusal or None) of the map's saved patrol area for a run (owner
+    OD-3, 2026-12-14). Only while APP_PATROL_AREA_APPROVED (else nothing is read: the whole map, no note):
+      no file / cleared               -> the whole map (today's behaviour), no note;
+      a valid area on today's data    -> its (clipped) rectangle, "patrol area: on (N platforms)";
+      the map data changed (pin_changed), the area is invalid (no platform, ...), the file is damaged or of a newer
+      version                         -> a REFUSAL naming why and what to do - never silently the whole map.
+    catalog: the geometry catalog the run loads (msbot.geometry_catalog.Catalog), default the bot's own. Never writes or
+    repairs the file. Never raises: a failure here is a refusal."""
+    if not approved("APP_PATROL_AREA_APPROVED"):
+        return None, (), None, None
+    from .. import patrol_area as PA
+    try:
+        rr = PA.read(store.root, map_id)
+        if rr.status in (PA.NONE, PA.CLEARED):
+            return None, (), None, None
+        if rr.status == PA.OTHER_SCHEMA:
+            return None, (), None, ("the patrol area of this map was saved by a newer version of the bot, and this "
+                                    "version can neither use nor change it - use the newer version")
+        if rr.status != PA.LOADED or rr.area is None:
+            return None, (), None, f"the saved patrol area of this map cannot be read - {AREA_FIX}"
+        if catalog is None:
+            from .. import geometry_catalog as GC
+            catalog = GC.Catalog(GC.ROOT)
+        v = PA.validate(rr.area, PA.geometry_for(catalog, map_id))
+        codes = [f.code for f in v.findings]
+        if PA.PIN_CHANGED in codes:
+            return None, (), None, f"the map data changed since the patrol area was saved - {AREA_FIX}"
+        if v.status == PA.ERROR or not v.platforms or v.rect is None:
+            why = next((f.text for f in v.findings if f.level == PA.ERROR), "no platform is inside it")
+            return None, (), None, f"the saved patrol area cannot be used ({why.rstrip('.')}) - {AREA_FIX}"
+        ids = tuple(h.id for h in v.platforms)
+        n = len(ids)
+        return tuple(v.rect), ids, f"patrol area: on ({n} platform{'' if n == 1 else 's'})", None
+    except Exception as e:                                  # noqa: BLE001 - fail closed: a refusal, never the whole map
+        return None, (), None, f"the saved patrol area could not be checked ({type(e).__name__}) - {AREA_FIX}"
+
+
+def resolve(store, map_id, request, attack_key, guard_keys, catalog=None):
     """The effective configuration of an app run on catalog map `map_id` (Resolved). store: the ConfigStore whose
     map settings hold the saved keys; request: RunRequest; attack_key: the attack key chosen in React (the session
     presses exactly it); guard_keys: the keys the key-release guard releases. Order:
@@ -235,7 +286,9 @@ def resolve(store, map_id, request, attack_key, guard_keys):
     constant (skill.py) is True AND c2_authorize names it (safety review M1; 0.1.6: all three); their problems are notes
     (the basic attack / HP potions only), never a refusal. MP potions are off and named (MP_NOTE) while mp_live() is
     False. 0.1.6 C3: the saved jump attacks (jump_attack.configured) through jump_attack.setup, only while
-    JUMP_ATTACK_LIVE_APPROVED is True (else nothing is read): a note, never a refusal."""
+    JUMP_ATTACK_LIVE_APPROVED is True (else nothing is read): a note, never a refusal.
+    0.1.7 patrol area (patrol_area(), only while APP_PATROL_AREA_APPROVED): the map's saved area, its note, or its
+    refusal in Resolved.area_refusal (catalog: the run's geometry catalog)."""
     from dataclasses import replace
     from . import assembly
     from . import session_keys as SK
@@ -293,6 +346,9 @@ def resolve(store, map_id, request, attack_key, guard_keys):
     if clamped != seconds:
         notes.append(f"session length {seconds:g} s set to {clamped:g} s (allowed {MIN_SECONDS:g}-{MAX_SECONDS:g} s)")
     cap = APP_CLIMB_CAP
+    area, area_ids, area_note, area_refusal = patrol_area(store, map_id, catalog)   # 0.1.7 (inert while False)
+    if area_note:
+        notes.append(area_note)
     if TEST_BUILD:                          # a combat test build only: the FIRST note of every run (release: None)
         notes.insert(0, TEST_BUILD)
     return Resolved(farm_cfg=cfg, combat=combat, hp_potions=potions, native=on["native"],
@@ -301,4 +357,5 @@ def resolve(store, map_id, request, attack_key, guard_keys):
                     refusal="; ".join(refusals) if refusals else None, map_id=str(map_id), request=request,
                     attack_key=str(attack_key), release_keys=guard, approvals=approvals,
                     configuration=SK.configuration_report(store, map_id, attack_key=attack_key),
-                    skill=skill if combat else None, jump_attack=jump if combat else (), explore_unseen=explore)
+                    skill=skill if combat else None, jump_attack=jump if combat else (), explore_unseen=explore,
+                    patrol_area=area, area_refusal=area_refusal, area_platforms=area_ids)
