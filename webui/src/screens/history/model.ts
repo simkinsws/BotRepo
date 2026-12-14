@@ -1,11 +1,18 @@
-/* The session history list's page-side contract (0.1.7, non-visual read path): the reply of dash.history
-   (msbot/ui/dashboard_commands.py; its data is msbot/session_history.py view()). Pure (no React, no bridge, no text, no
+/* The session history list's page-side contract (0.1.7, non-visual read path): dash.history
+   (msbot/ui/dashboard_commands.py; its data is msbot/session_history.py view()). The command's reply is {"request": r}
+   at once; the view follows on the channel "history" as {schema, request: r, view}; "history_changed" {schema, seq}
+   tells that the history file changed (a run began, progressed or ended). Pure (no React, no bridge, no text, no
    formatting): unit-tested in webui/tests/history.test.ts. The history screen itself waits for the owner's design.
    Fails closed: a field of the wrong type is unknown (null), never guessed; an unknown status reads "unknown"; a run
    that has not ended (running, interrupted) never has a finished duration; EXP is exact only where the app says so. */
 
 export const HISTORY_CMD = "dash.history";
-export const PAGE_MAX = 100;               // msbot/session_history.py PAGE_MAX: the most runs one reply holds
+export const HISTORY_CH = "history";                 // the view of one request: {schema, request, view}
+export const HISTORY_CHANGED_CH = "history_changed"; // the history changed: {schema, seq}
+export const PAGE = 50;                    // the default page
+export const PAGE_MAX = 100;               // msbot/session_history.py PAGE_MAX: the most runs one view holds
+export const REQUEST_MAX = 2 ** 31 - 1;   // msbot/ui/dashboard_commands.py REQUEST_MAX
+export const OFFSET_MAX = 1_000_000;      // msbot/session_history.py OFFSET_MAX
 
 export type Status = "running" | "completed" | "stopped_by_user" | "emergency_stop" | "app_closed" | "restarted"
   | "stopped" | "error" | "interrupted" | "unknown";
@@ -129,8 +136,8 @@ function asTotals(x: unknown): Totals | null {
   };
 }
 
-/** The dash.history reply as a HistoryView, or null when it is not one (the bridge's own refusal text, a newer
-    schema, a malformed reply). Runs that are not records (no id) are dropped. */
+/** A dash.history view (a "history" push's view) as a HistoryView, or null when it is not one (a newer schema, a
+    malformed view). Runs that are not records (no id) are dropped. */
 export function asHistory(x: unknown): HistoryView | null {
   if (!isObj(x) || x.schema !== 1 || typeof x.readable !== "boolean" || !Array.isArray(x.sessions)) return null;
   const totals = asTotals(x.totals);
@@ -142,14 +149,21 @@ export function asHistory(x: unknown): HistoryView | null {
   };
 }
 
-/** A reply's detail text (always a JSON object from dash.history) as a HistoryView, or null. */
-export function parseHistory(detail: string): HistoryView | null {
-  if (!detail.trimStart().startsWith("{")) return null;
-  try { return asHistory(JSON.parse(detail)); } catch { return null; }
+/** A "history" push: the request it answers and its view, or null when it is not one. */
+export function asHistoryResult(x: unknown): { request: number; view: HistoryView } | null {
+  if (!isObj(x) || x.schema !== 1 || count(x.request) === null) return null;
+  const view = asHistory(x.view);
+  return view ? { request: x.request as number, view } : null;
 }
 
-/** The arguments of one page of dash.history (the newest first). */
-export function historyArgs(offset = 0, limit = 50): { limit: number; offset: number } {
-  const l = Math.min(PAGE_MAX, Math.max(1, Math.floor(Number.isFinite(limit) ? limit : 50)));
-  return { limit: l, offset: Math.max(0, Math.floor(Number.isFinite(offset) ? offset : 0)) };
+/** A "history_changed" push: its number, or null when it is not one. */
+export function asChanged(x: unknown): number | null {
+  return isObj(x) && x.schema === 1 ? count(x.seq) : null;
+}
+
+/** The arguments of one page of dash.history (the newest first); request: the page's own number, echoed. */
+export function historyArgs(offset = 0, limit = PAGE, request = 0): { limit: number; offset: number; request: number } {
+  const l = Math.min(PAGE_MAX, Math.max(1, Math.floor(Number.isFinite(limit) ? limit : PAGE)));
+  return { limit: l, offset: Math.min(OFFSET_MAX, Math.max(0, Math.floor(Number.isFinite(offset) ? offset : 0))),
+    request: Math.max(0, Math.floor(Number.isFinite(request) ? request : 0)) % REQUEST_MAX };
 }
