@@ -389,14 +389,19 @@ def pack_links(root=ROOT):
 
 
 _LINKED = {}
+LAB_TITLES_CLIENT = "cosmic"      # <project>/lab_titles/<pack>.png: cut from the Cosmic lab client
 
 
 def linked_titles(root, client):
     """{map id: title image} - the legacy Cosmic lab titles (<project>/lab_titles/<pack id>.png) of the packs LINKED
     to a `client` id (pack_links.json). Read directly as title files - no map pack, map.json or monster library is
     loaded. Loaded once per (root, client); call reload_linked_titles() if the files change. Documented legacy
-    dependency (D56): kept until those maps have catalog titles (Perion Street Corner has no geometry)."""
+    dependency (D56): kept until those maps have catalog titles (Perion Street Corner has no geometry).
+    0.1.7 C3: the lab titles are COSMIC pictures - another client (Classic) gets none ({}), whatever it is linked to:
+    its titles are the catalog's own (titles/classic)."""
     import cv2
+    if client != LAB_TITLES_CLIENT:
+        return {}
     key = (str(Path(root).resolve()), client)
     if key not in _LINKED:
         d = Path(root).resolve().parent / "lab_titles"
