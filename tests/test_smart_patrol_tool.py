@@ -469,7 +469,8 @@ class TestRb8LogOnly(unittest.TestCase):
             rc, s, d, seen = self.run_tool(["--rb8-log"], fake)
             self.assertEqual(rc, 0, fail)
             self.assertGreater(len(seen), 5, fail)                           # the session ran to its normal end
-            self.assertEqual(s["end"], "session ended", fail)
+            # (its 3 s end: the loop's end, or the session's own time limit - timing only, see the native variant)
+            self.assertIn(s["end"], ("session ended", "session time limit 3 s"), fail)
             self.assertIn(fail if fail == "stop" else "not started", s["rb8_log"]["error"], fail)
             self.assertEqual(s["rb8_log"]["started"], fail == "stop", fail)
 
@@ -586,7 +587,11 @@ class TestRb8NativeLifecycle(TestRb8LogOnly):
     def test_a_recoverable_native_failure_never_stops_the_session(self):
         fake = NativeRb8("disabled", "native routine refused a call (apply: buffer too small)")
         rc, s, d, seen = self.run_dry(["--rb8-log", "--rb8-native"], fake)
-        self.assertEqual((rc, s["end"]), (0, "session ended")); self.assertGreater(len(seen), 5)
+        # the session runs to its 3 s end: the tool's loop end ("session ended") or, when the tick near 3 s lands after
+        # the session's own clock (started before the loop's, at the session's construction) passed 3 s, the
+        # session's time limit. Which of the two comes first is timing only (more often the second under load).
+        self.assertEqual(rc, 0); self.assertIn(s["end"], ("session ended", "session time limit 3 s"))
+        self.assertGreater(len(seen), 5)
         self.assertIsNone(s["native_fault"])
         self.assertEqual(s["rb8_log"]["native"]["state"], "disabled")        # ... and the record says why
         self.assertIn("refused a call", s["rb8_log"]["native"]["reason"])

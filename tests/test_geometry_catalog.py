@@ -203,11 +203,24 @@ class TestLabWindowDisplay(unittest.TestCase):
 
 
 class TestIsolation(unittest.TestCase):
+    # F-13 slice 1 (4621ed9, 2026-12-07; owner-mandated: the customer Start runs Smart Patrol, which navigates on the
+    # catalog's geometry): the farm panel hosts Smart Patrol's start chain, whose catalog and map identity come from
+    # the catalog. That use is allowed ONLY inside these Smart Patrol methods; the rest of the panel (the FarmLoop
+    # path) stays as isolated from the catalog as the modules below.
+    FARM_PANEL_SMART_PATROL = {"_sp_catalog", "_sp_chosen", "sp_identity"}
+
     def test_no_decision_recognition_or_safety_module_uses_the_catalog(self):
+        import ast
         src = Path(GC.__file__).resolve().parent
         for f in list((src / "farm").glob("*.py")) + list((src / "perception").glob("*.py")) + [
-                src / "engine.py", src / "maplib.py", src / "capture.py", src / "ui" / "farm_panel.py"]:
+                src / "engine.py", src / "maplib.py", src / "capture.py"]:
             self.assertNotIn("geometry_catalog", f.read_text(encoding="utf-8"), f.name)
+        text = (src / "ui" / "farm_panel.py").read_text(encoding="utf-8")
+        defs = [d for d in ast.walk(ast.parse(text)) if isinstance(d, (ast.FunctionDef, ast.AsyncFunctionDef))]
+        for n, line in enumerate(text.splitlines(), 1):
+            if "geometry_catalog" in line:
+                inner = max((d for d in defs if d.lineno <= n <= d.end_lineno), key=lambda d: d.lineno, default=None)
+                self.assertIn(getattr(inner, "name", None), self.FARM_PANEL_SMART_PATROL, f"farm_panel.py:{n}")
 
 
 if __name__ == "__main__":
