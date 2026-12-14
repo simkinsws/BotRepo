@@ -383,12 +383,28 @@ class TestM4ClassicAndUnknownClientKeepThePackPath(Base):
                     "loading screen - or this map has no farming setup yet. Choose your map below (or Unknown map, "
                     "Practice only).")
 
-    def check_pack_path(self, size):
+    CLASSIC_CATALOG_NOTE = ("The map was not recognised automatically ({}). The minimap title may be hidden or unreadable "
+                            "- for example the minimap is closed or minimised, another window covers the top-left of the "
+                            "game, a loading screen - or this map has no farming setup yet, or its minimap title is not "
+                            "verified for the Classic client (automatic recognition on Classic works only on the 2 maps "
+                            "with a verified title). Choose your map below (or Unknown map, Practice only).")
+
+    def check_pack_path(self, size, classic=False):
+        """The pack chooser. classic: CHANGED in 0.1.7 (T2) - a client identified as Classic is checked against the
+        catalog's verified Classic titles, never the pack titles (tests/test_classic_startup_identity_017); the chooser
+        that follows is still the pack chooser."""
         s = self.session([game(size=size)], size=size)
-        with mock.patch.object(s, "_catalog_pack", side_effect=AssertionError("catalog path")):
-            self.assertTrue(s.start())
-        note, = self.chooser_notes()
-        self.assertEqual(note, self.CLASSIC_NOTE.format("best title match 0.00, 0.90 needed"))
+        if classic:
+            with mock.patch.object(maplib, "identify", side_effect=AssertionError("pack titles")):
+                self.assertTrue(s.start())
+            note, = self.chooser_notes()
+            self.assertEqual(note, self.CLASSIC_CATALOG_NOTE.format("no map title >= 0.9 (best 0.00)"))
+            self.assertIsNone(s.client)
+        else:
+            with mock.patch.object(s, "_catalog_pack", side_effect=AssertionError("catalog path")):
+                self.assertTrue(s.start())
+            note, = self.chooser_notes()
+            self.assertEqual(note, self.CLASSIC_NOTE.format("best title match 0.00, 0.90 needed"))
         self.assertFalse(s.catalog_flow); self.assertIsNone(s.identity)
         rows = s.chooser_rows()
         self.assertEqual([r["id"] for r in rows], [p.id for p in self.packs])     # the pack chooser
@@ -438,7 +454,7 @@ class TestM4ClassicAndUnknownClientKeepThePackPath(Base):
         return w
 
     def test_classic(self):
-        s = self.check_pack_path(CLASSIC)
+        s = self.check_pack_path(CLASSIC, classic=True)
         self.assertEqual(game_client.client(), "classic")
         self.assertEqual(self.no_window(s), self.NO_WINDOW_BOTH)    # Automatic: CHANGED in 0.1.3 (accepted) - with no
         self.assertIsNone(game_client.client())                      # window the client is not identified: both sizes
@@ -457,7 +473,7 @@ class TestM4ClassicAndUnknownClientKeepThePackPath(Base):
 
     def test_a_manual_classic_choice_wins_over_an_800x600_window(self):
         game_client.save(self.store, game_client.CLASSIC)          # Settings > Game client = Classic (saved: the bot
-        s = self.check_pack_path(COSMIC)                            # window loads it when it opens)
+        s = self.check_pack_path(COSMIC, classic=True)              # window loads it when it opens)
         self.assertFalse(s.cosmic_catalog())
         self.assertEqual(self.no_window(s), self.NO_WINDOW_CLASSIC)
         self.old_lines(s, COSMIC)

@@ -57,8 +57,9 @@ class MapSession:
                  client=None):
         """catalog + client (Cosmic lab): the start-up map check identifies the client-scoped CATALOG map id (catalog
         titles + calibrations; no map pack needed). catalog without client (release 0.1.3, every build outside the
-        lab): the same catalog check once the first game picture identifies a Cosmic client (msbot.client); Classic
-        or a client not identified: the pack titles. Without a catalog: the pack titles, unchanged."""
+        lab): the same catalog check once the first game picture identifies a Cosmic client (msbot.client); 0.1.7 (T2):
+        a Classic client, the catalog's verified Classic titles; a client not identified: the pack titles. Without a
+        catalog: the pack titles, unchanged."""
         from .ui.main_window import MainWindow
         self.store, self.packs, self.grab, self.old_store = store, packs, grab, old_store
         self.catalog, self.client = catalog, client
@@ -112,12 +113,23 @@ class MapSession:
         return (self.catalog is not None and not maplib.lab_mode()
                 and game_client.client() == game_client.COSMIC)
 
+    def classic_catalog(self):
+        """0.1.7 (T2): True when this session checks the catalog's VERIFIED Classic titles - a catalog is open, not the
+        lab launcher, and msbot.client identifies Classic (the 1366x768 window, or the user's Settings choice). Only the
+        maps verified offline for Classic have a Classic catalog title (geometry_catalog titles/classic); any other
+        Classic map stays unrecognised and the user chooses it - never guessed from a pack title or another client's."""
+        from . import client as game_client
+        from . import maplib
+        return (self.catalog is not None and not maplib.lab_mode()
+                and game_client.client() == game_client.CLASSIC)
+
     def auto_pack(self):
         """The pack to open, or None with self.start_note set (-> the chooser). Bounded retries; pictures only.
         Catalog path (self.catalog + self.client, the lab): see _catalog_pack. Release 0.1.3, every build outside the
         lab: once a picture identifies a Cosmic client (cosmic_catalog), the same catalog path from that picture on.
-        Pack path (Classic, or a client not identified): the pack whose title scores >= maplib.TITLE_MIN on one
-        picture - unchanged."""
+        0.1.7 (T2): once a picture identifies a Classic client (classic_catalog), the same rule over the catalog's
+        verified Classic titles (_classic_pack). Pack path (a client not identified, or no catalog): the pack whose
+        title scores >= maplib.TITLE_MIN on one picture - unchanged."""
         import time
         from . import maplib
         if self.catalog is not None and self.client:
@@ -134,6 +146,8 @@ class MapSession:
                 self.client, self.catalog_flow = game_client.COSMIC, True
                 log.info("startup map check: Cosmic client identified - the geometry catalog's titles are checked")
                 return self._catalog_pack(first=frame)
+            elif self.classic_catalog():                  # 0.1.7 T2: a Classic client - its verified catalog titles
+                return self._classic_pack(frame)
             else:
                 pictures += 1
                 sc = maplib.identify(frame, known)
@@ -165,6 +179,21 @@ class MapSession:
         first: the picture that identified the client (auto_pack, 0.1.3) - the first of the START_TRIES pictures."""
         mid, pictures, last = self._title_run(self.recognition_titles(), self.START_TRIES, first=first)
         return self._pack_for(mid) if mid is not None else self._not_recognised(pictures, last)
+
+    def _classic_pack(self, first):
+        """0.1.7 (T2): the start-up check of a client identified as Classic - _catalog_pack over the catalog's verified
+        Classic titles (geometry_catalog.recognition_titles(catalog, "classic")); a recognised map opens its pack LINKED
+        for Classic (pack_links), as the pack path did for those maps. The identity is recorded with client "classic".
+        self.client is the session's start-up client only for this check: the chooser and Change map keep their own
+        rules (the pack chooser for Classic; no Classic id ever reaches the Cosmic catalog rows)."""
+        from . import client as game_client
+        prev, self.client = self.client, game_client.CLASSIC
+        log.info("startup map check: Classic client identified - the geometry catalog's verified Classic titles are "
+                 "checked")
+        try:
+            return self._catalog_pack(first=first)
+        finally:
+            self.client = prev
 
     def _title_run(self, titles, tries, first=None, early=False, what="startup map check"):
         """The start-up title rule over up to `tries` pictures (the one place maps_app uses title_check): observe/decide
@@ -228,7 +257,14 @@ class MapSession:
         """Step 5: a catalog identity (recognised at start-up, or - 0.1.3 - a catalog map chosen by hand) -> that map's
         own settings (msbot.map_settings: the one place for its farm values, which Smart Patrol reads too); otherwise
         nothing changes. The start-up record says how it is known: a hand choice is recorded as CHOSEN (never as
-        recognised or verified)."""
+        recognised or verified).
+        0.1.7 (T2): a Classic identity is NOT applied to the window: the map settings are keyed by the map id alone (one
+        folder for both clients, so Cosmic's edges and learned scale would reach Classic), and the window's identity
+        displays are Cosmic's (MainWindow.GEO_CLIENT). The Classic window keeps its set-up's values, as before T2."""
+        if self.identity is not None and self.identity[0] == "classic":
+            log.info("startup map check: Classic identity %s - the set-up's own values are used (no map settings)",
+                     self.identity[1])
+            return
         if self.identity is not None and hasattr(classic_window, "use_map_settings"):
             classic_window.use_map_settings(self.identity[1], linked=self.identity[3] is not None)
         if self.identity is not None and hasattr(classic_window, "set_startup_map"):   # A1: shown before Connect
@@ -249,6 +285,14 @@ class MapSession:
                                "below - search by name, street or map id. A map you choose by hand is not "
                                "verified: Smart Patrol checks it in the game at Start, before it presses any key."
                                % (detail, n))
+        elif self.client == "classic":               # 0.1.7 T2: the Classic catalog check - the pack chooser follows
+            n = len(self.recognition_titles())
+            self.start_note = ("The map was not recognised automatically (%s). The minimap title may be hidden or "
+                               "unreadable - for example the minimap is closed or minimised, another window covers the "
+                               "top-left of the game, a loading screen - or this map has no farming setup yet, or its "
+                               "minimap title is not verified for the Classic client (automatic recognition on Classic "
+                               "works only on the %d maps with a verified title). Choose your map below (or Unknown "
+                               "map, Practice only)." % (detail, n))
         else:
             self.start_note = ("The map was not recognised automatically (%s). The minimap title may be hidden or "
                                "unreadable - for example the minimap is closed or minimised, another window covers the "
