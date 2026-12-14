@@ -9,7 +9,7 @@
    - a refused request (no open map, a question open, any other refusal) or one never answered is a typed state; the
      view of an earlier map is never kept once the app says no map is open;
    - a result is taken only for the request in flight and the page now chosen. */
-import { HISTORY_CMD, PAGE, asChanged, asHistoryResult, historyArgs, type HistoryView } from "./model";
+import { HISTORY_CMD, NO_FILTER, PAGE, asChanged, asHistoryResult, historyArgs, type HistoryFilter, type HistoryView } from "./model";
 
 export const REFRESH_GAP_MS = 1000;        // a live refresh at most once per second
 export const RESULT_TIMEOUT_MS = 15000;    // no view by then: no_answer (the app gives up its parse after 10 s)
@@ -25,6 +25,7 @@ export interface HistoryState {
   view: HistoryView | null;   // the latest view (kept while a refresh loads or after a later no_answer)
   offset: number;             // the page chosen
   limit: number;
+  filter: HistoryFilter;      // the filters chosen (applied by the app)
   refreshing: boolean;        // a request is in flight (a live refresh included)
   refusal: Refusal | null;    // status refused: why
   detail: string | null;      // the app's refusal text, unchanged (data)
@@ -47,19 +48,20 @@ export function refusalOf(detail: string): Refusal {
 }
 
 export function statusOf(view: HistoryView): HistoryStatus {
-  return !view.readable ? "unreadable" : view.count === 0 ? "empty" : "ready";
+  // empty: nothing recorded yet; runs that only miss the filters are a ready view with no row (the screen says so)
+  return !view.readable ? "unreadable" : view.countAll === 0 ? "empty" : "ready";
 }
 
 /** The state before the first view: loading the newest page. */
 export function initialState(limit = PAGE): HistoryState {
-  return { status: "loading", view: null, offset: 0, limit: historyArgs(0, limit).limit, refreshing: false, refusal: null,
-    detail: null };
+  return { status: "loading", view: null, offset: 0, limit: historyArgs(0, limit).limit, filter: NO_FILTER, refreshing: false,
+    refusal: null, detail: null };
 }
 
 export class HistoryLoader {
   private s: HistoryState;
   private seq = 0;
-  private inflight: { request: number; offset: number } | null = null;
+  private inflight: { request: number; offset: number; filter: HistoryFilter } | null = null;
   private pending: "now" | "later" | null = null;   // asked while a request was in flight: asked after it
   private lastAsk = -Infinity;
   private gapTimer: unknown = null;
@@ -84,6 +86,12 @@ export class HistoryLoader {
     this.ask(true);
   }
 
+  /** Filter the runs (the app applies it): back to the first page, asked at once. */
+  setFilter(filter: HistoryFilter): void {
+    this.update({ filter, offset: 0 });
+    this.ask(true);
+  }
+
   /** Ask the current page again now (e.g. a retry after refused / no_answer). */
   refresh(): void { this.ask(true); }
 
@@ -97,7 +105,7 @@ export class HistoryLoader {
   result(payload: unknown): void {
     const r = asHistoryResult(payload);
     if (this.stopped || !r || !this.inflight || r.request !== this.inflight.request) return;
-    const forPage = this.inflight.offset === this.s.offset;
+    const forPage = this.inflight.offset === this.s.offset && this.inflight.filter === this.s.filter;
     this.finish();
     if (forPage) this.update({ status: statusOf(r.view), view: r.view, refusal: null, detail: null });
     else this.pending = "now";                                   // the user chose another page meanwhile
@@ -121,8 +129,8 @@ export class HistoryLoader {
     }
     if (this.gapTimer !== null) { this.d.clear(this.gapTimer); this.gapTimer = null; }
     const request = this.seq = (this.seq % 2147483646) + 1;
-    const offset = this.s.offset;
-    this.inflight = { request, offset };
+    const offset = this.s.offset, filter = this.s.filter;
+    this.inflight = { request, offset, filter };
     this.lastAsk = this.d.now();
     this.update({ refreshing: true });
     this.resultTimer = this.d.set(() => {                       // no view in time: no_answer (the view is kept)
@@ -131,7 +139,7 @@ export class HistoryLoader {
       this.update({ status: "no_answer", refusal: null, detail: null });
       this.next();
     }, RESULT_TIMEOUT_MS);
-    this.d.send(HISTORY_CMD, historyArgs(offset, this.s.limit, request)).then((reply) => {
+    this.d.send(HISTORY_CMD, { ...historyArgs(offset, this.s.limit, request, filter) }).then((reply) => {
       if (this.stopped || this.inflight?.request !== request || reply.ok) return;   // ok: the view follows by push
       this.finish();
       if (reply.detail === NO_REPLY) this.update({ status: "no_answer", refusal: null, detail: null });

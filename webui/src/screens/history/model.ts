@@ -71,18 +71,32 @@ export interface Totals {
   expUnknown: number;
 }
 
+/** One map of the history (the map filter's choices): every run counted, the newest name. */
+export interface HistoryMap { id: string; name: string | null; count: number }
+
+/** The screen's filters, applied by the app (so they hold across pages); null: not filtered. */
+export interface HistoryFilter {
+  since: number | null;                    // runs that started at or after this time (UTC epoch seconds)
+  mapId: string | null;
+  statuses: Status[] | null;
+}
+export const NO_FILTER: HistoryFilter = { since: null, mapId: null, statuses: null };
+
 export interface HistoryView {
   readable: boolean;                       // false: the history file could not be read (nothing listed)
-  count: number;                           // runs in the history
+  count: number;                           // runs matching the filters
+  countAll: number;                        // every run in the history (0: nothing recorded yet)
+  maps: HistoryMap[];                      // every map of the history, most runs first
+  statusCounts: Partial<Record<Status, number>>;   // within the date and map filters (the status chips)
   offset: number;
   limit: number;
   more: boolean;                           // older runs beyond this page
   corruptLines: number;                    // lines skipped as unreadable
   sessions: Session[];                     // newest first
-  totals: Totals;                          // of every run, not only this page
+  totals: Totals;                          // of the filtered runs, not only this page
 }
 
-const STATUSES: Status[] = ["running", "completed", "stopped_by_user", "emergency_stop", "app_closed", "restarted",
+export const STATUSES: Status[] = ["running", "completed", "stopped_by_user", "emergency_stop", "app_closed", "restarted",
   "stopped", "error", "interrupted"];
 const EXACTNESS: Exactness[] = ["exact", "range", "at_least", "unknown"];
 const UNENDED: Status[] = ["running", "interrupted", "unknown"];
@@ -143,8 +157,20 @@ export function asHistory(x: unknown): HistoryView | null {
   const totals = asTotals(x.totals);
   if (!totals) return null;
   const sessions = x.sessions.map(asSession).filter((s): s is Session => s !== null);
+  const maps = Array.isArray(x.maps) ? x.maps.filter((m): m is Record<string, unknown> => isObj(m) && typeof m.id === "string" && !!m.id)
+    .map((m) => ({ id: m.id as string, name: str(m.name), count: count(m.count) ?? 0 })) : [];
+  const statusCounts: Partial<Record<Status, number>> = {};
+  if (isObj(x.status_counts)) {
+    for (const [k, v] of Object.entries(x.status_counts)) {
+      const n = count(v);
+      if (n === null) continue;
+      const st: Status = STATUSES.includes(k as Status) ? k as Status : "unknown";
+      statusCounts[st] = (statusCounts[st] ?? 0) + n;
+    }
+  }
+  const total = count(x.count) ?? sessions.length;
   return {
-    readable: x.readable, count: count(x.count) ?? sessions.length, offset: count(x.offset) ?? 0,
+    readable: x.readable, count: total, countAll: count(x.count_all) ?? total, maps, statusCounts, offset: count(x.offset) ?? 0,
     limit: count(x.limit) ?? PAGE_MAX, more: x.more === true, corruptLines: count(x.corrupt_lines) ?? 0, sessions, totals,
   };
 }
@@ -161,9 +187,19 @@ export function asChanged(x: unknown): number | null {
   return isObj(x) && x.schema === 1 ? count(x.seq) : null;
 }
 
-/** The arguments of one page of dash.history (the newest first); request: the page's own number, echoed. */
-export function historyArgs(offset = 0, limit = PAGE, request = 0): { limit: number; offset: number; request: number } {
-  const l = Math.min(PAGE_MAX, Math.max(1, Math.floor(Number.isFinite(limit) ? limit : PAGE)));
-  return { limit: l, offset: Math.min(OFFSET_MAX, Math.max(0, Math.floor(Number.isFinite(offset) ? offset : 0))),
-    request: Math.max(0, Math.floor(Number.isFinite(request) ? request : 0)) % REQUEST_MAX };
+export interface HistoryArgs {
+  limit: number; offset: number; request: number; since: number | null; map_id: string | null; statuses: Status[] | null;
 }
+/** The arguments of one page of dash.history (the newest first); request: the page's own number, echoed; the filters as
+    the app takes them (null: not filtered; "unknown" is never sent). */
+export function historyArgs(offset = 0, limit = PAGE, request = 0, filter: HistoryFilter = NO_FILTER): HistoryArgs {
+  const l = Math.min(PAGE_MAX, Math.max(1, Math.floor(Number.isFinite(limit) ? limit : PAGE)));
+  const since = filter.since !== null && Number.isFinite(filter.since) && filter.since >= 0 ? Math.floor(filter.since) : null;
+  return { limit: l, offset: Math.min(OFFSET_MAX, Math.max(0, Math.floor(Number.isFinite(offset) ? offset : 0))),
+    request: Math.max(0, Math.floor(Number.isFinite(request) ? request : 0)) % REQUEST_MAX, since,
+    map_id: filter.mapId ? filter.mapId : null,
+    statuses: filter.statuses === null ? null : filter.statuses.filter((x) => STATUSES.includes(x)) };
+}
+
+/** Whether a filter is set (the Clear filters button, the filtered-empty state). */
+export const filtered = (f: HistoryFilter) => f.since !== null || f.mapId !== null || f.statuses !== null;

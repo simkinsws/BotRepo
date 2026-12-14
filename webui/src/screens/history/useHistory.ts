@@ -8,12 +8,14 @@
 import { useEffect, useState } from "react";
 import { CH, hub, send, subscribe } from "@/bridge";
 import { HistoryLoader, initialState, type HistoryState } from "./loader";
-import { HISTORY_CH, HISTORY_CHANGED_CH, PAGE } from "./model";
+import { HISTORY_CH, HISTORY_CHANGED_CH, PAGE, type HistoryFilter } from "./model";
 
 export interface UseHistory {
   state: HistoryState;
   /** Show the page of runs starting at `offset` (0: the newest; the next page: view.offset + view.limit). */
   showPage: (offset: number) => void;
+  /** Filter the runs (applied by the app; back to the first page). */
+  setFilter: (f: HistoryFilter) => void;
   /** Ask the current page again now (e.g. after refused / no_answer). */
   refresh: () => void;
 }
@@ -38,5 +40,5 @@ export function useHistory(limit: number = PAGE): UseHistory {
     l.start();
     return () => { l.stop(); offResult(); offChanged(); offApp(); setLoader(null); };
   }, [limit]);
-  return { state, showPage: (offset) => loader?.page(offset), refresh: () => loader?.refresh() };
+  return { state, showPage: (offset) => loader?.page(offset), setFilter: (f) => loader?.setFilter(f), refresh: () => loader?.refresh() };
 }
