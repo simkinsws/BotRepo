@@ -37,6 +37,10 @@ log = logging.getLogger("msbot.geometry_catalog")
 ROOT = Path(__file__).resolve().parent.parent / "geometry_catalog"
 SCHEMA = 5                       # 3: optional per-map "wz" (enrichment sidecars, 2026-12-06); 4: + wz.field_limit;
 #                                  5: + wz.x_extent
+WZ_CLIENTS = ("cosmic",)         # 0.1.7: the clients whose WZ data the enrichment sidecars ARE (msbot.wz_map reads
+                                 # the Cosmic client's data). Another client (Classic): the WZ getters below give None
+                                 # (unknown) when it is named - its ladders, foothold flags, scale and extent are not
+                                 # verified to be the same
 ENRICH_DIR = "enrichment"        # geometry_catalog/enrichment/<map id>.json (GENERATED, msbot.wz_map)
 
 
@@ -261,44 +265,51 @@ class Catalog:
         e = self.maps[mid]
         return G.load_files(str(self.root / e["json"]), str(self.root / e["png"]), mid)
 
-    # --- WZ semantics (enrichment sidecars, msbot.wz_map). None = unknown for this map: a consumer keeps its default
-    def scale(self, mid):
+    # --- WZ semantics (enrichment sidecars, msbot.wz_map). None = unknown for this map: a consumer keeps its default.
+    # `client` (0.1.7): the game client the consumer plays; None = not named (every consumer before 0.1.7: the data as
+    # stored, Cosmic's). A client outside WZ_CLIENTS gets None (unknown) from every getter: never Cosmic's WZ values
+    def _wz(self, mid, client=None):
+        if client is not None and client not in WZ_CLIENTS:
+            return None
+        return (self.maps.get(mid) or {}).get("wz")
+
+    def scale(self, mid, client=None):
         """screen (= world) px per minimap px of the map (2 ** WZ mag), or None if unknown."""
-        w = (self.maps.get(mid) or {}).get("wz")
+        w = self._wz(mid, client)
         return None if w is None else float(w["scale"])
 
-    def ladders(self, mid):
+    def ladders(self, mid, client=None):
         """[True = ladder, False = rope] per rope index of the map's geometry (WZ flag l), or None if unknown."""
-        e = self.maps.get(mid) or {}
-        if "wz" not in e:
+        w = self._wz(mid, client)
+        if w is None:
             return None
-        lad = set(e["wz"]["ladders"])
-        return [i in lad for i in range(e.get("ropes", 0))]
+        lad = set(w["ladders"])
+        return [i in lad for i in range(self.maps[mid].get("ropes", 0))]
 
-    def floor_flags(self, mid):
+    def floor_flags(self, mid, client=None):
         """{floor index: {WZ foothold flag: value}} of the flagged floors (e.g. forbidFallDown), or None if unknown."""
-        w = (self.maps.get(mid) or {}).get("wz")
+        w = self._wz(mid, client)
         return None if w is None else {int(i): dict(f) for i, f in w["floor_flags"].items()}
 
-    def field_limit(self, mid):
+    def field_limit(self, mid, client=None):
         """the map's WZ fieldLimit bits (info; e.g. 0x20000 CANNOTJUMPDOWN), or None if unknown."""
-        w = (self.maps.get(mid) or {}).get("wz")
+        w = self._wz(mid, client)
         return None if w is None or w.get("field_limit") is None else int(w["field_limit"])
 
-    def x_extent(self, mid):
+    def x_extent(self, mid, client=None):
         """(min, max) x (minimap px) over ALL of the map's WZ footholds, walls included (msbot.wz_map.x_extent), or None
         if unknown (no joined sidecar, a sidecar before schema 3, or an unusable value)."""
-        w = (self.maps.get(mid) or {}).get("wz")
+        w = self._wz(mid, client)
         try:
             lo, hi = (float(v) for v in w["x_extent"])
         except (TypeError, ValueError, KeyError, AttributeError):
             return None
         return (lo, hi) if lo <= hi else None
 
-    def enrichment(self, mid):
+    def enrichment(self, mid, client=None):
         """the map's full enrichment sidecar (msbot.wz_map.enrichment) or None; read on demand."""
         e = self.maps.get(mid) or {}
-        if "enrichment" not in e:
+        if "enrichment" not in e or (client is not None and client not in WZ_CLIENTS):
             return None
         return json.loads((self.root / e["enrichment"]).read_text(encoding="utf-8"))
 

@@ -326,6 +326,11 @@ REQ_GROWTH_PCT = 2       # ASSUMED: every level needs at least 2 % more EXP than
 REQ_SHARED = (223_471_711,)   # server data, MEASURED in Cosmic's ExpTable.java: the requirement levels 162 AND 163
                               # share (REQ_GROWTH_PCT's only exception). A break whose chains can both hold it cannot
                               # rule out 162 -> 163, so its level change is unknown (ExpTracker._decide)
+SERVER_DATA_CLIENTS = (None, "cosmic")   # 0.1.7: the clients whose server data S4, S6 and REQ_SHARED are MEASURED for
+                                          # (Cosmic); None = a host that does not name its client (every host before
+                                          # 0.1.7): Cosmic, as before. Any other client (Classic): ExpTracker(client)
+UNVERIFIED_FALL = ("a fall: telling a death from a level-up needs the game's EXP rules, which are Cosmic data, not "
+                   "verified for this game client")
 GAP_MAX_S = 5.0         # a step whose EXP text went unread longer than this (last read of P -> first read of N) may
                          # hide a death and the gains before it: only its visible rise counts, as a lower bound
 
@@ -444,11 +449,12 @@ class ExpTracker:
     for a break: where the merged chain can hold that requirement, the level change is unknown (levels_gained None).
     It never makes an EXP figure exact.
 
-    CLIENT: the tracker gets readings only and does not know which client it reads (nothing passes the client to it
-    or to the dashboard's provider). S6, and with it "no level change across a break", is MEASURED for Cosmic
-    (ExpTable.java) and applied unchanged to the other client (1366x768), where it is an UNVALIDATED ASSUMPTION: that
-    client's requirements are unmeasured beyond level 8 (840). REQ_SHARED is Cosmic data; elsewhere it can only make a
-    level change unknown.
+    CLIENT (0.1.7): the host names the client the readings come from (`client`; the Dashboard: DashboardStats.start).
+    S4, S6 (and with it "no level change across a break") and REQ_SHARED are MEASURED for Cosmic (Character.java,
+    ExpTable.java). Cosmic, and a host that names no client (as before 0.1.7), get them as described above. The other
+    client (Classic, 1366x768) gets NONE of them: its death penalty and requirements are unmeasured (beyond level 8,
+    840), so every fall is a break whose level change stays unknown (UNVERIFIED_FALL): the EXP is a lower bound from
+    the first fall on and levels_gained None; rises are counted exactly (they read the display only, S1 - S3).
 
     RESIDUAL, not a break: an unread stretch of any length that ends on the value it began with has no step, so it
     counts nothing. Gains followed by a death that takes back exactly them would hide there: from EXP 0 (a death takes
@@ -463,10 +469,13 @@ class ExpTracker:
 
     Host requirements: call reset() at every session start and character change (not detectable: another character
     reads like a death or a level-up); feed readings at about 1 Hz or more (a value needs `confirm` readings, and a
-    step over GAP_MAX_S counts only as a lower bound)."""
+    step over GAP_MAX_S counts only as a lower bound).
 
-    def __init__(self, confirm=2):
-        self.confirm = confirm
+    `client` (0.1.7): the game client the readings come from (msbot.client; CLIENT above)."""
+
+    def __init__(self, confirm=2, client=None):
+        self.confirm, self.client = confirm, client
+        self.server_data = client in SERVER_DATA_CLIENTS     # 0.1.7: S4 / S6 / REQ_SHARED hold (Cosmic, as before)
         self.t0 = self.t_last = None
         self.frames = self.frames_read = self.frames_level = 0
         self._cand, self._cand_n, self._cand_level, self._cand_t = None, 0, None, None
@@ -539,6 +548,10 @@ class ExpTracker:
             why = f"a fall after {self._cand_after} reading(s) not confirmed or not read"
         if why is None and exp >= pexp and _meet(self.need, bounds) is None:
             why, fits = "a rise that does not fit one requirement", False
+        if not self.server_data:                         # 0.1.7: S4 / S6 / REQ_SHARED not verified for this client
+            fits = False                                 # no break's level change is decided from them
+            if why is None and exp < pexp:
+                why = UNVERIFIED_FALL                    # a death or a level-up: not decided, a lower bound
         if why is None and ppct - pct_h >= LEVELUP_DROP_H and not _can_follow(self.need, bounds):
             why, fits = "a level-up fall onto a smaller requirement", False
         if why is not None:
@@ -631,9 +644,10 @@ class ExpTracker:
             self.level_q = prev
             self._decide()
 
-    def reset(self):
-        """Session start or character change: clears everything."""
-        self.__init__(self.confirm)
+    def reset(self, client=None, keep=True):
+        """Session start or character change: clears everything. The client stays unless one is given (keep=False:
+        client None = a host that does not name it, Cosmic's rules as before)."""
+        self.__init__(self.confirm, self.client if keep and client is None else client)
 
     def summary(self, now=None):
         """The session figures; `now` (same clock as update) extends the session duration past the latest reading."""

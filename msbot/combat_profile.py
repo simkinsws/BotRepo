@@ -324,10 +324,32 @@ def load(path):
     return from_bytes(raw)
 
 
-@functools.lru_cache(maxsize=1)
-def profile():
-    """The bundled combat profile of the client the bot supports today (Cosmic), read once per process."""
-    p = load(release.resource_path("msbot/assets/combat/combat.cosmic.1.json"))     # = RESOURCE (a literal: the bundle scan)
+# 0.1.7: the clients with their own bundled combat data. Another client never gets the Cosmic data: its skill values
+# (range, MP cost, ...) are not verified for it, so it gets the generic profile with this note.
+NOT_VERIFIED_WHY = "there is no combat data for the {name} client, and the Cosmic data is not verified for {name}"
+
+
+@functools.lru_cache(maxsize=4)
+def _client_profile(client):
+    if client == "cosmic":
+        p = load(release.resource_path("msbot/assets/combat/combat.cosmic.1.json"))  # = RESOURCE (literal: bundle)
+    else:
+        from .client import NAMES
+        p = generic(NOTE.format(why=NOT_VERIFIED_WHY.format(name=NAMES.get(client, client))))
     if p.note:
         log.warning("combat profile: %s", p.note)
     return p
+
+
+def profile(client=None):
+    """The bundled combat profile of `client`, read once per process and client. None: the identified game client
+    (msbot.client.calibration_client(): Cosmic while not identified, exactly as before). Cosmic: its own file. Another
+    client (0.1.7: Classic): its own file once one exists; today the generic profile (the basic attack only) with a
+    note that the Cosmic data is not verified for it - never the Cosmic values."""
+    if client is None:
+        from .client import calibration_client
+        client = calibration_client()
+    return _client_profile(client)
+
+
+profile.cache_clear = _client_profile.cache_clear          # tests: one cache for every client

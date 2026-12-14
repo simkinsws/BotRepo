@@ -22,7 +22,7 @@ import numpy as np
 
 from .config import VitalsConfig
 from .observation import Status
-from .perception.stats import GAP_MAX_S, ExpTracker, StatsReader, StatsReading
+from .perception.stats import GAP_MAX_S, SERVER_DATA_CLIENTS, ExpTracker, StatsReader, StatsReading
 from .perception.vitals import bar_percent
 
 log = logging.getLogger(__name__)
@@ -92,7 +92,7 @@ class DashboardStats:
         self._clear()
 
     # ------------------------------------------------------------------------------------------------ control
-    def _clear(self):
+    def _clear(self, client=None):
         self._gen += 1                    # an update still reading for the old session is discarded
         self._state = IDLE
         self._t_start = self._t_first = self._t_last = self._t_stop = self._next_exp = None
@@ -103,15 +103,20 @@ class DashboardStats:
         # unknown), the run's count then (start(): its count at the start), and how the start-side counting began
         self._atk_t, self._atk_n, self._atk_why = None, 0, None
         self._errors = 0
-        self._tracker.reset()
+        self._tracker.reset(client, keep=False)
 
-    def start(self, now, attacks=None):
+    def start(self, now, attacks=None, client=None):
         """A new session at `now` (clears the previous one). `attacks`: the run's attack bursts sent so far at `now`
         (a Reset during a run: its count then); the session counts bursts from it. None, or not an int >= 0: 0 (any
-        count above it then reads as a burst: conservative)."""
+        count above it then reads as a burst: conservative). `client` (0.1.7): the game client of the session
+        (msbot.client); None or Cosmic: as before; another (Classic): the EXP tracker assumes no Cosmic EXP rule
+        (perception.stats.ExpTracker) - logged."""
         attacks = _count(attacks)
+        if client not in SERVER_DATA_CLIENTS:
+            log.info("session EXP: the death / level-up rules are Cosmic data, not verified for the %s client - "
+                     "after a fall the EXP is a lower bound and the levels gained unknown", client)
         with self._lock:
-            self._clear()
+            self._clear(client)
             self._state = RUNNING
             self._t_start = self._t_last = self._next_exp = float(now)
             self._atk_n = 0 if attacks is None else attacks
