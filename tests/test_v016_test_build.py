@@ -66,7 +66,7 @@ class TestReleaseState(unittest.TestCase):
         self.assertEqual((AC.skill_live(), AC.mp_live(), AC.jump_live()), (True, True, True))
         self.assertIs(AC.APP_EXPLORE_UNSEEN_APPROVED, True)
         self.assertEqual(AC.EXPLORE_NOTE, "exploration of platforms out of view (INV-80): on")
-        self.assertEqual(version.VERSION, "0.1.6")
+        self.assertEqual(version.VERSION, "0.1.7")                       # the 0.1.7 release line (was 0.1.6)
 
     def test_this_checkout_is_not_a_test_build_and_the_test_build_rule_stays(self):
         """release_build: this checkout is no TEST BUILD (an installer may be built; tests/test_release_build covers the
