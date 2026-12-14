@@ -1,0 +1,231 @@
+"""The session history's READ path for the future history screen (0.1.7): msbot.session_history.view() and the bridge
+command dash.history (msbot.ui.dashboard_commands). No UI.
+
+Synthetic fixtures only (a temporary data folder, the history's own writer, stand-in snapshots). No game, no input, no
+frame. Covered: a missing / empty file, newest first, the run being recorded shown as running and any other unfinished
+run as interrupted, corrupt lines skipped and counted, the page bound, totals of every run, values of the wrong type
+read as unknown, lab and normal data folders kept apart (H-4), the file unchanged byte for byte, the command registered
+with the bridge, its argument checks and that it never raises past them."""
+import json
+import os
+import unittest
+from pathlib import Path
+from types import SimpleNamespace as NS
+from unittest import mock
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from msbot import session_history as SH                                       # noqa: E402
+from msbot.ui import dashboard_commands as DC                                 # noqa: E402
+from msbot.ui.command_bridge import CommandBridge, Rejected                   # noqa: E402
+from tests.test_session_history import T0, Base, dash, run                   # noqa: E402
+from tests.test_session_history_hook import DashRig                          # noqa: E402
+
+ROW = set(SH.VIEW_TEXT) | set(SH.VIEW_NUM) | {"stats", "unknown"}
+
+
+def ended(h, i, reason="session time limit 60 s", **kw):
+    """One ended run i (start T0 + 100 i, 60 s long), written by the history's own writer."""
+    h.begin(now=1000.0 * i, wall=T0 + 100 * i, mode="smart_patrol", map_id="100040000", name=f"Map {i}")
+    h.end(reason, kw.pop("d", dash(exact=100 * i, lo=100 * i, hi=100 * i, per_hour=6000.0, ph=(6000.0, 6000.0),
+                                   levels=0, level=30)), run(), now=1000.0 * i + 60, wall=T0 + 100 * i + 60, **kw)
+
+
+class TestView(Base):
+    def test_a_missing_or_empty_file_is_an_empty_history(self):
+        for content in (None, b"", b"\n\n"):
+            if content is not None:
+                self.path.write_bytes(content)
+            v = SH.view(self.path)
+            self.assertEqual((v["readable"], v["count"], v["sessions"], v["more"], v["corrupt_lines"]),
+                             (True, 0, [], False, 0))
+            self.assertEqual(v["totals"], SH.totals([]))
+            json.dumps(v, allow_nan=False)
+        self.assertEqual(SH.view(Path(self.tmp.name) / "nowhere" / SH.FILE_NAME)["readable"], True)
+
+    def test_runs_newest_first_with_the_list_fields(self):
+        h = self.hist()
+        for i in (1, 2, 3):
+            ended(h, i)
+        v = SH.view(self.path)
+        self.assertEqual([s["map_name"] for s in v["sessions"]], ["Map 3", "Map 2", "Map 1"])
+        s = v["sessions"][0]
+        self.assertEqual(set(s), ROW)
+        self.assertEqual((s["status"], s["mode"], s["map_id"], s["duration_s"]), (SH.COMPLETED, "smart_patrol",
+                                                                                 "100040000", 60.0))
+        self.assertEqual((s["stats"]["exp_exactness"], s["stats"]["exp_gained"], s["stats"]["attack_bursts"]),
+                         (SH.EXACT, 300, 7))
+        self.assertEqual(s["started_local"], SH.iso(T0 + 300)[1])
+        self.assertNotIn("run_folder", s)                                   # only the list's fields
+
+    def test_the_recorded_run_reads_running_any_other_unfinished_run_interrupted(self):
+        old = self.hist()
+        old.begin(now=1.0, wall=T0, mode="smart_patrol", map_id="100040000")
+        old.progress(dash(exact=50, lo=50, hi=50, per_hour=3000.0, ph=(3000.0, 3000.0), levels=0), run(),
+                     now=61.0, wall=T0 + 60)                                  # an earlier process: never ended
+        h = self.hist()                                                      # this process
+        rid = h.begin(now=500.0, wall=T0 + 500, mode="smart_patrol", map_id="100040000")
+        before = self.path.read_bytes()
+        cur, prev = SH.view(self.path, open_id=rid)["sessions"]
+        self.assertEqual((cur["id"], cur["status"], cur["ended_at"], cur["duration_s"]), (rid, SH.RUNNING, None, None))
+        self.assertIn("duration_s", cur["unknown"])                          # never shown as finished
+        self.assertEqual((prev["status"], prev["ended_at"], prev["duration_s"], prev["duration_min_s"]),
+                         (SH.INTERRUPTED, None, None, 60.0))
+        self.assertEqual(prev["stats"]["exp_exactness"], SH.AT_LEAST)       # only a lower bound, never exact
+        self.assertIsNone(prev["stats"]["exp_gained"])
+        self.assertEqual(prev["stats"]["exp_gained_min"], 50)
+        self.assertIn("end_reason", prev["unknown"])
+        self.assertEqual(h.view()["sessions"][0]["status"], SH.RUNNING)      # the writer's own view: its run running
+        self.assertEqual(SH.view(self.path)["sessions"][0]["status"], SH.INTERRUPTED)   # no open run: interrupted
+        self.assertEqual(self.path.read_bytes(), before)                     # the reader converts nothing on disk
+
+    def test_a_corrupt_line_is_skipped_and_counted(self):
+        h = self.hist()
+        ended(h, 1)
+        with open(self.path, "ab") as f:
+            f.write(b'{"not": "a record"}\n[1, 2]\n{broken\n\xff\xfe\n')
+        ended(h, 2)
+        v = SH.view(self.path)
+        self.assertEqual((v["readable"], v["count"], v["corrupt_lines"]), (True, 2, 4))
+        self.assertEqual([s["map_name"] for s in v["sessions"]], ["Map 2", "Map 1"])
+
+    def test_a_stored_value_of_the_wrong_type_is_unknown_never_guessed(self):
+        bad = {"id": "r1", "status": 5, "map_name": ["x"], "duration_s": "60", "duration_min_s": float("nan"),
+               "stats": {"exp_gained": "100", "level": True, "exp_gained_min": 7, "deep": {"x": 1}},
+               "unknown": {"map_id": "no map", "bad": 3}, "future_field": "kept on disk"}
+        self.path.write_text(json.dumps(bad) + "\n", encoding="utf-8")
+        s, = SH.view(self.path)["sessions"]
+        self.assertEqual((s["status"], s["map_name"], s["duration_s"], s["duration_min_s"]), (None, None, None, None))
+        self.assertEqual(s["stats"], {"exp_gained": "100", "level": True, "exp_gained_min": 7, "deep": None})
+        self.assertEqual(s["unknown"], {"map_id": "no map"})
+        json.dumps(SH.view(self.path), allow_nan=False)
+
+    def test_the_page_bound_and_totals_of_every_run(self):
+        h = self.hist()
+        for i in range(1, 8):
+            ended(h, i)
+        v = SH.view(self.path, limit=3)
+        self.assertEqual((v["count"], v["limit"], v["offset"], v["more"], len(v["sessions"])), (7, 3, 0, True, 3))
+        self.assertEqual(v["sessions"][0]["map_name"], "Map 7")
+        last = SH.view(self.path, limit=3, offset=6)
+        self.assertEqual(([s["map_name"] for s in last["sessions"]], last["more"]), (["Map 1"], False))
+        self.assertEqual(SH.view(self.path, offset=50)["sessions"], [])
+        self.assertEqual(SH.view(self.path, limit=10_000)["limit"], SH.PAGE_MAX)      # never above the bound
+        self.assertEqual(SH.view(self.path, limit=0)["limit"], 1)
+        t = v["totals"]
+        self.assertEqual(t, SH.totals(SH.load(self.path)[0]))                       # every run, not the page
+        self.assertEqual((t["sessions"], t["by_status"], t["exp_gained"], t["play_time_s"]),
+                         (7, {SH.COMPLETED: 7}, 100 * sum(range(1, 8)), 420.0))
+
+    def test_uncertain_totals_stay_uncertain(self):
+        h = self.hist()
+        ended(h, 1)
+        ended(h, 2, d=dash(lo=40, hi=None, note="a stretch was not accounted"))   # at least 40
+        ended(h, 3, d=None)                                                        # no figures
+        t = SH.view(self.path)["totals"]
+        self.assertEqual((t["exp_gained"], t["exp_gained_min"], t["exp_gained_max"], t["exp_unknown"]),
+                         (None, 140, None, 1))
+
+    def test_an_unreadable_file_is_an_unreadable_view_without_its_error_text(self):
+        ended(self.hist(), 1)
+        with mock.patch.object(SH, "open", create=True, side_effect=PermissionError(13, "denied", str(self.path))):
+            with self.assertLogs("msbot.session_history", "WARNING"):
+                v = SH.view(self.path)
+        self.assertEqual((v["readable"], v["count"], v["sessions"]), (False, 0, []))
+        self.assertNotIn(self.tmp.name, json.dumps(v))                         # never a path to the page
+        with mock.patch.object(SH, "load", side_effect=RuntimeError("bug")), self.assertLogs("msbot.session_history"):
+            self.assertEqual(SH.view(self.path)["readable"], False)           # never raises
+
+    def test_a_read_never_writes(self):
+        h = self.hist()
+        ended(h, 1)
+        h.begin(now=9000.0, wall=T0 + 9000, mode="smart_patrol", map_id="100040000")      # left running
+        with open(self.path, "ab") as f:
+            f.write(b"{cut")                                                   # a line cut off by a crash
+        before, names = self.path.read_bytes(), sorted(os.listdir(self.tmp.name))
+        mtime = self.path.stat().st_mtime_ns
+        for _ in range(3):
+            SH.view(self.path)
+            SH.view(self.path, open_id=h.open_id, limit=1, offset=1)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.path.stat().st_mtime_ns, mtime)
+        self.assertEqual(sorted(os.listdir(self.tmp.name)), names)              # no temporary or new file
+
+
+class TestCommand(DashRig):
+    def call(self, a=None):
+        return json.loads(self.h["dash.history"]({} if a is None else a))
+
+    def test_registered_with_the_bridge_and_read_only(self):
+        self.assertIs(self.h["dash.history"].__self__, self.d)
+        bridge = CommandBridge(None, None, reply=lambda d: None)
+        self.assertIn("dash.history", bridge.extend("dash", self.h))
+        self.assertIn("dash.history", bridge.HANDLERS)
+
+    def test_the_followed_run_reads_running_then_its_end(self):
+        self.assertEqual(self.call()["sessions"], [])                         # no file yet: empty, not an error
+        self.assertFalse(self.path.exists())                                  # ... and nothing created
+        self.loop.running = True
+        self.tick()
+        before = self.path.read_bytes()
+        v = self.call()
+        self.assertEqual((v["count"], v["sessions"][0]["status"]), (1, SH.RUNNING))
+        self.assertEqual(self.path.read_bytes(), before)                     # the command wrote nothing
+        self.loop.running, self.loop.reason = False, "stopped by user (STOP FARM)"
+        self.tick()
+        s = self.call()["sessions"][0]
+        self.assertEqual((s["status"], s["end_reason"]), (SH.STOPPED_BY_USER, "stopped by user (STOP FARM)"))
+
+    def test_the_command_neither_syncs_pushes_nor_writes(self):
+        self.loop.running = True                                             # a run the timer has NOT seen yet
+        pushes = list(self.ctx.pushes)
+        self.assertEqual(self.call()["sessions"], [])
+        self.assertFalse(self.path.exists())                                 # no start written by the read
+        self.assertEqual(self.ctx.pushes, pushes)                            # nothing pushed
+        self.assertIsNone(self.d.history)
+        self.assertEqual(self.c.touched, [])
+
+    def test_an_unfinished_run_of_another_process_reads_interrupted(self):
+        other = SH.SessionHistory(self.path, version="9.9.9")
+        other.begin(now=1.0, wall=T0, mode="smart_patrol", map_id="100040000")
+        self.assertEqual(self.call()["sessions"][0]["status"], SH.INTERRUPTED)
+
+    def test_lab_and_normal_data_folders_stay_apart(self):
+        """H-4: the view reads the open map's data folder only (the file its runs are recorded in)."""
+        lab = Path(self.tmp.name) / "data_lab"
+        normal = Path(self.tmp.name) / "data_maps"
+        ended(SH.SessionHistory(SH.path_for(lab), version="9.9.9"), 1)
+        ended(SH.SessionHistory(SH.path_for(normal), version="9.9.9"), 2)
+        ended(SH.SessionHistory(SH.path_for(normal), version="9.9.9"), 3)
+        self.c.store = NS(root=str(lab))
+        self.assertEqual([s["map_name"] for s in self.call()["sessions"]], ["Map 1"])
+        self.c.store = NS(root=str(normal))
+        self.assertEqual([s["map_name"] for s in self.call()["sessions"]], ["Map 3", "Map 2"])
+        self.assertEqual(self.call()["totals"]["sessions"], 2)
+
+    def test_no_store_is_an_empty_history(self):
+        self.c.store = None
+        v = self.call()
+        self.assertEqual((v["readable"], v["count"], v["sessions"]), (True, 0, []))
+
+    def test_arguments_and_phase(self):
+        for i in range(1, 4):
+            ended(SH.SessionHistory(self.path, version="9.9.9"), i)
+        v = self.call({"limit": 2, "offset": 1})
+        self.assertEqual(([s["map_name"] for s in v["sessions"]], v["more"]), (["Map 2", "Map 1"], False))
+        for bad in ([], {"limit": 0}, {"limit": SH.PAGE_MAX + 1}, {"limit": True}, {"limit": 2.0}, {"offset": -1},
+                    {"offset": "1"}, {"page": 1}, None):
+            with self.subTest(bad=bad), self.assertRaises(Rejected):
+                self.h["dash.history"](bad)
+        self.ctx.controller = None
+        with self.assertRaises(Rejected):
+            self.call()
+
+    def test_never_raises_past_its_checks(self):
+        with mock.patch.object(SH, "view", side_effect=RuntimeError("bug")), self.assertLogs("msbot.ui.dashboard_commands"):
+            v = self.call()
+        self.assertEqual((v["readable"], v["sessions"]), (False, []))
+
+
+if __name__ == "__main__":
+    unittest.main()

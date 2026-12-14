@@ -71,7 +71,11 @@ Commands:
   check replies the plain NOT_CHECKED line, as before.
   Review M-3: the report is asked WITH game input (sp_readiness(check_input=True): the Start chain's own pre-checks,
   read only), so where Smart Patrol cannot send game input the line is "Not ready to start: Game input — Not available
-  in this version: ..." (no Setup step) and each switched-on capability reads "On - not available in this version"."""
+  in this version: ..." (no Setup step) and each switched-on capability reads "On - not available in this version".
+- dash.history {} / {"limit": n, "offset": k} (0.1.7, non-visual read path of the future history screen): the session
+  history list in the REPLY only, JSON msbot.session_history.view() of the open map's data folder - the runs newest
+  first (a page), the totals of every run, the corrupt lines skipped; the run this Dashboard records reads "running",
+  any other unfinished run "interrupted". Read-only: nothing synced, pushed or written."""
 import json
 import logging
 import math
@@ -604,6 +608,43 @@ class Dashboard:
             log.exception("dashboard: the readiness check failed")
             return NOT_CHECKED
 
+    def dash_history(self, a):
+        """The session history list (0.1.7), in the REPLY only: JSON msbot.session_history.view() of the open map's data
+        folder (store.root: the file the runs are recorded in; lab and normal folders stay separate, H-4), the run this
+        Dashboard records shown as running, every other unfinished run as interrupted. {} or {"limit": 1..PAGE_MAX,
+        "offset": >= 0}, else Rejected. READ-ONLY: no sync, no push, no write (the run's start / end are recorded by
+        the timer only); a controller without a store has no history (an empty view); never raises past the checks."""
+        if not isinstance(a, dict) or set(a) - {"limit", "offset"} \
+                or any(not isinstance(v, int) or isinstance(v, bool) for v in a.values()) \
+                or not 1 <= a.get("limit", SH.PAGE) <= SH.PAGE_MAX or not 0 <= a.get("offset", 0) <= SH.OFFSET_MAX:
+            raise Rejected(f'expected {{}} or {{"limit": 1-{SH.PAGE_MAX}, "offset": 0 or more}}')
+        c = self.ctx.controller
+        if c is None:
+            raise Rejected("open a map first")
+        limit, offset = a.get("limit", SH.PAGE), a.get("offset", 0)
+        try:
+            h = self._history_given
+            if h is None:
+                root = getattr(getattr(c, "store", None), "root", None)
+                path = None if root is None else SH.path_for(root)
+                h = self.history if self.history is not None and self.history.path == path else None
+            else:
+                path = h.path
+            out = (_empty_history(limit, offset) if path is None
+                   else SH.view(path, None if h is None else h.open_id, limit, offset))
+            return json.dumps(out, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+        except Exception:
+            log.exception("dashboard: the session history view failed")
+            out = _empty_history(limit, offset)
+            out["readable"] = False
+            return json.dumps(out, ensure_ascii=True, separators=(",", ":"))
+
+
+def _empty_history(limit, offset):
+    """dash.history's view with no runs (no store: no history is written)."""
+    return {"schema": SH.VIEW_SCHEMA, "readable": True, "count": 0, "offset": offset, "limit": limit, "more": False,
+            "corrupt_lines": 0, "sessions": [], "totals": SH.totals([])}
+
 
 def _qt_ticker(callback):
     from PySide6.QtCore import QTimer
@@ -612,7 +653,7 @@ def _qt_ticker(callback):
     return t
 
 
-COMMANDS = ("state", "reset", "readiness", "resources")
+COMMANDS = ("state", "reset", "readiness", "resources", "history")
 
 
 def handlers(ctx, ticker=None, clock=time.monotonic, factory=None, wall=time.time, sampler=None, history=None):

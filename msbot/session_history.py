@@ -351,6 +351,76 @@ def totals(records):
             "exp_gained_max": exp_max if max_known else None, "exp_unknown": exp_unknown}
 
 
+# ---------------------------------------------------------------------------------------------- the history view
+VIEW_SCHEMA = 1
+PAGE = 50                       # a view's default page: the newest 50 runs
+PAGE_MAX = 100                  # ... at most this many runs per view
+OFFSET_MAX = 1_000_000
+VIEW_TEXT = ("id", "app_version", "mode", "map_id", "map_name", "status", "end_reason", "started_at", "started_local",
+             "ended_at", "ended_local", "last_seen_at")
+VIEW_NUM = ("duration_s", "duration_min_s")
+
+
+def _str(v):
+    return _text(v) if isinstance(v, str) else None
+
+
+def _scalar(v):
+    """A JSON-safe scalar of a stored value: a bool, a finite number, a (clipped) text, else None."""
+    if isinstance(v, bool) or v is None:
+        return v
+    if isinstance(v, str):
+        return _text(v)
+    return _number(v)
+
+
+def _number(v):
+    """A stored number (int or float, finite), else None - a text is never read as a number here."""
+    return _num(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _row(r):
+    """One run of a view: the list's fields of record `r` (load()'s), JSON-safe; a stored value of the wrong type is
+    None (unknown), never guessed. stats: the record's figures as stored (scalars only), None before the first ones;
+    unknown: the record's {field: reason}."""
+    row = {k: _str(r.get(k)) for k in VIEW_TEXT}
+    row.update({k: _number(r.get(k)) for k in VIEW_NUM})
+    s = r.get("stats")
+    row["stats"] = {str(k): _scalar(v) for k, v in s.items()} if isinstance(s, dict) else None
+    u = r.get("unknown")
+    row["unknown"] = {k: _text(v) for k, v in u.items() if isinstance(k, str) and isinstance(v, str)} \
+        if isinstance(u, dict) else {}
+    return row
+
+
+def view(path, open_id=None, limit=PAGE, offset=0):
+    """READ-ONLY view of the history file at `path` for a history list (msbot.ui.dashboard_commands dash.history):
+    {schema, readable, count, offset, limit, more, corrupt_lines, sessions, totals}. sessions: the runs newest first,
+    `offset` runs skipped, at most `limit` (1..PAGE_MAX); every "running" run but `open_id` (the run this process is
+    recording) shown as INTERRUPTED (load()). count: the runs in the file; more: older runs beyond this page;
+    corrupt_lines: the lines skipped (read()); totals: totals() of EVERY run in the file. readable False: the file could
+    not be read (logged; nothing in the view - never an error text with a path). A missing file is an empty history.
+    Never writes, never raises (a failure is an unreadable view), JSON-safe."""
+    limit = max(1, min(PAGE_MAX, int(limit)))
+    offset = max(0, min(OFFSET_MAX, int(offset)))
+    out = {"schema": VIEW_SCHEMA, "readable": True, "count": 0, "offset": offset, "limit": limit, "more": False,
+           "corrupt_lines": 0, "sessions": [], "totals": totals([])}
+    try:
+        records, info = load(path, open_id)
+        if info["error"] is not None:
+            log.warning("session history: the history could not be read: %s", info["error"])
+            out["readable"] = False
+            return out
+        newest = records[::-1]
+        out.update(count=len(records), more=len(newest) > offset + limit, corrupt_lines=int(info["corrupt"]),
+                   sessions=[_row(r) for r in newest[offset:offset + limit]], totals=totals(records))
+        json.dumps(out, allow_nan=False)            # JSON-safe, or the unreadable view below
+        return out
+    except Exception:
+        log.exception("session history: the history view failed")
+        return {**out, "readable": False, "count": 0, "more": False, "sessions": [], "totals": totals([])}
+
+
 # ---------------------------------------------------------------------------------------------- writing
 def _dump(rec):
     return json.dumps(rec, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
@@ -456,6 +526,10 @@ class SessionHistory:
 
     def totals(self):
         return totals(self.load()[0])
+
+    def view(self, limit=PAGE, offset=0):
+        """view() of this file, the run being recorded shown as running."""
+        return view(self.path, self.open_id, limit, offset)
 
     # ------------------------------------------------------------------ internals (under the lock)
     def _new(self, now, wall, mode, map_id, log_mode, run_folder, name):
