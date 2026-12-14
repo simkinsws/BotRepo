@@ -328,9 +328,10 @@ test("tile problems: the Desktop lists the problems of the tiles it does not sho
 test("one emergency stop: the Dashboard and the Mini in their control rows; the header has none there; others keep theirs", () => {
   const app = code("src/App.tsx");
   // the header: the update age and the F12 notice on the Dashboard; the shared EstopBar (with its button) on the others
-  assert.match(app, /<div className="ml-auto">\{dashboard \? <F12Hint \/> : <EstopBar latched=\{latched\} \/>\}<\/div>/);
+  // Session History (0.1.7): the Dashboard's full F12 note plus the Emergency stop every other screen keeps
+  assert.match(app, /<div className="ml-auto">\{dashboard \? <F12Hint \/> : history \? \([\s\S]*?<F12Hint \/>\{latched \? <ResetEstopButton small label="Reset e-stop" className="shrink-0" \/> : <EstopButton small className="shrink-0" \/>\}[\s\S]*?\) : <EstopBar latched=\{latched\} \/>\}<\/div>/);
   assert.match(app, /const dashboard = !screen;/);
-  assert.match(app, /\{fresh && <FreshPill f=\{fresh\} \/>\}/);
+  assert.match(app, /\{fresh && !history && <FreshPill f=\{fresh\} \/>\}/);   // History: its data is the history file, not the status
   assert.equal(app.match(/<EstopBar /g)?.length, 1);
   // the waiting page and every dialog keep their own Emergency stop
   assert.match(app, /function Waiting\(\)[\s\S]*?<EstopButton small label="Emergency stop \(F12\)" \/>/);
@@ -353,7 +354,7 @@ test("one emergency stop: the Dashboard and the Mini in their control rows; the 
   assert.match(css, /\.dashboard-content\[data-stale="true"\] > :not\(\.dashboard-controlbar\):not\(\.dashboard-secondary\),\s*\.dashboard-content\[data-stale="true"\] > \.dashboard-secondary > :not\(\.dashboard-resources\) \{\s*opacity: 0\.45;\s*filter: grayscale\(1\);\s*\}/);
   assert.match(dash, /<Card as="section" className="dashboard-card dashboard-resources" aria-labelledby="dash-resources">/);
   assert.equal((css.match(/data-stale/g) ?? []).length, 4, "the stale rules: the two card selectors, the KPI text, the Mini panel");
-  assert.match(app, /<div className=\{cn\("app-shell__body", stale && !dashboard && "opacity-45 grayscale"\)\}>/);
+  assert.match(app, /<div className=\{cn\("app-shell__body", stale && !dashboard && !history && "opacity-45 grayscale"\)\}>/);
 });
 
 /* ---------------------------------------------------------------------------------------------- scope */

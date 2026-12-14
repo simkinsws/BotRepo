@@ -28,6 +28,7 @@ import { DASHBOARD_SUBTITLE, DASHBOARD_TITLE, Dashboard } from "./screens/dashbo
 import { fromSnapshot, gameFooter } from "./screens/dashboard-model";
 import { MiniView } from "./screens/mini";
 import { SCREENS, SETTINGS_NAV, Screen, devOnly, isScreen, navFor, type PageKey } from "./screens";
+import { HistoryScreen } from "./screens/history/HistoryScreen";
 import Onboarding from "./screens/onboarding";
 
 /* Extension point for the calibration / monster wizard screens (webui/src/screens/calibration/index.tsx, optional):
@@ -105,6 +106,10 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
   // the Dashboard: its title in the header, the page ambient behind it, its own dimming of stale cards (never of its
   // control area), and its one Emergency stop at the bottom of its page instead of the header's
   const dashboard = !screen;
+  // Session History (0.1.7): the Dashboard's design and width (its own content padding and page ambient); its data is
+  // the history file, not the live status, so neither the freshness pill nor the stale dimming applies; the header keeps
+  // the Dashboard's full F12 note and, like every other screen, an Emergency stop
+  const history = page === "history";
   return (
     <div className="app-shell">
       {/* sidebar: expanded by default in Full, icon rail in Compact; the user can collapse / expand it at any size */}
@@ -137,14 +142,18 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
         </div>
       </aside>
 
-      <main className={cn("app-shell__main", (keyboard || dashboard) && "km-ambient-host")}>
+      <main className={cn("app-shell__main", (keyboard || dashboard || history) && "km-ambient-host")}>
         {/* data-estop-zone: a popover of a screen (Keyboard Mapping's item picker) never covers the header, so its
             Emergency stop and F12 notice stay visible and clickable */}
         <div className="app-shell__header" data-estop-zone="">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
             {!ownTitle && <h1 className="app-shell__header-title">{screen ? screen.title : DASHBOARD_TITLE}</h1>}
-            {fresh && <FreshPill f={fresh} />}
-            <div className="ml-auto">{dashboard ? <F12Hint /> : <EstopBar latched={latched} />}</div>
+            {fresh && !history && <FreshPill f={fresh} />}
+            <div className="ml-auto">{dashboard ? <F12Hint /> : history ? (
+              <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+                <F12Hint />{latched ? <ResetEstopButton small label="Reset e-stop" className="shrink-0" /> : <EstopButton small className="shrink-0" />}
+              </div>
+            ) : <EstopBar latched={latched} />}</div>
           </div>
           {!ownTitle && <div className="app-shell__header-subtitle">{screen ? screen.subtitle : DASHBOARD_SUBTITLE}</div>}
           {stale && <StaleBanner text={stale} />}
@@ -153,8 +162,10 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
             backgrounds (the shell's ambient, Keyboard Mapping's page ambient) are outside the stale dimming, which applies
             to the content only, as before */}
         <div className={cn("app-shell__content text-foreground", keyboard && "app-shell__content--bounded")}>
-          <div className={cn("app-shell__body", stale && !dashboard && "opacity-45 grayscale")}>
-            {screen && isScreen(page) ? (
+          <div className={cn("app-shell__body", stale && !dashboard && !history && "opacity-45 grayscale")}>
+            {history ? (
+              <HistoryScreen compact={layout === "compact"} />
+            ) : screen && isScreen(page) ? (
               <div className={cn("app-shell__page mx-auto flex max-w-[1400px] flex-col gap-3 px-3 pb-3 min-[1100px]:px-5 min-[1100px]:pb-5", !keyboard && "pt-3")}>
                 <Screen k={page} pages={pages} nearby={model.tiles.find((t) => t.key === "monsters")?.value ?? null} lab={lab} changeMap={changeMap} release={release} go={setPage}
                   preview={<MapPreviewCard info={snap.map_preview} data={mapData} height={190} />}

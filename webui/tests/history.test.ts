@@ -1,11 +1,14 @@
-/* 0.1.7 session history, the page side of dash.history (src/screens/history: model.ts, loader.ts, useHistory.ts). No
-   screen exists yet (the owner's design comes first).
+/* 0.1.7 session history, the page side of dash.history (src/screens/history: model.ts, loader.ts, useHistory.ts,
+   format.ts) and the Session History screen (HistoryScreen.tsx, owner reference and decisions 2026-12-14).
    - model: the view read as the app sends it (produced by msbot/session_history.py view() on a synthetic history) and
      the honesty rules - running / interrupted never finished, EXP exact only where the app says so, wrong types
      unknown, an unknown status "unknown", a newer schema not a view; the "history" / "history_changed" pushes;
    - loader: one request at a time, the result taken only for its request and page, paging, live refresh at most once
      per second, refusals (no map, a question open) and no answer as typed states;
-   - the hook: wiring only (the channels, no replay, no text). Run: npm test. */
+   - the filters: applied by the app (since / map_id / statuses), back to page 1, a result for another filter dropped;
+   - format: the honest figures (exact, range, at least, unknown with its reason, never 0), durations, the plain status
+     sentences (never the stored stop text), the date ranges in local days, the pages;
+   - the hook: wiring only (the channels, no replay, no text); the screen's states and registration. Run: npm test. */
 import "./keyboard-mapping.resolve.ts";            // extensionless relative imports (loader.ts -> ./model)
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -13,6 +16,7 @@ import { readFileSync } from "node:fs";
 import * as M from "../src/screens/history/model.ts";
 
 const L = await import("../src/screens/history/loader.ts");
+const F = await import("../src/screens/history/format.ts");
 
 const RUNNING = {
   id: "20261213T080820-5a3bc12e", app_version: "0.1.7", mode: "smart_patrol", map_id: "104040001",
@@ -120,16 +124,37 @@ test("empty, unreadable, a newer schema, the pushes", () => {
   assert.deepEqual([M.HISTORY_CMD, M.HISTORY_CH, M.HISTORY_CHANGED_CH], ["dash.history", "history", "history_changed"]);
 });
 
+const NONE = { since: null, map_id: null, statuses: null };
 test("a page's arguments stay inside the app's bound", () => {
-  assert.deepEqual(M.historyArgs(), { limit: 50, offset: 0, request: 0 });
-  assert.deepEqual(M.historyArgs(100, 10, 7), { limit: 10, offset: 100, request: 7 });
-  assert.deepEqual(M.historyArgs(-5, 1000), { limit: M.PAGE_MAX, offset: 0, request: 0 });
-  assert.deepEqual(M.historyArgs(Number.NaN, 0), { limit: 1, offset: 0, request: 0 });
+  assert.deepEqual(M.historyArgs(), { limit: 50, offset: 0, request: 0, ...NONE });
+  assert.deepEqual(M.historyArgs(100, 10, 7), { limit: 10, offset: 100, request: 7, ...NONE });
+  assert.deepEqual(M.historyArgs(-5, 1000), { limit: M.PAGE_MAX, offset: 0, request: 0, ...NONE });
+  assert.deepEqual(M.historyArgs(Number.NaN, 0), { limit: 1, offset: 0, request: 0, ...NONE });
   assert.equal(M.historyArgs(1e12).offset, M.OFFSET_MAX);
 });
 
+test("the filters go to the app as it takes them", () => {
+  const f = { since: 1765670400.7, mapId: "104040001", statuses: ["completed", "unknown", "stopped_by_user"] as M.Status[] };
+  assert.deepEqual(M.historyArgs(0, 50, 1, f), { limit: 50, offset: 0, request: 1, since: 1765670400, map_id: "104040001",
+    statuses: ["completed", "stopped_by_user"] });                   // "unknown" is the page's own: never sent
+  assert.deepEqual(M.historyArgs(0, 50, 1, { since: -1, mapId: "", statuses: [] }),
+    { limit: 50, offset: 0, request: 1, since: null, map_id: null, statuses: [] });
+  assert.equal(M.filtered(M.NO_FILTER), false);
+  assert.equal(M.filtered({ ...M.NO_FILTER, statuses: ["error"] }), true);
+  // the view's filter choices: the maps of every run, the status counts within the date and map filters
+  const v = M.asHistory({ ...REPLY, count: 1, count_all: 7, maps: [{ id: "104040001", name: "HHG II", count: 5 },
+    { id: "100040000", name: null, count: 2 }, { id: 5 }, "x"], status_counts: { completed: 4, interrupted: 1, finished: 2, error: -1 } });
+  assert.ok(v);
+  assert.deepEqual([v.count, v.countAll], [1, 7]);
+  assert.deepEqual(v.maps, [{ id: "104040001", name: "HHG II", count: 5 }, { id: "100040000", name: null, count: 2 }]);
+  assert.deepEqual(v.statusCounts, { completed: 4, interrupted: 1, unknown: 2 });
+  assert.equal(L.statusOf(v), "ready");
+  assert.equal(L.statusOf({ ...v, count: 0, sessions: [] }), "ready");   // runs exist, none match: not "empty"
+  assert.equal(L.statusOf({ ...v, count: 0, countAll: 0, sessions: [] }), "empty");
+});
+
 /* ------------------------------------------------------------------------------------------------ the loader */
-interface Sent { cmd: string; args: { limit: number; offset: number; request: number }; reply: (ok: boolean, detail?: string) => void }
+interface Sent { cmd: string; args: M.HistoryArgs; reply: (ok: boolean, detail?: string) => void }
 function rig(limit = 50) {
   let t = 0, nextId = 0;
   const timers = new Map<number, { at: number; f: () => void }>();
@@ -162,7 +187,7 @@ test("loading, then the view; one request at a time", async () => {
   assert.equal(r.l.state().status, "loading");
   r.l.start();
   assert.equal(r.sent.length, 1);
-  assert.deepEqual([r.sent[0].cmd, r.sent[0].args], ["dash.history", { limit: 50, offset: 0, request: 1 }]);
+  assert.deepEqual([r.sent[0].cmd, r.sent[0].args], ["dash.history", { limit: 50, offset: 0, request: 1, ...NONE }]);
   assert.equal(r.l.state().refreshing, true);
   r.l.changed({ schema: 1, seq: 1 });
   r.l.refresh();
@@ -190,6 +215,26 @@ test("a result is taken only for its request and the page chosen", async () => {
   assert.deepEqual([r.l.state().status, r.l.state().offset, r.l.state().view?.offset], ["ready", 50, 50]);
   r.answer(1);                                                       // the same result twice: ignored
   assert.equal(r.sent.length, 2);
+});
+
+test("a filter change goes back to page 1 and drops the other filter's result", async () => {
+  const r = rig();
+  r.l.start();
+  r.answer(0);
+  r.l.page(50);
+  r.answer(1, r.view(50));
+  assert.equal(r.l.state().offset, 50);
+  const f = { since: null, mapId: "104040001", statuses: ["completed"] as M.Status[] };
+  r.l.setFilter(f);
+  assert.deepEqual([r.l.state().offset, r.l.state().filter], [0, f]);
+  assert.deepEqual(r.sent[2].args, { limit: 50, offset: 0, request: 3, since: null, map_id: "104040001", statuses: ["completed"] });
+  r.l.setFilter(M.NO_FILTER);                                        // changed again before the answer
+  r.answer(2);                                                       // the first filter's view: not shown
+  assert.equal(r.l.state().view?.offset, 50);
+  assert.equal(r.sent.length, 4);
+  assert.deepEqual(r.sent[3].args, { limit: 50, offset: 0, request: 4, ...NONE });
+  r.answer(3);
+  assert.deepEqual([r.l.state().status, r.l.state().view?.offset], ["ready", 0]);
 });
 
 test("live refresh: at most once per second, never stacked", async () => {
@@ -253,6 +298,119 @@ test("stopped: nothing is asked or shown any more", async () => {
   r.advance(L.RESULT_TIMEOUT_MS * 2);
   assert.equal(r.sent.length, 1);
   assert.equal(r.l.state().status, "loading");
+});
+
+/* ------------------------------------------------------------------------------------------------ format */
+const S = (over: Record<string, unknown> = {}, stats: Record<string, unknown> | null = {}) => {
+  const base = clone(COMPLETED) as Record<string, unknown>;
+  const st = stats === null ? null : { ...(base.stats as Record<string, unknown>), ...stats };
+  const v = M.asHistory({ ...REPLY, sessions: [{ ...base, ...over, stats: st }] });
+  assert.ok(v && v.sessions[0]);
+  return v.sessions[0];
+};
+const EXACT = { exp_exactness: "exact", exp_gained: 329880, exp_per_hour: 164940.4, levels_gained: 1 };
+
+test("format: EXP exact, a range, at least or Unknown with its reason - never 0", () => {
+  assert.deepEqual(F.expText(S({}, EXACT)), { text: "329,880", unknown: false, why: null });
+  assert.equal(F.rateText(S({}, EXACT)).text, "164,940");
+  assert.equal(F.levelsText(S({}, EXACT)).text, "+1");
+  assert.equal(F.expText(S({}, { exp_gained_min: 40000, exp_gained_max: 45200 })).text, "40,000-45,200");
+  assert.equal(F.rateText(S()).text, "14,400-18,000");
+  assert.equal(F.levelsText(S()).text, "≥ +0");
+  const atLeast = S({}, { exp_exactness: "at_least", exp_gained_min: 62450, exp_gained_max: null, exp_per_hour_min: 88640,
+    exp_per_hour_max: null, levels_gained: null, levels_gained_min: 1 });
+  assert.deepEqual([F.expText(atLeast).text, F.rateText(atLeast).text, F.levelsText(atLeast).text], ["≥ 62,450", "≥ 88,640", "≥ +1"]);
+  const unknown = S({ unknown: { "stats.exp": "the EXP bar was never read", "stats.levels_gained": "no level was read" } },
+    { exp_exactness: "unknown", exp_gained_min: null, exp_gained_max: null, exp_per_hour_min: null, exp_per_hour_max: null,
+      levels_gained: null, levels_gained_min: null, attack_bursts: null });
+  assert.deepEqual(F.expText(unknown), { text: "Unknown", unknown: true, why: "the EXP bar was never read" });
+  assert.deepEqual(F.rateText(unknown), { text: "Unknown", unknown: true, why: "the EXP bar was never read" });
+  assert.deepEqual(F.levelsText(unknown), { text: "Unknown", unknown: true, why: "no level was read" });
+  assert.deepEqual(F.countText(unknown, "attackBursts", "attack_bursts"), { text: "Unknown", unknown: true, why: null });
+  assert.equal(F.countText(S(), "hpPotions", "hp_potions").text, "3");
+  // no figures recorded: a running run "-", any other Unknown with the stored reason
+  const noStats = S({ unknown: { stats: "no session figures were recorded" } }, null);
+  assert.deepEqual(F.expText(noStats), { text: "Unknown", unknown: true, why: "no session figures were recorded" });
+  const running = S({ status: "running", ended_at: null, ended_local: null, duration_s: null }, null);
+  assert.deepEqual([F.expText(running).text, F.rateText(running).text, F.levelsText(running).text, F.levelText(running).text],
+    ["-", "-", "-", "-"]);
+  for (const s of [unknown, noStats]) for (const t of [F.expText(s), F.rateText(s), F.levelsText(s)]) assert.notEqual(t.text, "0");
+});
+
+test("format: durations, live time, levels, reset, times and the plain status words", () => {
+  const now = Date.parse("2026-12-13T08:26:44+00:00");
+  assert.equal(F.durationText(S(), now).text, "5m");
+  assert.equal(F.durationText(S({ duration_s: 7230 }), now).text, "2h 00m");
+  const lost = S({ status: "interrupted", ended_at: null, ended_local: null, duration_s: null, duration_min_s: 1320 });
+  assert.equal(F.durationText(lost, now).text, "≥ 22m");
+  assert.equal(F.durationText(S({ status: "interrupted", duration_s: null, duration_min_s: 0, unknown: { duration_s: "no end" } }), now).why, "no end");
+  const running = S({ status: "running", started_at: "2026-12-13T08:08:20+00:00", ended_at: null, duration_s: null });
+  assert.equal(F.durationText(running, now).text, "00:18:24");
+  assert.equal(F.elapsed(running, now), 1104);
+  assert.equal(F.elapsed(S(), now), null);
+  assert.equal(F.levelText(S()).text, "31 (as of the end)");
+  assert.equal(F.levelText(S({ status: "running", ended_at: null, duration_s: null })).text, "31 (as of last update)");
+  assert.equal(F.resetText(S()), "No");
+  assert.equal(F.resetText(S({}, { scope: "since_reset", reset_at: "2026-12-13T08:03:10+00:00" })), "Yes (since 08:03 UTC)");
+  assert.equal(F.localText("2026-12-14T11:42:05+02:00"), "14/12/2026 11:42");
+  assert.equal(F.localText(null), null);
+  assert.equal(F.modeText("smart_patrol"), "Smart Patrol");
+  assert.equal(F.mapText({ mapName: null, mapId: "100040000" }), "Map 100040000");
+  // one plain sentence and one label per status; the stored stop text is never shown
+  for (const st of M.STATUSES) {
+    assert.ok(F.STATUS_SENTENCE[st] && F.STATUS_LABEL[st] && F.STATUS_TONE[st], st);
+    assert.ok(F.STATUS_ORDER.includes(st), st);
+  }
+  assert.equal(F.STATUS_SENTENCE.completed, "Ended at its time limit");
+  assert.equal(F.STATUS_SENTENCE.interrupted, "No end was recorded (the app closed unexpectedly or the PC shut down)");
+  assert.equal(F.STATUS_LABEL.stopped_by_user, "Stopped by you");
+  const screen = readFileSync(new URL("../src/screens/history/HistoryScreen.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(screen, /endReason|end_reason/);
+});
+
+test("format: totals, date ranges in local days, pages, chips", () => {
+  const v = M.asHistory(REPLY);
+  assert.ok(v);
+  assert.deepEqual(F.playTimeText(v.totals), { text: "5m", sub: "(2 runs with unknown time)" });
+  assert.deepEqual(F.totalExpText(v.totals), { text: "≥ 1,250", unknown: false, why: null });
+  assert.equal(F.fromSessions(v.totals), "(from 3 sessions, 1 with unknown EXP)");
+  assert.equal(F.totalExpText({ ...v.totals, expGained: 1824650 }).text, "1,824,650");
+  assert.equal(F.totalExpText({ ...v.totals, expGainedMax: 2000 }).text, "1,250-2,000");
+  const now = new Date(2026, 11, 14, 15, 30).getTime();
+  assert.equal(F.sinceFor("all", now), null);
+  assert.equal(F.sinceFor("today", now), new Date(2026, 11, 14).getTime() / 1000);
+  assert.equal(F.sinceFor("7d", now), new Date(2026, 11, 8).getTime() / 1000);
+  assert.equal(F.sinceFor("30d", now), new Date(2026, 10, 15).getTime() / 1000);
+  assert.deepEqual(F.pageList(1, 3), [1, 2, 3]);
+  assert.deepEqual(F.pageList(5, 20), [1, null, 4, 5, 6, null, 20]);
+  assert.equal(F.showingText(50, 50, 132), "Showing 51–100 of 132 sessions");
+  assert.equal(F.showingText(0, 0, 0), "Showing 0 of 0 sessions");
+  assert.deepEqual(F.toggleStatus(M.NO_FILTER, "error").statuses, ["error"]);
+  assert.equal(F.toggleStatus({ ...M.NO_FILTER, statuses: ["error"] }, "error").statuses, null);
+  assert.equal(F.chipTotal({ completed: 4, error: 1 }), 5);
+});
+
+/* ------------------------------------------------------------------------------------------------ the screen */
+test("the screen: its states, the Dashboard's surface, the sidebar entry after Diagnostics in every build", () => {
+  const screen = readFileSync(new URL("../src/screens/history/HistoryScreen.tsx", import.meta.url), "utf8");
+  for (const t of ["No sessions yet - your runs appear here after you press Start", "Session history could not be read",
+    "The app did not answer", "Open a map to see your session history", "No sessions match these filters",
+    "Live session - figures update about once a minute", "Clear filters", "Retry"]) assert.ok(screen.includes(t), t);
+  assert.match(screen, /<DsScope className="dashboard-scope km-editor history-scope">/);
+  assert.match(screen, /data-cat="dash-panel"/);
+  assert.match(screen, /import "\.\.\/dashboard\/dashboard\.css";/);
+  assert.doesNotMatch(screen.replace(/\/\*[\s\S]*?\*\//g, ""), /per page|sample|mock/i);   // no page-size select, no sample data
+  const css = readFileSync(new URL("../src/screens/history/history.css", import.meta.url), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.doesNotMatch(css, /animation|transition|blur|backdrop-filter|@keyframes/);
+  const idx = readFileSync(new URL("../src/screens/index.tsx", import.meta.url), "utf8");
+  assert.match(idx, /\{ key: "diagnostics", icon: Activity, label: "Diagnostics" \},\s*\/\/[^\n]*\n\s*\{ key: "history", icon: History, label: "Session History" \},\s*\];/);
+  assert.match(idx, /DEV_ONLY_PAGES: readonly PageKey\[\] = \["monsters"\]/);   // in customer builds too
+  assert.match(idx, /history: \{ title: HISTORY_TITLE, subtitle: HISTORY_SUBTITLE \}/);
+  assert.match(screen, /export const HISTORY_SUBTITLE = "Your recent runs: map, length, how each ended and the EXP gained";/);
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  assert.match(app, /<F12Hint \/>\{latched \? <ResetEstopButton/);  // the full F12 note, and an Emergency stop
+  assert.match(app, /<HistoryScreen compact=\{layout === "compact"\} \/>/);
 });
 
 /* ------------------------------------------------------------------------------------------------ the hook */
