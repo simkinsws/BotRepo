@@ -1,0 +1,5 @@
+{
+  "python.defaultInterpreterPath": "C:\\GIT\\MapleStoryFarmingBot\\.venv-ui\\Scripts\\python.exe",
+  "python.terminal.activateEnvironment": true,
+  "python.analysis.extraPaths": ["${workspaceFolder}"]
+}

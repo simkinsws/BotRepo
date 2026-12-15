@@ -1020,11 +1020,14 @@ class TestIdentity(_Panel):
         self.assertEqual(w.farm.smart_patrol_map(), (None, FarmPanel.SP_NO_MAP))
         del w.live_map                                                  # the real one; the client patched not Cosmic
         with mock.patch("msbot.maplib.lab_mode", return_value=False), \
-                mock.patch("msbot.client.is_cosmic", return_value=False):
-            self.assertFalse(w.titles_on()); self.assertIsNone(w.live_map()); self.assertIsNone(w.map_observed())
+                mock.patch("msbot.client.is_cosmic", return_value=False), \
+                mock.patch("msbot.client.client", return_value=game_client.CLASSIC):
+            self.assertTrue(w.titles_on())
+            self.assertIsNotNone(w.live_map())
+            self.assertIsNotNone(w.map_observed())
             w.map_id = None
             w.farm.expected_map = lambda: SimpleNamespace(id="forest_south_of_ellinia", name="FSoE", title=None)
-            self.assertEqual(w.farm.smart_patrol_map(), (None, FarmPanel.SP_NO_MAP))   # Classic: no pack link (D8)
+            self.assertEqual(w.farm.smart_patrol_map(), (FSOE, None))   # Classic: verified pack link and geometry
         self.assertIn("Classic", LV.verify(HWND, **good(process_name=lambda h: inp.CLASSIC_GAME_EXE)))
 
     def test_b12_the_title_identity_runs_for_an_identified_cosmic_client(self):

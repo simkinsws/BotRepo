@@ -40,8 +40,11 @@ NO_GAME = "No game detected on screen. Open MapleStory, log in and stand on your
 
 
 class ShellSession(MapSession):
-    def __init__(self, shell, *args, **kwargs):
+    def __init__(self, shell, *args, customerPresentation=None, **kwargs):
         super().__init__(*args, **kwargs)
+        from ... import release
+        self.customerPresentation = (release.customer_presentation() if customerPresentation is None
+                                     else bool(customerPresentation))
         self.shell = shell
         shell.session = self
         self._pictures = {}                          # pack id / (pack id, monster) -> data URI (encoded once)
@@ -57,8 +60,8 @@ class ShellSession(MapSession):
     def choose(self, note=None):
         self.identity = None                         # chosen by hand: no recognised catalog identity (step 5)
         self._ticks = {}                             # every opening starts from the saved choice (as the Qt dialog)
-        if note is None and not maplib.lab_mode() and (self.grab() if self.grab else None) is None:
-            note = NO_GAME                           # 0.1.7 (owner): start-up or Change map without a game picture
+        if note is None and (not maplib.lab_mode() or self.customerPresentation) and (self.grab() if self.grab else None) is None:
+            note = NO_GAME                           # 0.1.7 / customer presentation: no-game notice, not a lab legacy chooser
         self.shell.show_chooser(note)
         return True                                  # the page answers later (map.choose / app.quit)
 
@@ -88,9 +91,10 @@ class ShellSession(MapSession):
         picture and the client resolves to Cosmic - not identified, Automatic), else the pack rows."""
         from ... import client as game_client
         frame = self.grab() if self.grab else None
-        self._summary, self._rows_no_game = None, frame is None and not maplib.lab_mode()
+        self._summary, self._rows_no_game = None, frame is None and (not maplib.lab_mode() or self.customerPresentation)
         self._rows_catalog = self.cosmic_catalog() or (self._rows_no_game and self.catalog is not None
-                                                       and game_client.client() is None)
+                                                       and (game_client.client() is None
+                                                            or (self.customerPresentation and maplib.lab_mode())))
         if self._rows_catalog:
             return self.catalog_rows()
         found = self.detect(frame)
@@ -318,7 +322,8 @@ class ShellSession(MapSession):
                 name, current = NOT_LISTED, maplib.UNKNOWN_MAP_ID
                 text = "Map: not listed - chosen by hand"
             self._last_catalog = current
-        title = ("[COSMIC LAB] " if maplib.lab_mode() else "") + f"{PRODUCT_NAME} - {name}"
+        title = (("[COSMIC LAB] " if maplib.lab_mode() and not getattr(self, "customerPresentation", False) else "")
+                 + f"{PRODUCT_NAME} - {name}")
         w.setWindowTitle(title)
         self.window = w
         self.apply_identity(w)
@@ -329,3 +334,13 @@ class ShellSession(MapSession):
 
     def _closing(self, w):
         self.shell.detach()                          # no status read or command reaches the closing controller
+
+    def cosmic_catalog(self):
+        """Customer presentation reuses the Cosmic catalog; runtime lab and Classic behavior stay unchanged."""
+        from ... import client as game_client
+        if not getattr(self, "customerPresentation", False):
+            return super().cosmic_catalog()
+        if self.catalog is None:
+            return False
+        client = game_client.client()
+        return client in (None, game_client.COSMIC)

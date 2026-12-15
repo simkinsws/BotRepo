@@ -22,7 +22,7 @@ const MODE: Record<string, string> = { dry_run: "Practice (no keys are pressed)"
    It changes how the game is read (minimap marker, map titles) - never whether keys may be pressed. */
 const CLIENT_CHOICES: [string, string][] = [["auto", "Automatic (by window size)"], ["cosmic", "Cosmic (800x600)"], ["classic", "Classic (1366x768)"]];
 const CLIENT_NAME: Record<string, string> = { cosmic: "Cosmic", classic: "Classic" };
-const CLIENT_SOURCE: Record<string, string> = { automatic: "Automatic", manual: "Manual", lab: "Lab launcher" };
+const CLIENT_SOURCE: Record<string, string> = { automatic: "Automatic", manual: "Manual", lab: "Automatic" };
 
 function identified(c: any): string {
   if (!c) return "Shown after the app reports it";
@@ -45,7 +45,7 @@ function GameClientCard({ choice, c }: { choice: string | undefined; c: any }) {
           onChange={(v) => void act("Game client", "settings.set", { name: "game_client", value: v })} />
       </div>
       <div className="mt-1.5 text-[12px] text-faint">
-        {lab ? "The lab launcher always reads the game as Cosmic." : ctl?.farming ? "Stop farming to change it."
+        {lab ? "The app identifies this client automatically." : ctl?.farming ? "Stop farming to change it."
           : "Automatic reads the game window's size: 800x600 = Cosmic, 1366x768 = Classic. Choose one only if it is identified wrongly. It never changes whether keys may be pressed."}
       </div>
     </Section>
@@ -178,7 +178,7 @@ export function SettingsScreen({ d, potion = null, release = false }: { d: any; 
       <CharacterCard ch={d.character} keys={attackRow(b.attack_key, b.keys_note)} hp={potionRow(potion)} release={release} />
       <Section title="Bot settings" icon={Settings}>
         <KV rows={[["Mode", MODE[b.mode] ?? b.mode], ["I'm watching the game", yes(b.watching)], ["Detection overlay", yes(b.overlay, "On", "Off")],
-          ["Map geometry (lab)", yes(b.geometry, "On", "Off")], ["Attack range", range],
+          ["Attack range", range],
           ["Platform tolerance", `${b.platform_tol_px} px`], ["Phone alerts", b.alert_channel === "set" ? "Channel set (name hidden)" : "Not set"]]} />
         {d.rb8 && <Rb8Row on={!!b.rb8_diagnostics} r={d.rb8} />}
         {d.run_logs !== undefined && <DiagnosticsRow g={d.run_logs} />}

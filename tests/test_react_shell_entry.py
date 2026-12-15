@@ -260,5 +260,44 @@ class TestHiddenController(unittest.TestCase):
         self.assertFalse(self.w.isVisible()); self.assertEqual(attached[0][0], self.w)
 
 
+    def test_customer_ui_flag_is_source_only_and_forces_react(self):
+        from msbot import modern_app as M
+        from msbot import release
+        from msbot.ui.shell import host as H
+
+        env = {M.CUSTOMER_UI_ENV: "1"}
+        self.assertTrue(release.customer_ui(env, frozen=False))
+        self.assertTrue(release.customer_presentation(env, frozen=False))
+        self.assertFalse(release.customer_ui({M.CUSTOMER_UI_ENV: "1", release.RELEASE_ENV: "1"}, frozen=False))
+        self.assertFalse(release.customer_ui(env, frozen=True))
+        self.assertTrue(release.customer_presentation({}, frozen=True))
+        self.assertTrue(release.customer_presentation({release.RELEASE_ENV: "1"}, frozen=False))
+
+        preview = ROOT / "outside" / "preview"
+        env[H.ENV] = str(preview)
+        self.assertEqual(H.build_dir(env), release.resource_path(release.WEB_UI))
+
+        with mock.patch.object(M, "legacy_requested", return_value=True), \
+                mock.patch.object(M, "customer_ui_requested", return_value=True), \
+                mock.patch.object(M, "_run_legacy", side_effect=AssertionError("legacy UI started")), \
+                mock.patch.object(M, "_start_up", return_value="store"), \
+                mock.patch.object(M, "_prepare_session", return_value=None):
+            self.assertEqual(M.main([]), 1)
+
+    def test_customer_ui_launcher_and_vscode_task_are_present(self):
+        import json
+        launcher = ROOT / "run_modern_customer_ui.cmd"
+        task_file = ROOT / ".vscode" / "tasks.json"
+        self.assertTrue(launcher.is_file())
+        self.assertTrue(task_file.is_file())
+        text = launcher.read_text(encoding="utf-8")
+        self.assertIn("set MSBOT_CUSTOMER_UI=1", text)
+        self.assertIn("set MSBOT_LEGACY_QT_UI=0", text)
+        self.assertIn("set MSBOT_RELEASE=0", text)
+        tasks = json.loads(task_file.read_text(encoding="utf-8"))
+        names = [t.get("label") for t in tasks.get("tasks", [])]
+        self.assertIn("Customer UI (Cosmic lab)", names)
+
+
 if __name__ == "__main__":
     unittest.main()

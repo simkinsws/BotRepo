@@ -1,427 +1,305 @@
-# MS Farm Bot: Phase 1, recognition foundation
+# VORQETIX (MS Farm Bot) — Source Code Guide
 
-A standalone Windows desktop app that **observes** MapleStory Classic World (1366×768 client) with OpenCV template
-matching and colour analysis. It produces structured observations: character, monsters, minimap marker and HP/MP.
-**Phase 1 sends no keyboard or mouse input.** See [MASTER_PLAN.md](MASTER_PLAN.md) for later phases and
-[ARCHITECTURE.md](ARCHITECTURE.md) for the design.
+Developer hand-over document. Version **0.1.7**, branch `owner/personal-dev-017` (`msbot/version.py`: `VERSION = "0.1.7"`).
+Written from the source tree; it describes what the code does, not what it is intended to do.
+The previous "Phase 1" README is preserved at [docs/README_PHASE1_LEGACY.md](docs/README_PHASE1_LEGACY.md).
 
-## Install
+Contents: 1 Overview · 2 Architecture and flow · 3 Source map · 4 Functional map · 5 Status · 6 Development and build
 
-Requires Windows 10/11 and Python 3.12 or newer (developed on 3.14).
+Scope: first-party tracked files only. Excluded: `.venv/`, `.venv-ui/`, `webui/node_modules/`, `firebase/node_modules/`, `msbot/ui/web/` (generated React build), `release_build/out/`, `data/`, `data_lab/`, `data_maps/`, `live_runs/`, `account/`, caches, `*.pyc`.
 
-```powershell
-cd C:\GIT\MapleStoryFarmingBot
-py -3 -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
-```
+---
 
-## Run
+## 1. Project overview
 
-```powershell
-.\run.cmd
-```
+### 1.1 What it does
+A MapleStory farming bot. It **only reads the game window's pixels** (no memory access, no injection). It recognises the character, monsters, minimap, HP/MP, map identity and the Lie Detector, and — when authorised — sends keyboard input (walk, jump, attack, potions, rope/ladder climbing) through Win32. Two movement modes:
 
-The command is the same as `.venv\Scripts\python.exe -m msbot`. Data is stored in `data\` (override with the
-`MSBOT_DATA_DIR` environment variable):
-- `config.json`: app settings;
-- `profiles\<name>\profile.json` plus `templates\*.png`;
-- `logs\msbot.log`;
-- `diagnostics\<timestamp>\` snapshots.
+* **Farm loop** (`msbot/farm/`): single-platform patrol/attack planner.
+* **Smart Patrol** (`msbot/smart_patrol/`): multi-platform navigation over map geometry (ropes, ladders, jumps, drops), with recovery.
 
-### Game setup
-- Windowed mode, client area exactly **1366×768**. Anything else shows `WRONG_RESOLUTION` and perception is skipped.
-- Windows display scaling is handled: the app is DPI-aware.
-- Minimap expanded and visible at the top left, with the HP/MP bars visible.
-- Keep the game in front. If it is behind another window, the capture shows that window and the app warns
-  "not in front".
+It also provides calibration wizards, keyboard-mapping import, per-map settings, a restricted patrol area editor, dashboard/statistics, session history, phone notifications, an account (Firebase) entitlement gate and a signed auto-update mechanism.
 
-## Using the app
-1. **Source:** *Game window* (title contains "MapleStory"; an exact title or a 1366×768 window is preferred over
-   e.g. a browser tab with "MapleStory" in its title), or *Screenshot file/folder* for offline work. Tick "scale files
-   to 1366x768" for recordings of a different size.
-2. **START.** The preview shows the frame with an overlay:
-   - green box, `ME` and a feet cross: your character;
-   - red boxes: monsters matched **on this frame**;
-   - grey boxes: a **cached** monster result from an earlier frame;
-   - cyan rectangle: the minimap;
-   - yellow circle: the player marker.
-3. **Status table:** each row shows a value, a status code and a detail:
-   - `OK`, `NOT_CONFIGURED`, `NOT_FOUND`, `AMBIGUOUS`, `TOO_MANY`, `OUT_OF_FRAME`, `EMPTY_OR_MISALIGNED`, `SKIPPED`,
-     `ERROR`;
-   - for capture: `WINDOW_NOT_FOUND`, `WINDOW_MINIMIZED`, `WRONG_RESOLUTION`, `CAPTURE_FAILED`, `EMPTY_FRAME`.
+**Compatibility:** one core serves *Cosmic* (800×600 client) and *Classic* (1366×768); `msbot/client.py` selects the variant. Smart Patrol navigation was validated only in a private Cosmic lab (see §5).
 
-   A value is shown **only** when its status is `OK`; otherwise it is `-`. Nothing is guessed.
-4. **Log panel:** each component's status is logged only when it changes, for example
-   `CHARACTER_RECOGNITION NOT_FOUND best score left 0.71 ...`.
-5. **Diagnostics:** shows the startup checks (PASS/FAIL) and saves the frame plus the observation JSON for bug reports.
-
-## Calibration (Calibrate... button)
-
-Calibration works on a **frozen** frame. Press START first; *Grab new frame* refreshes it. For each item:
-1. Choose the target in the drop-down.
-2. Drag (rectangle) or click (point) on the frame.
-3. Press **Apply selection**.
-4. Press **Test on this frame** to see the scores. Press **OK** to save the profile.
-
-### Character (both facings)
-1. Stand still, **not** hit or using a skill, and face **left**. Drag about **15×15 px** over a stable, distinctive
-   part of the **hair, above the eyes**. The eyes blink about every 4 s (measured live), which drops the score. Leave out the name tag, background, effects and damage numbers.
-   Target: *Character head - facing LEFT*.
-2. Face **right**, then *Grab new frame* and select the **same body region**. Alternatively, press
-   *RIGHT = mirror of LEFT*: on the real frames tested, mirrored templates found the character facing the other way
-   (score 0.993).
-3. Target *Character feet*: click the point where the feet touch the ground. This sets the head-to-feet offset.
-4. Recapture after any outfit, effect, resolution, client or OS change.
-
-### Monsters (one to three types to start)
-1. *Monster: Add...* and give it a name, e.g. `orange_mushroom`.
-2. Choose a monster with little animation. Drag about **10×10 px** over a stable part (top of the head, cap, eyes)
-   while it faces **left**. Then do the same facing **right**, or use the mirror button.
-3. Target *Monster feet*: click under the monster you just used.
-4. **Test on this frame.** If unrelated things match, raise the monster threshold. If the monster is missed, check
-   the template first (stable region, no background), then lower the threshold carefully.
-
-### HP / MP bars
-Drag **exactly over the coloured bar** (inside the frame line), first for HP, then for MP. The reading is the bar's
-fill length (rightmost coloured column), not the text.
-- An empty bar is drawn in light grey by the game and reads **0%** (verified live at HP 0/162).
-- A region that is neither the bar colour nor that grey reads `EMPTY_OR_MISALIGNED` and no value is given.
-- On a 1366×768 client the bars measured at HP (503,751)-(608,765) and MP (611,751)-(716,765), but always calibrate
-  on your own screen.
-
-### Minimap
-- **Marker colour:** target *Player marker colour*, then click the centre of the yellow dot on the minimap.
-  The default range already matched the real marker on the test frames and live on Perion Street Corner (red dots,
-  i.e. other players, and blue portal rings are ignored).
-- **Mode auto (default):** the rectangle is **locked** once the same rectangle was detected on 3 consecutive
-  frames, then re-verified every frame from its own four frame lines.
-  - It never switches silently.
-  - If the minimap is covered, it is reported as `previous` with its age for up to 2 s, then released with a log
-    warning, and searched again (e.g. after a map change).
-  - If detections keep alternating, the detail says so and suggests manual mode.
-- **Manual (recommended fallback):** press **"Minimap: use the detected rectangle as MANUAL (fixed)"**, or use target
-  *Minimap content area* and drag over the map picture. A manual rectangle can never change between frames.
-
-### Calibration safety
-- A character template whose selection overlaps a detected monster, or matches a monster template, needs explicit
-  confirmation, and the reverse for monster templates.
-- Replacing an existing template asks first. **Undo** restores the previous state.
-- After **Apply** the selection is cleared, so one drag can never be applied to two targets.
-
-### Thresholds
-- **Scores are template-similarity values, not probabilities.**
-- Character default: colour CCOEFF at **0.90**. The researched grayscale CCORR at 0.995 is selectable.
-- Monster default: **0.88**.
-- Monster matching runs at most every 0.2 s. Between runs the observation says it is **cached**, gives its source
-  frame id and its age, and the boxes are drawn grey.
-
-## Observations for later phases
-
-`msbot.observation.Observation` is a frozen dataclass:
-- frame id, capture time and capture status;
-- `player` (x, feet_y, box, confidence, facing) or `None`;
-- `monsters` (name, x, feet_y, box, confidence, facing) with `monsters_fresh`, `monsters_frame_id` and
-  `monsters_age_s`;
-- `minimap` (rect, source `auto`/`manual`/`previous` plus its age), and `marker` (minimap-local x, y) or `None`;
-- `hp` / `mp` percent or `None`;
-- a status and detail for every field, plus per-component timings. `to_dict()` gives JSON.
-
-## Tests
-
-```powershell
-.venv\Scripts\python.exe -m unittest discover -s tests -t .
-```
-
-**Result: 61 tests, all passing; exit code 0 on three consecutive runs.** Full output: [test_results.txt](test_results.txt).
-
-| File | What it covers |
+### 1.2 Languages, frameworks, dependencies
+| Layer | Technology |
 |---|---|
-| `tests/test_perception.py` (16) | Matcher, character, monsters, minimap, HP/MP on synthetic frames, including the edge cases. |
-| `tests/test_foundation.py` (18) | Capture states with fake windows, config, engine integration, the minimap lock (acquire, verify, covered, release, no silent switch), fast-search safety. |
-| `tests/test_real_fixtures.py` (10) | Real game frames (compressed video, Southperry / Mushroom Garden). |
-| `tests/test_stabilization.py` (12) | Regression tests for the problems fixed during stabilization:<br>- live frame: HP 0% and minimap lock<br>- alternating minimap detections never lock<br>- monster cache hard age limit<br>- GDI capture equals Pillow<br>- calibration safety: wrong object, overwrite, cleared selection, undo, fixed minimap, labels |
-| `tests/test_ui.py` (5) | Real MainWindow and CalibrationDialog (offscreen). |
+| Backend / logic | Python 3.14 (lab), `unittest`. `requirements.txt`: opencv-python 5.1.0.95, numpy 2.5.5, pillow 13.0.0, PySide6-Essentials 6.12.1 (locks: `requirements-lock.txt`, `requirements-ui-lock.txt`). Win32 via `ctypes` (no pywin32). |
+| Host window | PySide6 (`QWebEngineView`) — `msbot/ui/shell/host.py` |
+| Frontend | React 18 + TypeScript ~5.7, Vite 6, Tailwind 4, Radix UI, class-variance-authority, lucide-react (`webui/package.json`) |
+| Native | C: `msbot/native/rb8_norm2.c` → `rb8_norm2.dll`, loaded with `ctypes` |
+| Account | Firebase REST (Auth + Firestore) from Python `urllib`; rules in `firebase/` |
+| Update | GitHub Releases + ECDSA P-256 signatures (Windows CNG through `ctypes`) |
+| Packaging | PyInstaller (one-folder) + Inno Setup (one installer EXE) — `release_build/` |
+| Legacy UI | QFluentWidgets (`msbot/ui/modern/`), plain Qt (`msbot/ui/main_window.py`) — not in customer builds |
 
-## Live validation tool (read-only)
+### 1.3 How the parts communicate
+```
+ React page (webui)  ──console.log("MSBOT_CMD {json}")──▶  QWebEngine host (host.py)
+        ▲                                                       │ javaScriptConsoleMessage
+        │ runJavaScript(window.__msbotPush(channel, payload))   ▼
+        └───────────────────────────────────────────────  CommandBridge (allow-list, length cap)
+                                                                │ → *_commands.py handlers → services
+ Python ── ctypes ──▶ Win32 (GDI capture, SendInput, mutex, DPAPI, CNG)   and   rb8_norm2.dll
+```
+* **Page → Python:** one console line `MSBOT_CMD <json>` (`CMD_PREFIX` in `webui/src/bridge/core.ts`; `PREFIX` in `msbot/ui/command_bridge.py`). No QWebChannel, no file chooser; unknown commands refused.
+* **Python → page:** `window.__msbotPush(channel, payload)` (`push_js` / `deliver_js` in `host.py`) plus legacy globals (`__msbotSnapshot`, `__msbotReply`, …). Channels: `snapshot, pages, prompt, notify, app, calib, monster, onboarding, update, dash, history, resources, account, keys_catalog, keys_state`.
+* **Native:** `msbot/perception/native_match.py` binds the DLL; the DLL is a bit-exact, optional pre-pass for template-match normalisation (see §4.12).
+* **Out-of-process:** `msbot/farm/release_guard.py` runs as a separate process that releases keys if the bot dies.
 
-```powershell
-.venv\Scripts\python.exe tools\live_check.py --seconds 180
+---
+
+## 2. Architecture and flow
+
+### 2.1 Diagram
+```
+MSFarmBot.exe (release_build/launcher.py) ── asks msbot/update/startup.py which version ──▶ app EXE
+                                   │
+                    msbot/modern_app.py  (customer entry; Qt app, single-instance mutex)
+                                   │
+        ┌──────────────────────────┴───────────────────────────┐
+  ui/shell/host.py (QWebEngine + CommandBridge)          ui/shell/session.py (ShellSession)
+        │  React UI: webui/src (account → map chooser → main)      │ owns per-map session
+        │                                                          ▼
+  ui/*_commands.py, status_service, page_data           VisionWorker thread (engine.py)
+        │                                                capture.py → PerceptionEngine → Observation
+        ▼                                                          │ (perception/*, rb8 diagnostics)
+  account/*  update/*  config/profile storage                       ▼
+                                                    FarmPanel (ui/farm_panel.py)
+                                                      ├─ FarmLoop thread + Planner (farm/)   or
+                                                      └─ SmartPatrolRun (smart_patrol/app_run.py)
+                                                              Controller → Executor → InputEngine (farm/input.py)
+                                                                                            │ Win32 SendInput
+                                                   release_guard process ◀── key lists ─────┘ (dead-man release)
 ```
 
-It records the real capture and recognition loop with the active profile into `live_runs\<timestamp>\`:
-- `summary.json`: FPS, latency percentiles, status counts, minimap rectangle changes, marker and character jumps,
-  HP/MP ranges, cached-monster ages;
-- `observations.jsonl`: one line per frame;
-- lossless sample frames.
+### 2.2 Startup → shutdown
+1. **Launcher** `release_build/launcher.py` (installed) asks `msbot/update/startup.py` for the active version and starts it (frozen entry: `release_build/msbot_entry.py` → `msbot.modern_app`). From source use `run_modern.cmd`.
+2. `modern_app.py`: DPI awareness (`capture.enable_dpi_awareness`), single-instance mutex (`single_instance.py`), logging (`diagnostics.py`), data-root/migration (`release.py`, `migrate.py`), builds the Qt app and the shell host.
+3. **React boot** (`webui/src/App.tsx`): phase 1 account gate, phase 2 map chooser, phase 3 main layout (Full / Compact / Mini). Account state from `account/service.py`; game input requires entitlement (`account/entitlement.py`).
+4. **Connect:** `ShellSession` (`ui/shell/session.py`) loads the map pack/settings (`maplib.py`, `map_settings.py`), verifies the game window, and starts `VisionWorker` (`engine.py`). R-B8 diagnostics are prepared off the UI thread (`ui/rb8_prepare.py`).
+5. **Observe:** each tick capture → perception → immutable `Observation`; the host publishes status snapshots to the page.
+6. **Start:** `FarmPanel.start_farm` starts the key-release guard first (no guard → no start), then either `FarmLoop` or `SmartPatrolRun`. Input passes through `InputEngine` gates (authorisation, foreground pin, F12 `EmergencyStop`, input leases, conflicting-key refusal).
+7. **Stop:** user stop / F12 / safety stop → loop ends, all keys released, then the guard is told of the clean stop. Sessions are logged (`session_history.py`, `dashboard_stats.py`).
+8. **Shutdown:** worker threads joined, overlay closed, mutex released.
 
-It never sends input.
+---
 
-## Live results (21 Nov 2026, Perion Street Corner, real game window 1366×768, game in front)
+## 3. Source map (first-party)
 
-Conditions: the character was dead (ghost, HP 0/162, MP 89/89) and standing still, with no monsters on screen.
+"Deps" lists the main project modules imported. Class/function lists are the principal ones, not exhaustive. Status: **Active**, **Legacy** (kept, not the customer path), **Dev/Lab** (tooling), **Generated** excluded.
 
-| Measurement | Result |
+### 3.1 Entry points and shared core (`msbot/*.py`)
+| File | Responsibility / logic | Main symbols | Deps | Status |
+|---|---|---|---|---|
+| `msbot/modern_app.py` | Customer application entry; builds Qt app, shell host, workers | `main` | ui/shell, release, account, update | Active |
+| `msbot/app.py`, `msbot/__main__.py` | `python -m msbot` developer window | `main` | ui/main_window | Legacy |
+| `msbot/maps_app.py` | Map-library developer launcher (`run_maps.cmd`) | `main` | maplib, library | Legacy/Dev |
+| `msbot/version.py`, `msbot/branding.py` | Version string; product name/branding | `VERSION` | — | Active |
+| `msbot/release.py` | Dev/lab vs customer split; `data_root`, `resource_path`, `is_frozen`, `may_write_screen_images()`; customer builds never write screen images | — | — | Active |
+| `msbot/install_layout.py` | Install/version directory contract used by launcher/updater | — | release | Active |
+| `msbot/single_instance.py` | Named-mutex single instance | — | — | Active |
+| `msbot/diagnostics.py`, `diag_record.py`, `stage_profile.py` | Logging/crash log; diagnostic recording (dev only); per-stage timing profile | — | release | Active |
+| `msbot/migrate.py` | Move legacy data into the per-user data root | — | release, config | Active |
+
+### 3.2 Capture, observation, engine
+| File | Responsibility | Main symbols | Deps |
+|---|---|---|---|
+| `msbot/capture.py` | Read-only Win32 GDI window capture; file replay source | `WindowSource`, `FileSource`, `Frame`, `enable_dpi_awareness` | — |
+| `msbot/client.py` | Client variant (Cosmic 800×600 / Classic 1366×768) and geometry constants | variant helpers | — |
+| `msbot/observation.py` | Immutable result types | `Observation`, `PlayerObs`, `MonsterObs`, `MinimapObs`, `VitalObs`, `Status` | — |
+| `msbot/engine.py` | `PerceptionEngine` (pure Frame→Observation) and `VisionWorker` (capture-perception-overlay thread) | `PerceptionEngine`, `VisionWorker` | capture, perception/*, scheduler, config |
+| `msbot/scheduler.py` | Decides which detectors run on which tick | `LookScheduler` | — |
+| `msbot/overlay.py`, `ui/game_overlay.py`, `ui/overlay_hud.py` | Display-only overlay on the game | — | observation |
+
+### 3.3 Perception (`msbot/perception/`)
+| File | Responsibility | Deps |
+|---|---|---|
+| `character.py` | Character head template match (colour TM_CCOEFF_NORMED or gray CCORR) | matching, config |
+| `name_tag.py` | Name-tag confirmation of character identity | matching |
+| `monsters.py` | Monster template detection | matching, native_match |
+| `monster_bar.py` | Monster HP-bar detection | — |
+| `matching.py` | Shared template-matching primitives | — |
+| `minimap.py` | Minimap rectangle and yellow player marker | — |
+| `vitals.py` | HP/MP percentage by colour-column votes | config |
+| `verification.py` | Lie Detector recognition (recognises only, never interacts) | — |
+| `map_learn.py`, `auto_template.py` | Learning/auto-creating templates | matching |
+| `stats.py` | Status-bar EXP/level reader, `ExpTracker` | — |
+| `native_match.py` | `ctypes` binding for `rb8_norm2.dll` (opt-in, fallback to OpenCV) | native/ |
+
+### 3.4 Maps and geometry
+| File | Responsibility | Main symbols |
+|---|---|---|
+| `msbot/maplib.py` | Map packs; `identify` map from screen; map↔monster association | `identify` |
+| `msbot/map_names.py`, `map_titles.py`, `title_check.py` | Map names, title images, title verification | — |
+| `msbot/map_settings.py`, `map_facts.py` | Per-map settings and static facts | — |
+| `msbot/map_import.py`, `wz_map.py` | Importing map data (WZ-derived) | — |
+| `msbot/library.py` | Map library access | — |
+| `msbot/geometry.py` | Platform/rope geometry layer, registration of minimap to geometry (art correlation, tie-breaking candidates) | `GeometryLayer`, `register`, `art_corr`, `art_candidates` |
+| `msbot/geometry_catalog.py` | Catalog of verified geometries | `Catalog` |
+| `msbot/patrol_area.py` | Restricted Patrol Area data model | — |
+| Data dirs | `msbot/geometry_catalog/`, `msbot/maps/`, `msbot/library/`, `msbot/lab_titles/`, `msbot/assets/` (incl. `assets/keys`) | — |
+
+### 3.5 Configuration, profiles, calibration, keys
+| File | Responsibility | Main symbols |
+|---|---|---|
+| `msbot/config.py` | JSON profile store | `ConfigStore`, `Profile`, `CharacterConfig`, `MonsterConfig`, `MinimapConfig`, `VitalsConfig` |
+| `msbot/character_profile.py`, `character_keys.py`, `combat_config.py`, `combat_profile.py` | Character/key bindings and combat settings | — |
+| `msbot/settings_model.py` | Settings data model | — |
+| `msbot/calibration_backup.py` | Calibration backup/restore | — |
+| `msbot/calibration_flow.py`, `monster_flow.py`, `calib/fight.py` | Calibration wizards' logic (character, monster, fight) | — |
+| `msbot/key_scan.py` | Keyboard-mapping Level-2 import: offline image matching, no OCR | — |
+| `msbot/readiness.py` | Smart Patrol readiness checks | — |
+| `msbot/session_history.py`, `dashboard_stats.py`, `run_notices.py` | JSON-lines session history; dashboard figures; run notices | — |
+| `msbot/notify.py` | ntfy phone notifications and alarm | — |
+| `msbot/confirmations.py` | Confirmation prompts | — |
+
+### 3.5b Farm loop and input (`msbot/farm/`)
+| File | Responsibility | Main symbols |
+|---|---|---|
+| `input.py` | **The only module that sends input.** Win32 keyboard, input engine, leases, conflicting-key refusal, emergency stop, window pinning | `Win32Keyboard`, `InputEngine`, `EmergencyStop`, `InputOwner`, `PinnedGame` |
+| `loop.py` | Farm loop thread | `FarmLoop` |
+| `planner.py` | Single-platform walk/attack decisions | `Planner`, `Decision` |
+| `ground.py` | Ground tracking | `GroundTracker` |
+| `config.py` | Farm configuration | — |
+| `release_guard.py` | Separate process: releases keys if host dies | — |
+| `lab_verification.py` | Lab window verification | — |
+| `recorder.py` | Farm-run recorder (dev/lab only) | — |
+
+### 3.6 Smart Patrol (`msbot/smart_patrol/`)
+| File | Responsibility |
 |---|---|
-| Capture (GDI, replaces Pillow ImageGrab) | 31 ms median, 35 ms p90 (was about 62–69 ms); pixel-identical to Pillow on static regions |
-| Recorder loop, 45 s, 757 frames | **16.9 FPS**; perception 17.6 ms median, 46 ms p90 |
-| App window, 25 s | **16.6 frames/s displayed**; observation age when shown 24 ms median, 52 ms p90; longest UI stall 27 ms |
-| Capture status | OK on 757/757 frames |
-| Character (head template from the old recordings) | OK on 757/757 frames, score 0.975–0.991, always on the character, facing left |
-| Monsters (Orange Mushroom template, none on screen) | 0 found on all frames: no false hits; cached results never older than 0.2 s; fast search verified |
-| Minimap | 1 locked rectangle (5,72,250,158); 0 changes; 2 acquisition frames without a rectangle |
-| Marker | OK on 755/757 frames; ±1 px jitter while standing; 0 jumps |
-| HP / MP | 0% and 100% on every frame (game: 0/162, 89/89) |
+| `controller.py` | Core decision logic: localisation use, navigator, per-platform planner, intents, start-up/recovery episodes, jumps, rope alignment |
+| `executor.py` | `Executor`, `SessionLimits`, `SmartPatrolSession`: turns intents into guarded input |
+| `app_run.py` / `app_config.py` / `assembly.py` | `SmartPatrolRun` (application run), `RunRequest`, single session assembly |
+| `localize.py` | `Localizer`, `RegistrationOffset` (minimap → world position) |
+| `navigator.py`, `geograph.py`, `world.py`, `route.py` | Platform graph and routing (`geograph.py` is a frozen copy) |
+| `jumps.py`, `jump_attack.py`, `skill.py` | Jump-up legs; jump attacks; skill use |
+| `rope_screen.py` | Screen-based rope/ladder detection (frozen criteria) |
+| `policy.py` | Per-tick `Snapshot` and the action permission table `permit` |
+| `occlusion.py`, `located.py` | Occlusion manager and "located, not recognised" walking (OFF by default) |
+| `response.py`, `sightings.py` | Action-result tracking; monster sightings → goals |
+| `area.py`, `map_data.py`, `monster_source.py`, `profile.py` | Restricted area use, map data, monster feed, marker profile |
+| `session_keys.py`, `session_checks.py` | Keys a configuration may press; post-run checks |
+| `live.py`, `actions.py` | Dry-run session; mock sink |
 
-## Verified and unverified behaviour (after stabilization)
-
-**Verified live:**
-- capture speed and states, including window choice over a browser tab;
-- minimap lock stability and the marker on Perion;
-- HP at 0% and MP at 100%;
-- character detection while standing (ghost) with a template from another recording;
-- no monster false positives on Perion with a foreign template;
-- app responsiveness.
-
-**Verified on real recorded frames:**
-- the character in several poses and both facings, and next to other players;
-- Orange Mushrooms moving and overlapping, both facings;
-- HP 94.9% read 97.1%;
-- a 60% bar made from real pixels.
-
-**Not verified live yet** (the character was dead, so nothing could move):
-- the character walking, turning, attacking and standing next to other players;
-- your Perion monsters moving and overlapping, and false hits during combat (damage numbers, skill effects);
-- HP/MP at partial fill levels on live pixels;
-- hours-long stability.
-
-## Live test checklist (about 10 minutes, needs you)
-1. In game, revive and stand on Perion Street Corner. Windowed 1366×768, minimap expanded, game in front.
-2. Run `.\run.cmd`, press START, then **Calibrate**:
-   - character head facing left, then right (or mirror), then the feet;
-   - 1–2 Perion monsters, both facings, then their feet;
-   - HP bar and MP bar;
-   - press **"Minimap: use the detected rectangle as MANUAL (fixed)"**, then Test on this frame, then OK.
-3. Close the app. Run `.venv\Scripts\python.exe tools\live_check.py --seconds 180` and during those 3 minutes:
-   - walk left and right, turn around several times, jump;
-   - attack monsters (let several overlap), take some damage, drink one HP and one MP potion;
-   - stand next to another player for about 20 s if one is around.
-4. Write down the HP/MP numbers shown in game at two moments, with the time.
-5. Send me the `live_runs\<timestamp>` folder name. I will review the summary and sample frames against what
-   happened.
-
-## Live test checklist, full version (for later re-checks)
-1. Start MapleStory windowed at 1366×768 on your training map, minimap expanded. Run `.\run.cmd` and press START.
-   The Capture row should show `1366x768 OK` and Foreground `yes`.
-2. Calibrate the character (left, right or mirror, feet), 1–3 monsters, the HP and MP bars, and the marker colour.
-   Press **Test on this frame**, then OK.
-3. Walk left and right for 2 minutes:
-   - Character stays `OK`;
-   - the green box stays on you;
-   - it never jumps to another player;
-   - `NOT_FOUND` only during heavy effects.
-4. Watch monsters spawn and die:
-   - new ones get red boxes;
-   - no boxes on damage numbers, NPCs, decorations or pets;
-   - boxes turn grey only between refreshes.
-5. Drink a potion or take damage: HP/MP should follow the in-game numbers within about 3 points.
-6. Walk across the map: the marker should move smoothly on the minimap; the minimap source should stay `auto` (or
-   `manual`).
-7. Minimize the game, resize it, cover it with another window: you should see `WINDOW_MINIMIZED`, `WRONG_RESOLUTION`
-   and "not in front", with perception `SKIPPED`, and no crash.
-8. Press **Diagnostics**, and send me the snapshot folder plus `data\logs\msbot.log` for anything that looks wrong.
-
-Note: using automation can be against the game's rules.
-
-## Phase 2: farming panel (dry run / movement only)
-
-The **Farming** panel on the right of the main window has two modes:
-- **Dry run:** decisions only, nothing is sent.
-- **Movement only:** short LEFT/RIGHT key pulses toward the nearest monster on your platform. **No attacks yet** (Gate C).
-
-**What the panel shows:**
-- state: APPROACH / ATTACK / WAIT / PAUSED;
-- the reason or pause reason, and the target;
-- the attempted input;
-- pulses sent and confirmed by the minimap;
-- input latency.
-
-**Safety:**
-- Nothing is sent unless the game window is in front.
-- Every pulse is released in `finally`.
-- **F12 or the red button** latches an emergency stop, which stays on until "Reset E-stop".
-- Three pulses that the minimap shows had no effect latch a stop.
-- If the character is not seen for 3 s, the loop stops and tells you (death, map change or a verification window).
-  **It never interacts with those.**
-
-Farming settings are saved in `data\profiles\<name>arm.json`:
-- attack range;
-- same-platform tolerance;
-- minimap boundaries ("Set LEFT/RIGHT boundary here" uses your current minimap position).
-
-Gate A replay: `.venv\Scripts\python.exe tools
-eplay_planner.py live_runs61121-204904`
-
-## Setting up a new map (one profile per map)
-
-Everything that belongs to the **character** carries over; everything that belongs to the **map** is set or measured
-once per profile. Perion values are no longer hard-coded.
-
-| Per character (copied to a new profile) | Per map (set or measured in the new profile) |
+### 3.7 R-B8 diagnostics and native
+| File | Responsibility |
 |---|---|
-| hair template (both facings), HP/MP bar areas, minimap settings | monster templates (Calibrate: each type, both facings, feet) |
-| attack key, attack range, HP stop limit | LEFT / RIGHT edges with the platform height (two buttons, saved at once) |
-| | map scale (screen px per minimap px): **measured automatically** while walking |
-| | HP-bar height per monster type: **learned automatically** while fighting |
+| `rb8/catalog.py`, `rb8/diagnostics.py` | Read-only monster-recognition diagnostics on a background thread; optional native pre-pass |
+| `rb8/FROZEN_BASELINE.md`, `rb8/README.md`, `rb8/tests/` | Frozen baseline notes and tests |
+| `msbot/native/rb8_norm2.c` | C normalisation matching OpenCV TM_CCOEFF_NORMED bit-for-bit |
+| `msbot/native/test_native.c`, `build.cmd`, `BINARY.json`, `rb8_norm2.dll`, `README.md` | ASan test driver; build; SHA-256 pin; binary; docs |
 
-Steps (about 5 minutes):
-1. Go to the map, press START (capture).
-2. **New...** → name it (e.g. `ellinia_slimes`) → answer **Yes** to copy your character from the current profile.
-3. **Calibrate...** → choose **"Monster - QUICK SETUP"** → for each monster type of this map: drag a small box
-   (~10x10) on its most distinctive part (e.g. the eye) while it stands **near your character** → **Apply** → type a
-   name. The other facing (mirror), the feet (median over ~10 live frames, from your character's ground) and the
-   checks (not background-like; found on N of the newer frames) are automatic. If the result says "LOW", pick a
-   more distinctive part. (A single click instead of a drag was tried: choosing the patch automatically found only
-   ~22% of the stumps on recorded frames, so the drag stays.)
-4. Walk to the ends of the stretch you want to farm and press **Set LEFT edge here** / **Set RIGHT edge here**.
-5. Walk along it once (by hand or in Movement only). The **Map setup** row in the Farming tab shows
-   "map scale ... (measured, N walks)" once it is measured (a few walks of ~12 minimap px).
-6. Dry run → Movement only → Movement + attacks. HP-bar heights are learned during the first fights and saved
-   (Map setup row: "bar 80" instead of "bar ?").
+### 3.8 UI (Python side, `msbot/ui/`)
+| File | Responsibility | Status |
+|---|---|---|
+| `shell/host.py` | QWebEngine host, bridge I/O, V8 heap cap, local page only | Active |
+| `shell/session.py`, `facade.py`, `account_gate.py`, `presenter.py`, `status_view.py` | Map session flow; `AppFacade`; account gating; presenters | Active |
+| `command_bridge.py` | Allow-listed command dispatch | Active |
+| `status_service.py`, `page_data.py`, `run_words.py`, `log_parse.py`, `map_preview.py`, `settings_binding.py`, `qt_requests.py`, `prompts.py` | Snapshot/page data, wording, log parsing, previews, bindings | Active |
+| `calibration_commands.py`, `onboarding_commands.py`, `keys_commands.py`, `combat_commands.py`, `patrol_area_commands.py`, `dashboard_commands.py`, `update_commands.py` | Command handlers per React screen | Active |
+| `farm_panel.py` | Hosts farm loop/Smart Patrol and the release guard | Active |
+| `app_resources.py`, `rb8_prepare.py` | App CPU/RAM; off-thread R-B8 preparation | Active |
+| `main_window.py`, `map_chooser.py`, `calibration.py`, `monster_wizard.py`, `widgets.py`, `react_preview.py` | Qt developer window and Qt wizards | Legacy |
+| `modern/*` (13 files) | QFluentWidgets developer window; excluded from customer builds | Legacy |
 
-Limits (any map): one stretch of connected ground between two edges (no ropes, ladders, jumps or platform changes);
-no potions yet (runs stop below the HP limit); slopes steeper than Perion's may give a safe false stop.
+### 3.9 Account and update
+| File | Responsibility |
+|---|---|
+| `msbot/account/service.py`, `firebase.py`, `transport.py`, `store.py`, `entitlement.py`, `config.py`, `commands.py` | Sign-in, Firebase REST, urllib transport, DPAPI-stored refresh token only, pure `entitled`, commands. 60-minute trial + admin role. |
+| `firebase/` | `firestore.rules`, `firebase.json`, `.firebaserc`, emulator package, README |
+| `msbot/update/manifest.py`, `signature.py`, `keys.py`, `source.py`, `github.py`, `updater.py`, `apply.py`, `cleanup.py`, `migration.py`, `startup.py`, `errors.py` | Signed manifest, ECDSA verification, trusted keys, GitHub Releases source (only network module), download/apply/rollback, cleanup, version selection at startup |
 
-## Monster Wizard (semi-automatic calibration, no technical knowledge needed)
+### 3.10 React/TypeScript (`webui/`)
+| Path | Responsibility |
+|---|---|
+| `webui/package.json`, `tsconfig*.json`, `vite*.config.ts`, `index.html` | Build config. Dev-only entries: `design-system.html`, `keyboard-mapping-preview.html`, `update-preview.html` |
+| `webui/src/main.tsx`, `App.tsx` | Bootstrap; 3 phases × 3 layouts |
+| `webui/src/bridge/{client,core,contract,hooks,prompts,toasts,types,index}.ts` | Bridge hub, channels, payload validation, prompt queue, toasts |
+| `webui/src/screens/` | `account/`, `alerts`, `calibration/`, `chooser`, `dashboard/`, `diagnostics`, `farming/`, `history/`, `keyboard`, `logs`, `maps`, `mini`, `monsters`, `onboarding/`, `patrol-area/`, `settings`, `update/` |
+| `webui/src/features/keyboard-mapping/` | Keyboard Mapping UI (board, item picker, editor, action bar) |
+| `webui/src/components/` | Shared components; `ui/` design-system primitives |
+| `webui/src/design-system/` | Tokens, CSS, breakpoints; `showcase/` dev only |
+| `webui/src/lib/`, `styles/` | Helpers, branding, CSS |
+| `webui/public/onboarding/*.png` | Onboarding example images (from `tools/onboarding_examples.py`) |
+| `webui/scripts/check-bundle.mjs`, `third-party-notices.mjs` | Bundle guard (no preview/mock text); licence notices |
+| `webui/tests/*.test.ts` | Node `--test` suite |
 
-Main window -> **Monster Wizard...** (the capture must be running; the bot sends no keys while it is open):
-1. **Take picture**, drag a box around one whole monster near your character, type its name.
-2. **Start recording** and fight only that kind of monster yourself for ~45 s (hit many, including fresh ones).
-3. Wait ~1 minute while it analyses (HP bars show where the monsters you hit are; the moment just before the
-   first hit shows them undamaged).
-4. Look at 12 pictures from the LAST part of the recording (not used for choosing): **are the red boxes on the
-   monster?** Yes / show another suggestion. Optionally add a second pose of the same monster.
-5. It saves only when the checks pass (found >= 50 % of the monsters you hit, <= 6 boxes per picture, feet within
-   10 px of the ground, enough fresh monsters seen). Otherwise it says why - record again, or use Calibrate ->
-   Monster QUICK SETUP / the manual steps.
+### 3.11 Packaging (`release_build/`)
+`build.py` (PyInstaller + Inno Setup, developer-run), `bundle_manifest.py` (runtime asset list), `msbot.spec`, `installer.iss`, `msbot_entry.py`, `launcher.py`, `licenses.py`, `lgpl_sources.py`, `decisions.py` (owner-recorded release gates), `package_update.py`, `release_key.py`, `PUBLISHING.md`, `notices/` (terms, LGPL/GPL texts, source offer).
 
-Poses of one monster are saved as one group (`slime`, `slime_pose2`, ... with `group = slime`): their detections
-are merged into one target. Measured on recorded fights: Ellinia slimes - suggestion 1 found 86-88 % of hit slimes
-on the unseen part (hand-made templates: 56-58 %), feet median within 1 px; Perion stumps - refused (brown ground
-looks like stump bark: 41 %, too many matches) -> Quick Setup.
+### 3.12 Tools (`tools/`, developer/lab only)
+* **Lab automation:** `lab_batch.py`, `lab_grant.py`, `lab_video.py`, `lab_warp.py`, `lab_notify.py`, `lab_title.py`, `smart_patrol_session.py`, `observe_movement.py`, `observe_top_entry.py`, `jump_probe.py`, `movement_test.py`, `live_check.py`, `botview.py`.
+* **Benchmarks/replay:** `bench_monsters.py`, `bench_offline.py`, `replay_planner.py`, `ui_benchmark.py`.
+* **Map/pack builders:** `make_map_pack.py`, `build_draft_packs.py`, `draft_*.py`, `link_packs.py`, `map_import.py`, `map_names.py`, `map_coverage.py`, `geometry_catalog.py`, `phase2_build_library.py`, `add_cosmic_lab_templates.py`, `calibration_backup.py`.
+* **Keyboard mapping data:** `km_catalog_export.py`, `km_cut_scan_data.py`, `km_save_frame.py`, `km_scan_eval.py`.
+* **Screenshots/stand-ins:** `standin_game.py`, `overlay_standin_test.py`, `modern_*.py`, `share_screenshots.py`, `draft_screenshots.py`, `onboarding_examples.py`.
 
+### 3.13 Other
+* Launchers: `run*.cmd` (developer/lab). Customer path is `run_modern.cmd` / installed EXE.
+* `.claude/` (`settings.json`, `hooks/guard.py`, `agents/`, `skills/`): AI-assistant workflow guard; not product code.
+* Docs: `ARCHITECTURE.md`, `MASTER_PLAN.md`, `HANDOVER_UI_PHASE.md`, `AGENTS.md` (Smart Patrol decision history), `docs/phase2/PHASE2_STATUS.md`, `docs/keyboard-mapping/{SPEC,PROGRESS}.md`.
+* `tests/` (Python, `unittest`) and `tests/fixtures/`.
 
-## Map library (run_maps.cmd) - added 24 Nov 2026
+---
 
-`run_maps.cmd` (or `run_maps_admin.cmd`) starts with **Choose your map** (and **Change map...** at the top of the bot window stops the bot and brings it back): the built-in maps, a photo of each
-monster with a tick box, and **Find my map in the game** (reads the map name from the open minimap). Starting
-with a map the game does not show asks first. Then the normal bot window opens with that map.
+## 4. Functional map
 
-- Built-in maps live in `maps/<id>/` (read-only): Perion Street Corner (snail, stump, dark stump) and
-  The Forest of Wisdom (slime with two poses counted as one monster, green mushroom).
-- Your own data lives in `data_maps/` - separate from `data/`, which `run.cmd` keeps using unchanged. On first use
-  the character, keys and HP limit are copied from your old active profile (read only).
-- Monsters you add (Monster Wizard / Calibrate), edges you set and values learned while farming are kept; a newer
-  map pack never overwrites them.
-- New map for the library (developer): calibrate and test it as a normal profile, then
-  `python tools/make_map_pack.py --profile <name> --id <id> --name "<Map name>" --region "<Region>" --screenshot <full
-  screenshot with the minimap open> --title x1 y1 x2 y2 --preview x1 y1 x2 y2 [--group pose=monster]
-  [--photos-from "<recorded frames glob>"]`.
-- A full copy of the version before the library is in `C:\GIT\MapleStoryFarmingBot_backup_20261124` (its own
-  run.cmd).
+| # | Subsystem | Technology | Files |
+|---|---|---|---|
+| 1 | Screen capture | Win32 GDI via ctypes | `msbot/capture.py`, `client.py` |
+| 2 | Computer vision | OpenCV/NumPy template matching | `msbot/perception/*`, `engine.py`, `scheduler.py` |
+| 3 | Character recognition | Head template + name tag | `perception/character.py`, `name_tag.py`, `config.py` |
+| 4 | Monster recognition | Templates + HP bars; R-B8 diagnostics | `perception/monsters.py`, `monster_bar.py`, `rb8/*`, `monster_flow.py` |
+| 5 | Minimap | Rect + marker | `perception/minimap.py`, `geometry.py`, `smart_patrol/localize.py` |
+| 6 | Map recognition | Title/minimap identification | `maplib.py`, `map_titles.py`, `title_check.py`, `map_names.py`, `perception/map_learn.py` |
+| 7 | HP/MP | Colour-column votes | `perception/vitals.py`, `config.py` |
+| 8 | Calibration Wizard | Python flow + React screens | `calibration_flow.py`, `monster_flow.py`, `ui/calibration_commands.py`, `ui/onboarding_commands.py`, `webui/src/screens/calibration/`, `onboarding/` |
+| 9 | Keyboard Mapping/Import | Offline image matching | `character_keys.py`, `key_scan.py`, `ui/keys_commands.py`, `webui/src/features/keyboard-mapping/`, `msbot/assets/keys` |
+| 10 | Navigation/decisions | Farm planner; Smart Patrol controller | `farm/planner.py`, `smart_patrol/*` |
+| 11 | Windows integration | ctypes: GDI, SendInput, mutex, DPAPI, CNG | `capture.py`, `farm/input.py`, `single_instance.py`, `account/store.py`, `update/signature.py` |
+| 12 | Native C/DLL | C, ctypes | `msbot/native/*`, `perception/native_match.py` — optional, off by default (`Diagnostics(native=True)`); never runs alongside the OpenCV path; recoverable failure disables it, a fault raises `NativeFault` |
+| 13 | Threads | `threading.Thread` | `engine.VisionWorker`, `farm/loop.py`, `farm/input.py`, `farm/release_guard.py`, `smart_patrol/app_run.py`, `rb8/diagnostics.py`, `notify.py`, `monster_flow.py`, `ui/command_bridge.py`, `ui/rb8_prepare.py`, `ui/update_commands.py`, `ui/dashboard_commands.py`, `ui/keys_commands.py`, `account/commands.py` |
+| 14 | Connect/Start/Stop/Shutdown | Qt + workers | `ui/shell/session.py`, `ui/farm_panel.py`, `modern_app.py`, `farm/release_guard.py` |
+| 15 | App state | Immutable snapshots pushed to page | `ui/status_service.py`, `ui/shell/status_view.py`, `webui/src/bridge/hooks.ts` |
+| 16 | Config/profile storage | JSON in per-user data root | `config.py`, `map_settings.py`, `release.py`, `migrate.py`, `calibration_backup.py`, `session_history.py` |
+| 17 | Cosmic/Classic | One core, client variant | `client.py`, `release.py`; Classic is offline/read-only in testing |
+| 18 | React ↔ Python | Console-line commands, `__msbotPush` | see §1.3 |
+| 19 | Dashboard/statistics | Python stats + React | `dashboard_stats.py`, `perception/stats.py`, `ui/dashboard_commands.py`, `webui/src/screens/dashboard/`, `history/` |
+| 20 | Licensing/Auto Update | Firebase entitlement; signed GitHub releases | `msbot/account/*`, `firebase/*`, `msbot/update/*`, `ui/update_commands.py`, `webui/src/screens/account/`, `update/` |
+| 21 | EXE packaging | PyInstaller + Inno Setup | `release_build/*` |
 
-## Botview - see what the bot sees (tools/botview.py) - added 24 Nov 2026
+**Safety mechanisms (keep intact):** F12 emergency stop, input leases and key-conflict refusal, foreground/window pinning, out-of-process key-release guard, Lie Detector alert (never interacts), account entitlement for game input, customer builds never writing screen images.
 
-A developer tool, nothing runs while farming. It uses the bot's own detection code on screenshots and recordings
-(no game needed) and writes pictures to `live_runs/botview/`.
+---
 
-    .venv\Scripts\python.exe tools\botview.py maps
-    .venv\Scripts\python.exe tools\botview.py detect <screenshot or recording frame> --map forest_of_wisdom
-    .venv\Scripts\python.exe tools\botview.py sheet data\farm_runs\<run> --map forest_of_wisdom --from 40 --to 48
-    .venv\Scripts\python.exe tools\botview.py hsv <screenshot> --rect x1 y1 x2 y2 [--range h1 s1 v1 h2 s2 v2]
-    .venv\Scripts\python.exe tools\botview.py pack-check forest_of_wisdom --runs "data\farm_runs\farm_20261122-1[34]*"
+## 5. Current project status
 
-In the pictures: green = monster found (+ score, thick line = its feet), grey dashed = "almost" (just under the
-threshold), yellow = you, orange = monster HP bar, cyan triangle = what the bot saw at that moment, top banner =
-what the bot was doing. `--profile <name>` uses an old-bot profile instead of a map pack.
+* **Version/branch:** 0.1.7, `owner/personal-dev-017`. Tags include `v017-rc1`.
+* **Implemented (in source):** capture/perception pipeline; farm loop; Smart Patrol navigation (ropes, ladders, jump-up, drops, recovery, start-up calibration); combat/potion handling (HP potions; MP potions off); React UI (account, chooser, dashboard, farming, history, alerts, monsters, keyboard mapping, patrol area, settings, update); calibration/onboarding; account gate; signed update core; release/installer build scripts.
+* **Optional/off by default:** native pre-pass; Smart Patrol `located_walk` (occlusion manager).
+* **Incomplete / open** (from `AGENTS.md`; live-validation claims belong to that file): character occlusion behind foreground vegetation (P-10, critical); rope alignment and close-pair rope identity (P-11); side-jump failures (P-7); drop-down decision (D-1); monsters hidden by vegetation/bridges (P-1) and routes ignoring monsters (P-2); floor-piece start calibration and falls on tiny platforms (accepted limitations). Smart Patrol was validated live only in a private Cosmic lab; Classic is not live-tested. Verify Restricted Patrol Area runtime use in `smart_patrol/area.py` (older docstrings in `patrol_area.py` say it was not read at run time).
+* **Distribution gates:** game images/map data rights and licensing are owner decisions (`release_build/decisions.py`); React is the only customer UI.
+* **Tests:** `tests/` (~250 Python files, `unittest`), `tests/fixtures/`, `rb8/tests/`, `webui/tests/*.test.ts`. Many tests need recordings/lab videos that are untracked and skip when absent. A historical baseline recorded in `AGENTS.md` was about 1,620 tests with a handful of failures; later commits fixed some test debt — re-run to get current numbers.
 
-### Fixed 24 Nov 2026: monster position off-centre (map packs v2)
-Templates are small patches (a slime's face), and a face is not in the middle of the monster: Forest slimes were
-reported 14 px towards the side they face, Perion monsters 6-10 px. Next to the character this could put a monster
-just outside the 70 px reach (bot walked/held instead of attacking) or on the wrong side. New per-monster setting
-`x_offset` (default 0 = unchanged); the map packs v2 set it from the HP-bar centre (botview pack-check measures it).
-Result on the recordings: position error 14 px -> 0-2 px. The old run.cmd profiles are unchanged.
-Also checked and NOT shipped: a template for the slime's "hurt" face - no patch was found that finds it without
-nearly matching the forest leaves; the bot keeps using the HP bar for a monster being hit.
+## 6. Development and build
 
-### Fixed 24 Nov 2026: standing still next to a monster after a hit (all monsters)
-After an attack the bot holds up to 1 s when its target vanishes - right most of the time: in the recordings the
-target came back after ~0.7 s in 37 of 55 cases (the damage numbers cover even its HP bar). But it also held when a
-monster was standing just beyond the reach on the same side (the knocked-back target, or the next one): 44 such holds.
-New rule (planner, every monster): during the hold, a monster within attack reach + `follow_px` (40) ON THE SIDE OF
-THE FIGHT is followed at once; the other side and farther monsters are still held (walking away stays forbidden;
-the Gate A safety replay checks exactly this). Replay of all recordings: hold decisions Perion 88 -> 57, Forest 43 -> 30.
-Not fixed (no reliable signal in the recordings): the short wait after a real kill - a dead monster and one hidden by
-its damage numbers look the same; even the HP bar fill just before did not tell them apart.
+```powershell
+# Python tests (targeted; never enable real OS input)
+$env:MSBOT_OS_INPUT_TEST = '0'
+.\.venv-ui\Scripts\python.exe -m unittest tests.test_smart_patrol
 
-### Lie Detector: stop + alarm + phone push (24 Nov 2026)
-Recorded 22 Nov 14:49: the "LIE DETECTOR GUIDE" countdown window was on screen and the bot kept attacking (only a
-lost character stopped it). Now, while the farm runs, the window header is checked twice a second (score 0.99-1.00
-on all 13 recorded frames with it, <= 0.49 on 2,510 others). On a match the bot STOPS (all keys released), never
-touches the window, beeps on the PC, sends a phone push and keeps a screenshot in `<data>/alerts/`. You pass the Lie
-Detector by hand, then start again.
-Phone push: install the free **ntfy** app, press **New** next to "Phone alert (ntfy)" in the Farming tab, subscribe
-to that exact channel name in the app, press **Test**. Only a short fixed text is sent ("Lie Detector on screen - bot
-stopped"); keep the channel name private. Empty name = PC alarm only.
-Limitation: only this one window was ever recorded; any other verification window is still caught only by the
-character-lost watchdog (3 s).
+# Run from source (customer UI)
+.\run_modern.cmd
 
-## Markers on the game window (24 Nov 2026)
-**Markers on game** (top row of the bot window, on by default): the bot's markers are drawn ON TOP of MapleStory
-instead of in a preview picture - YOU (yellow), a box per monster with a thick feet line (green; grey = monster scan older than 0.5 s),
-the TARGET (red), monster HP bars (orange), the LEFT/RIGHT EDGE lines and the bot's state line at the top. The bot
-window then shows only buttons, status and log.
-- Hidden from the bot's own screen capture (Windows 10 2004+ capture exclusion; measured: the bot's capture of the
-  game differed from the real game picture in 0.0000 % of pixels with the markers on). If Windows refuses that, the
-  markers stay off (the bot must never see its own markers) and the preview is used.
-- Click-through, never takes keyboard focus, stays just above the game window only, hides when the game is minimized.
-- Test without the game: `tools/overlay_standin_test.py` (a stand-in "game" window in a separate program plays real
-  screenshots; the real bot captures it in dry run).
-
-## Modern UI (branch ui-redesign-prototype) - NOT production-ready until the real-game check
-`run_modern.cmd` (test environment `.venv-ui` = the bot's requirements + PySide6-Fluent-Widgets 1.11.3, GPLv3;
-icons: Lucide 0.469.0, ISC, bundled in `msbot/assets/icons/lucide`). Pages: Dashboard, Farming, Monsters, Alerts,
-Logs, Diagnostics; the map chooser, calibration and Monster Wizard dialogs use the same theme. Every action goes to
-the classic window (hidden controller) - same methods, threads, settings and safety checks; "Classic window" in the
-sidebar opens it as the fallback. Design tokens: `msbot/ui/modern/theme.py`; components: `components.py`; plain
-language status: `status.py`. Screenshots: `tools/modern_screenshots.py`, `tools/modern_dialog_shots.py`;
-CPU/memory: `tools/ui_benchmark.py classic|modern`.
-Dialogs (map chooser, calibration, Monster Wizard) are subclasses in `msbot/ui/modern/dialogs.py`: same canvas,
-selection logic, callbacks and saving as the classic ones (the classic dialog tests are rerun against them in
-`tests/test_modern_dialogs.py`); the classic launchers keep the classic dialogs.
-Known library issue: QFluentWidgets' SpinBox shows no value on PySide6 6.12 (text field laid out 1 px wide) - a
-themed Qt spin box is used instead.
-
-**UI redesign FROZEN (24 Nov 2026, tag `ui-modern-stable-3`).** No further redesign or new features; next priority
-is manual validation and stability. Earlier stable points: `ui-modern-stable-1`, `ui-modern-stable-2`.
-
-Remaining limitations (known, accepted for now):
-- Not validated in the real game yet - every check so far used recordings and a stand-in window. Keep `run.cmd` /
-  `run_maps.cmd` and the "Classic window" button as the fallback until the real-game check passes.
-- Live input is never switched on automatically: the default mode is Practice; Walk / attack need your choice.
-- QFluentWidgets is GPLv3 (fine for personal use; matters only if the bot is ever distributed).
-- Cost vs the classic window: same CPU, about +45 MB memory, about +0.5 s start-up.
-- The classic window still runs hidden as the controller; the modern window drives it.
-- Lie Detector detection uses a template from one recording (13/13 frames found, 0 of 2,510 false alarms) - a
-  different-looking challenge window may be missed. The bot only stops and alerts; it never touches the challenge.
-- Map guard needs the minimap open with its title visible, otherwise farming stops after 6 s.
-- The detection overlay is hidden from the bot's capture only on Windows 10 2004 or newer.
-- A hurt (knocked-back) slime is followed by its HP bar, not by a template of that pose.
-- The pause after a real kill is unchanged (only the wait for vanished monsters was shortened).
-- Screenshots in `live_runs/` show in-game character names - check before sharing.
-
-### Map guard (24 Nov 2026)
-A map-library profile belongs to ONE map. While farming, the bot reads the minimap title every 2 s: if the game
-shows another map (wrong choice, a portal, sent to town) it STOPS, beeps and sends the phone alert; if the chosen
-map's title is not visible for 6 s (minimap closed/covered, unknown map) it stops too. START FARM is refused on the
-wrong map or without a visible minimap title. In the map launcher the Profile dropdown and "New..." are hidden: only
-**Change map** (which checks the map) switches. Classic run.cmd profiles are not checked (unchanged).
+# Frontend
+cd webui; npm install; npm run dev        # dev server
+npm run typecheck; npm test               # checks
+npm run build                             # outputs to msbot/ui/web/ (generated)
+```
+* Use the existing `.venv-ui` (do not recreate it).
+* Native DLL rebuild: `msbot/native/build.cmd` (the DLL is pinned by SHA-256 in `BINARY.json`).
+* EXE: `release_build/build.py` (PyInstaller + Inno Setup; developer-run; see `release_build/PUBLISHING.md`). Not run for this document.
+* Environment: running from source is the *development/lab* configuration; a frozen build or `MSBOT_RELEASE=1` is *customer*. `MSBOT_LAB` is the only input switch; `MSBOT_DIAGNOSTIC_RECORDING=0` disables dev recordings.

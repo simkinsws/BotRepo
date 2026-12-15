@@ -84,6 +84,8 @@ def build_dir(env=None):
     """The React build folder: release -> the bundled msbot/ui/web (MSBOT_REACT_PREVIEW ignored); development ->
     MSBOT_REACT_PREVIEW when set, else the checkout's msbot/ui/web (webui: npm run build)."""
     env = os.environ if env is None else env
+    if release.customer_ui(env):
+        return release.resource_path(release.WEB_UI)
     if not release.is_release(env):
         v = env.get(ENV, "").strip()
         if v:
@@ -525,7 +527,9 @@ def _classes():
             fn = getattr(self.session, "chooser_summary", None) if chooser else None
             ng = getattr(self.session, "chooser_no_game", None) if chooser else None
             return {"phase": self.phase, "title": self.title, "version": self.version, "lab": self.lab,
-                    "release": release.is_release(), "maps": list(self.rows) if chooser else [],
+                    "release": release.is_release(),
+                    "customerPresentation": release.customer_presentation(),
+                    "maps": list(self.rows) if chooser else [],
                     "current_map": self.current,
                     "note": self.note if chooser else
                     (self.gate.note() if self.phase == "account" else None),

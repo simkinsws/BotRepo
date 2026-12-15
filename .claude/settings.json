@@ -8,7 +8,10 @@
             "type": "command",
             "shell": "bash",
             "onFailure": "block",
-            "command": "python \"${CLAUDE_PROJECT_DIR}/.claude/hooks/guard.py\" || exit 2"
+            "command": "python \"${CLAUDE_PROJECT_DIR}/.claude/hooks/guard.py\" || exit 2",
+            "bash": "python \"${CLAUDE_PROJECT_DIR}/.claude/hooks/guard.py\" || exit 2",
+            "powershell": "& 'C:/GIT/MapleStoryFarmingBot/.venv-ui/Scripts/python.exe' \"$env:CLAUDE_PROJECT_DIR/.claude/hooks/guard.py\"; if ($LASTEXITCODE -ne 0) { exit 2 }",
+            "timeoutSec": 30
           }
         ]
       }

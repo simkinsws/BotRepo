@@ -260,7 +260,7 @@ class TestInputUntouched(Base):
         client.observe((800, 600)); client.set_manual("cosmic")
         self.assertEqual(client.client(), "cosmic")
         with mock.patch.object(inp.sys, "platform", "win32"):
-            self.assertIn("Classic is strictly read-only", inp.environment_blocked_reason())
+            self.assertIn("Cosmic lab launcher", inp.environment_blocked_reason())
             self.assertFalse(inp.authorized_foreground(foreground=1, process_name=inp.LAB_GAME_EXE))
 
 

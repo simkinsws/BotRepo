@@ -86,8 +86,11 @@ def basic_range_px():
 
 
 class PageData:
-    def __init__(self, window, map_preview):
+    def __init__(self, window, map_preview, customerPresentation=None):
+        from .. import release
         self.w, self.mp = window, map_preview
+        self.customerPresentation = (release.customer_presentation() if customerPresentation is None
+                                     else bool(customerPresentation))
         self._mon_sig, self._mon = None, []
 
     # ---------------------------------------------------------------- sections
@@ -166,7 +169,7 @@ class PageData:
                 "profile": self._setup_profile(c, v),          # BL-07 (0.1.7): the Dashboard's "Map settings" name
                 "character": self.character(),
                 "client": game_client.describe(),               # the Game client card (msbot.client)
-                "rb8": self.rb8(),
+                "rb8": None if self.customerPresentation else self.rb8(),
                 "run_logs": self.run_logs()}                    # 0.1.6 D-2: the "Detailed run logs" switch
 
     def _setup_profile(self, c, v):
@@ -208,6 +211,8 @@ class PageData:
         """R-B8 diagnostics state (lab only; None elsewhere): chosen, running, last map / status / references /
         boxes / detection time. Display only."""
         c = self.w.classic
+        if self.customerPresentation:
+            return None
         if getattr(c, "rb8_chk", None) is None:
             return None
         d = getattr(c, "rb8", None); r = d.latest() if d is not None and d.running else None

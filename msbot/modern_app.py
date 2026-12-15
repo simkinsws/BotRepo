@@ -20,6 +20,7 @@ import threading
 from .branding import PRODUCT_NAME
 
 LEGACY_ENV = "MSBOT_LEGACY_QT_UI"            # development only: "1" runs the former QFluentWidgets window
+CUSTOMER_UI_ENV = "MSBOT_CUSTOMER_UI"        # source-only: the customer React shell, never the legacy Qt window
 TITLE = PRODUCT_NAME                         # display only (msbot.branding)
 
 
@@ -28,6 +29,13 @@ def legacy_requested(env=None):
     from . import release
     env = os.environ if env is None else env
     return env.get(LEGACY_ENV, "").strip() == "1" and not release.is_release(env)
+
+
+def customer_ui_requested(env=None):
+    """True only for the source-only customer React presentation flag."""
+    from . import release
+    env = os.environ if env is None else env
+    return release.customer_ui(env)
 
 
 def _start_up(argv):
@@ -143,7 +151,7 @@ def warm_keys_catalog():
 
 
 def main(argv=None):
-    if legacy_requested():
+    if legacy_requested() and not customer_ui_requested():
         return _run_legacy(argv)
     store = _start_up(argv)
     prepared = _prepare_session(store)            # single instance, data backup (native messages: no window yet)
@@ -167,7 +175,8 @@ def main(argv=None):
     from .ui.shell.session import ShellSession
     shell = host.ReactShell(folder, lab=maplib.lab_mode())
     session = ShellSession(shell, store, maplib.load_packs() + [maplib.unknown_pack()], grab=grab, old_store=old,
-                           catalog=catalog, client=startup_client(catalog))
+                           catalog=catalog, client=startup_client(catalog),
+                           customerPresentation=release.customer_presentation())
     warm_keys_catalog()                           # INV-75: the cold icon load never on the UI thread
     shell.when_entitled(session.start)            # after the account screens: the start-up map check, then the bot or
                                                   # the chooser (in the shell)

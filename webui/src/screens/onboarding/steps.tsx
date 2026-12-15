@@ -17,13 +17,13 @@ import { MapChooser } from "@/screens/chooser";
 import { KeysEditorHost, useLeaveWithoutSaving } from "@/screens/keyboard";
 import { useKeys } from "@/features/keyboard-mapping/state/keysPageStore";
 import { F12_RESERVED, MINIMAP_NOT_FOUND, PART_EXAMPLES, STEP_IDS, STEP_TITLES, customerItem, itemsOf, mapIdentityText, pictureBadge,
-  showFeetDetails, type ObState, type StepId } from "./model";
+  showFeetDetails, CLASSIC_RECOGNITION_NOTE, CLASSIC_KEY_IMPORT_NOTE, type ObState, type StepId } from "./model";
 import { Examples, ItemList, Note } from "./parts";
 import { MinimapFallback } from "./character";
 
 export interface StepProps { s: ObState | null; compact: boolean; go: (step: StepId) => void }
 
-const CLIENT_SOURCE: Record<string, string> = { automatic: "found automatically", manual: "chosen in Settings", lab: "lab launcher" };
+const CLIENT_SOURCE: Record<string, string> = { automatic: "found automatically", manual: "chosen in Settings", lab: "detected automatically" };
 
 /** U-1 (W1): what to do when the client is not identified */
 export const CLIENT_HELP = "Leave the game window at its normal size (Cosmic 800 x 600, Classic 1366 x 768), or choose the client in Settings > Game client.";
@@ -138,6 +138,7 @@ export function MapStep({ s, compact }: StepProps) {
       </Note>}
       <Section title="Your map" icon={MapPin} description="The bot reads the map from the minimap's title. The minimap must stay open."
         actions={<Button size="sm" variant="secondary" onClick={() => void act("Change map", "map.change")}>Change map</Button>}>
+        {s.client?.client === "classic" && <Note tone="accent">{CLASSIC_RECOGNITION_NOTE}</Note>}
         {identText && <p className="ob-fact">{identText}</p>}
         <ItemList items={itemsOf(s, "map")} />
       </Section>
@@ -200,6 +201,7 @@ const keysStatus = (text: string, retry?: () => void) => (
 export function KeysStep({ s }: StepProps) {
   return (
     <div className="ob-stack">
+      {s?.client?.client === "classic" && <Note tone="accent">{CLASSIC_KEY_IMPORT_NOTE}</Note>}
       <KeysEditorHost variant="wizard" status={keysStatus} onSaved={() => void send("onboarding.state")}><KeysLeaveQuestion /></KeysEditorHost>
       <Note icon={ShieldAlert} tone="accent">{F12_RESERVED}</Note>
       <ItemList items={itemsOf(s, "keys")} />

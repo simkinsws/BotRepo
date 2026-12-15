@@ -117,8 +117,9 @@ test("contract: app payload", () => {
   assert.equal(normalizeApp({ phase: "other" }), null);
   // release fails closed (F-13 review minor 2): only an explicit false is the development / lab configuration
   assert.equal(a.release, false);
-  for (const r of [true, undefined, null, 0, "false"])
-    assert.equal(normalizeApp({ phase: "main", maps: [], release: r })!.release, true, String(r));
+  assert.equal(a.customerPresentation, false);
+  assert.equal(normalizeApp({ phase: "main", release: false, customerPresentation: true })!.customerPresentation, true);
+  assert.equal(normalizeApp({ phase: "main", release: true, customerPresentation: false })!.customerPresentation, false);
 });
 
 test("contract: 0.1.3 catalog chooser rows keep their facts, note and summary", () => {

@@ -713,3 +713,13 @@ test("S2 UX 5 (review minor): no marker colour figures and no name-tag size in c
     "lo, hi = (max(0, hh - 8), max(50, ss - 70), max(70, vv - 70)), (min(179, hh + 8), 255, 255)"])
     assert.ok(flow.includes(src), src);
 });
+
+test("Classic evidence: Map and Keys keep manual configuration usable and name remaining recognition limits", () => {
+  const steps = readFileSync(new URL("../src/screens/onboarding/steps.tsx", import.meta.url), "utf8");
+  const character = readFileSync(new URL("../src/screens/onboarding/character.tsx", import.meta.url), "utf8");
+  assert.match(steps, /CLASSIC_RECOGNITION_NOTE/);
+  assert.match(steps, /CLASSIC_KEY_IMPORT_NOTE/);
+  assert.match(character, /started\.current/);
+  assert.match(character, /yellow marker|yellow dot|red and orange/i);
+  assert.match(character, /separate offline acceptance check/);
+});

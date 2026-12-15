@@ -227,6 +227,39 @@ def _check(hwnd, running, expect_pid, env=None, platform=None, account=None, pro
     why = _account_reason(account, running)                                                      # V2
     if why is not None:
         return why, None, False
+
+    # Explicit, development-only Classic authorization. It retains V2 account entitlement and process/window checks,
+    # but it does not require Cosmic private-server TCP evidence or an 800x600 resolution.
+    from .input import CLASSIC_GAME_EXE, classic_input_authorized
+    try:
+        classic_name = (process_name or _process_name)(hwnd) if hwnd else None
+    except Exception:
+        classic_name = None
+    if classic_input_authorized(env) and (classic_name or "").strip().lower() == CLASSIC_GAME_EXE:
+        if not hwnd:
+            return "no game window is selected: no input is sent", None, False
+        iconic = (minimized or _minimized)(hwnd) is True
+        if iconic and not running:
+            return "the game window is minimized: restore it, then start again", None, False
+        size = None if (iconic and running) else (client_size or _client_size)(hwnd)
+        paused = running and (iconic or (size is not None and tuple(size) == (0, 0)))
+        if not paused and (size is None or tuple(size) != (1366, 768)):
+            shown = "unknown" if size is None else "%sx%s" % tuple(size)
+            return f"the game window's client area is {shown}, not the authorized Classic 1366x768 client", None, False
+        pid = (window_pid or _window_pid)(hwnd)
+        if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+            return "the Classic game client's process cannot be verified", None, False
+        if expect_pid is not None and pid != expect_pid:
+            return "the game window belongs to another process now", None, False
+        return None, pid, paused
+
+    if account is None:
+        with _lock:
+            account = _account
+    why = _account_reason(account, running)                                                      # V2
+    if why is not None:
+        return why, None, False
+
     if not hwnd:                                                                                 # V3
         return "no game window is selected: no input is sent", None, False
     why = target_blocked_reason((process_name or _process_name)(hwnd))
@@ -268,8 +301,9 @@ def verify(hwnd, running=False, **injectables):
 
 
 class _Session:
-    def __init__(self, hwnd, pid, on_lost, inj, clock, recheck_s, last_ok):
+    def __init__(self, hwnd, pid, on_lost, inj, clock, recheck_s, last_ok, client=None):
         self.hwnd, self.pid, self.on_lost, self.inj = hwnd, pid, on_lost, inj
+        self.client = client
         self.clock, self.recheck_s, self.last_ok = clock, recheck_s, last_ok
         self.stop = threading.Event()
         self.thread = None
@@ -288,7 +322,12 @@ def begin(hwnd, on_lost=None, clock=time.monotonic, recheck_s=RECHECK_S, **injec
         if why is not None:
             log.warning("lab verification refused: %s", why)
             return why
-        s = _Session(hwnd, pid, on_lost, injectables, clock, recheck_s, t0)
+        try:
+            pname = (injectables.get("process_name") or _process_name)(hwnd)
+        except Exception:
+            pname = None
+        active_client = "classic" if (pname or "").strip().lower() == "maplestory.exe" else "cosmic"
+        s = _Session(hwnd, pid, on_lost, injectables, clock, recheck_s, t0, active_client)
         s.thread = threading.Thread(target=_run, args=(s,), name="lab-verification", daemon=True)
         with _lock:
             _session = s
@@ -342,6 +381,15 @@ def end():
 def active():
     with _lock:
         return _session is not None
+
+
+def active_client():
+    """The client of the active verification ("classic" / "cosmic"), or None."""
+    try:
+        with _lock:
+            return None if _session is None else _session.client
+    except Exception:
+        return None
 
 
 def blocked_reason():

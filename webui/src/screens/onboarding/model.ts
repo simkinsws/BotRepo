@@ -231,7 +231,8 @@ export const STATE_TEXT: Record<StepState, string> = {
 /** INV-71: the Character feet step's technical line (the session's feet_text(): the character's and every monster's
     feet offset in px) is diagnostic information, shown in development builds only. Fail closed like the app's other
     developer-only parts (App.tsx): hidden unless the app info says development (release false). */
-export const showFeetDetails = (app: { release?: boolean } | null | undefined): boolean => app?.release === false;
+export const showFeetDetails = (app: { release?: boolean; customerPresentation?: boolean } | null | undefined): boolean =>
+    app?.customerPresentation === false && app?.release === false;
 
 /** The Map step's identity line (owner S2 UX item 4): plain words for the snapshot's map_identity (main_window
     map_identity: an id only when the minimap title check VERIFIED it, or the start-up identity). Development builds
@@ -572,6 +573,8 @@ export const F12_RESERVED = "F12 is the emergency stop: it is reserved and never
 /* W1 fix round item 5: the minimap item's reason when the minimap or the marker was NOT FOUND on a current picture
    (msbot/readiness.py _minimap); the Map step offers the manual minimap card for this reason only. */
 export const MINIMAP_NOT_FOUND = /^Minimap or marker not found on the latest picture/;
+export const CLASSIC_RECOGNITION_NOTE = "Classic minimap and marker checking is limited by the supplied references; red and orange dots are other players and are not your marker.";
+export const CLASSIC_KEY_IMPORT_NOTE = "Classic automatic Key Import is not available yet; the manual key configuration remains usable.";
 
 /* U-5 (W1): the Final check's Optional rows in customer words, never a developer term. Only the label and the "not
    approved" / fault reasons are reworded: every status, level, fix and Finish rule stays the app's, so nothing claims

@@ -30,18 +30,24 @@ export function useSession(target: string) {
   const app = useApp();
   const [st, setSt] = useState<Open>({ state: "opening", detail: null });
   const wasOpen = useRef(false);
+  const started = useRef(false);
   const open = async () => {
     setSt({ state: "opening", detail: null });
     const r = await openSession();
     if (!r.ok) { setSt({ state: "refused", detail: r.detail }); return; }
     setSt({ state: "open", detail: null });
   };
-  useEffect(() => { if (app?.phase === "main") void open(); }, []);           // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (app?.phase === "main" && !started.current) {
+      started.current = true;
+      void open();
+    }
+  }, []);                                                                     // mount only: Strict Mode / rerenders never open twice
   useEffect(() => {                                                           // saved (calib.save closes it) or dropped
     if (c.open) wasOpen.current = true;
     else if (wasOpen.current && st.state === "open") { wasOpen.current = false; setSt({ state: c.saved ? "saved" : "refused", detail: c.saved ? null : "The picture was closed." }); }
-  }, [c.open, c.saved]);                                                      // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (c.open && c.target !== target && !c.busy) void calibSet("What to set", "target", { key: target }); }, [c.open, target]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [c.open, c.saved, st.state]);
+  useEffect(() => { if (c.open && c.target !== target && !c.busy) void calibSet("What to set", "target", { key: target }); }, [c.open, c.target, target, c.busy]);
   return { c, st, open };
 }
 
@@ -336,6 +342,7 @@ export function MinimapFallback({ compact, notFound }: { compact: boolean; notFo
       <CardHeader title="Set the minimap by hand" level={3} description={notFound
         ? "If your minimap is open in the game but the bot does not find it, show the bot where it is."
         : "The minimap was not found automatically. Show the bot where it is."} />
+      <p className="ob-muted">Classic reference examples are different from Cosmic. A yellow marker identifies your position; red and orange player dots must not be selected as yours. Classic recognition still needs a separate offline acceptance check.</p>
       <SessionGate st={st} open={open}>
         {st.state === "saved" ? <Saved what="The minimap" onEdit={() => void open()} /> : (
           <div className="ob-stack">

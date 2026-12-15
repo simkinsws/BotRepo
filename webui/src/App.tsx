@@ -73,8 +73,8 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
   const lab = snap.lab || !!app?.lab;
   // F-13: the customer build - Smart Patrol only, no FarmLoop edges. Fail closed: until the app info says development
   // (release false), the mode selector and the farming-area screen stay hidden.
-  const release = app?.release !== false;
-  const page: PageKey = release && devOnly(chosen) ? "dashboard" : chosen;     // a developer-only page never shows in a customer build
+  const release = app?.customerPresentation === true || app?.release === true;
+  const page: PageKey = release && devOnly(chosen) ? "dashboard" : chosen;     // customer presentation hides developer-only pages
   const changeMap = app?.phase === "main" || snap.change_map;
   const latched = !!snap.view.estop;
   const silentMs = Math.max(0, now - snap.recv);

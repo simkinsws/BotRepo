@@ -92,6 +92,8 @@ JPEG_QUALITY = 90
 HOLD_MS = 10 * 60 * 1000                 # the held picture is cleared 10 minutes after it was taken
 NOTICE = ("Automatic suggestions are not available yet. Choose each key's item yourself while you look at the "
           "picture.")
+NOTICE_CLASSIC = ("Automatic suggestions are not available for Classic yet. Use the picture to choose each key's "
+                  "item yourself.")
 # the page texts (exact, short, no path, no file name)
 SCAN_MAX_S = 20.0                        # keys.scan: given up after this long (the picture stays for Level 1)
 SCAN_GRACE_S = 2.0                       # ... and its thread no longer awaited this much later
@@ -583,11 +585,12 @@ class KeysCommands:
         uri = display_copy(img)
         self._cancel_scan()
         suggest = self._scan_data()[0] is not None
+        notice = NOTICE_CLASSIC if game_client.client() == game_client.CLASSIC else NOTICE
         self.held += 1
         self.picture, gen = img, self.held
         try:
             self._push_import("picture", source=source, label=label, width=w, height=h, image=uri,
-                              notice=None if suggest else NOTICE, suggestions=suggest)
+                              notice=None if suggest else notice, suggestions=suggest)
         except Exception:
             self.picture = None
             self.held += 1

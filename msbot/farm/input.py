@@ -13,9 +13,9 @@ Safety properties (all unit-tested with a fake keyboard):
   * emergency stop is LATCHED (stays on until reset by the user), triggered by the UI or a global hotkey (F12,
     polled with GetAsyncKeyState so it works while the game has focus); it interrupts a running pulse at once
   * sending a key never means the game accepted it - the farm loop verifies movement from later observations
-  * S1 (D38, 2026-11-27) ENVIRONMENT GATE, fail closed: automated input exists ONLY in the authorized Cosmic lab
-    (lab launcher, MSBOT_LAB=1) and ONLY to the Cosmic client process (LAB_GAME_EXE). MapleStory Classic
-    (maplestory.exe) and every other process never receive a key-down, whatever mode the UI selected. Enforced twice:
+  * S1 (D38, 2026-11-27) ENVIRONMENT GATE, fail closed: automated input is accepted for the authorized Cosmic lab or
+    for an approved Classic 1366x768 client. Every accepted target is checked at START and on every key-down. Every
+    other or unverifiable process is refused, whatever mode the UI selected. Enforced twice:
     at START (input_blocked_reason) and on EVERY key-down inside Win32Keyboard (authorized_foreground: the foreground
     window's process is re-verified). Anything that cannot be verified counts as NOT authorized. Key-ups are always
     allowed: they only release keys this program pressed (in the lab client).
@@ -56,8 +56,8 @@ MAX_PULSE_S = 0.5
 # S4 fixed F12 (owner decision B1, 2026-12-10; ESTOP_VK_CORRECTION_PROPOSAL.md C1): the emergency stop hotkey is ALWAYS
 # F12. Every start_hotkey caller passes this constant; no setting (farm.json's estop_vk included) drives the hotkey.
 ESTOP_VK = 0x7B
-LAB_GAME_EXE = "heavenms-localhost-window.exe"   # D38: the ONLY process that may ever receive automated input
-CLASSIC_GAME_EXE = "maplestory.exe"              # MapleStory Classic: strictly read-only, never any input (D20/D21/D38)
+LAB_GAME_EXE = "heavenms-localhost-window.exe"   # Cosmic lab client process
+CLASSIC_GAME_EXE = "maplestory.exe"              # MapleStory Classic client, accepted when app approval and guards pass
 
 
 class InputRefused(PermissionError):
@@ -65,10 +65,7 @@ class InputRefused(PermissionError):
 
 
 def environment_blocked_reason():
-    """None only inside the authorized Cosmic lab environment (lab launcher on Windows); otherwise why not.
-    Release configuration (F-13 completion, user 2026-12-07): None ONLY while the lab verification
-    (msbot.farm.lab_verification: V0-V4, re-checked every second) is active and fresh; otherwise the same text as
-    before. The development path below is unchanged."""
+    """The environment gate: Windows, Cosmic lab/release, or a separately approved Classic target."""
     if sys.platform != "win32":
         return "automated input needs Windows: no input is sent"
     from .. import release
@@ -78,20 +75,27 @@ def environment_blocked_reason():
             return None
         return "automated input is not available in this build. No input is sent."
     from ..maplib import lab_mode
-    if not lab_mode():
-        return ("automated input is disabled: only the Cosmic lab launcher (run_modern_lab.cmd) may send keys. "
-                "MapleStory Classic is strictly read-only (D38) - use Practice.")
-    return None
+    if lab_mode():
+        return None
+    return "automated input is disabled: only the Cosmic lab launcher or an approved Classic client may send keys."
+
+
+def classic_input_authorized(env=None):
+    """Whether the reviewed app capability permits a Classic target."""
+    from ..smart_patrol.app_config import classic_input_authorized as _authorized
+    return bool(_authorized(env))
 
 
 def target_blocked_reason(process_name):
-    """None only for the authorized Cosmic lab client; fail closed for everything else (unknown included)."""
-    name = (process_name or "").strip().lower()
+    """Allow the Cosmic lab client, or an approved Classic process target."""
+    name = (process_name or "").lower()
     if not name:
         return "the target window's process cannot be verified: no input is sent"
     if name == CLASSIC_GAME_EXE:
-        return ("the target is MapleStory Classic (maplestory.exe): Classic is strictly read-only - "
-                "automated input is never sent to it (D38)")
+        if classic_input_authorized():
+            return None
+        return ("the target is MapleStory Classic (maplestory.exe): Classic input requires explicit "
+                "authorization in this source session")
     if name != LAB_GAME_EXE:
         return f"the target process {name} is not the authorized Cosmic lab client ({LAB_GAME_EXE}): no input is sent"
     return None
@@ -102,18 +106,24 @@ def _foreground_hwnd():
 
 
 def authorized_foreground(hwnd=None, foreground=None, process_name=None):
-    """Per key-down check: True only if the environment is the Cosmic lab, the foreground window exists (and is `hwnd`
-    when given) and it belongs to the Cosmic lab client. Any error or unverifiable value -> False (fail closed).
-    foreground / process_name are injectable for tests."""
+    """Per key-down check: foreground, environment and target process are checked fail-closed."""
     try:
-        if environment_blocked_reason() is not None:
-            return False
         fg = (foreground or _foreground_hwnd)()
         if not fg or (hwnd is not None and fg != hwnd):
             return False
         if process_name is None:
             from ..capture import window_process_name as process_name
-        return target_blocked_reason(process_name(fg)) is None
+        name = (process_name(fg) or "").strip().lower()
+        classic = name == CLASSIC_GAME_EXE and classic_input_authorized()
+        if classic:
+            from .. import release
+            if release.is_release():
+                from . import lab_verification
+                if lab_verification.active_client() != "classic" or lab_verification.blocked_reason() is not None:
+                    return False
+        elif environment_blocked_reason() is not None:
+            return False
+        return target_blocked_reason(name) is None
     except Exception:
         log.exception("input authorization check failed - treated as NOT authorized")
         return False
@@ -228,8 +238,8 @@ class Win32Keyboard:
             raise InputOwnedElsewhere(f"game input is owned by another controller (another bot loop, session or "
                                       f"tool) - key-down '{key}' refused")
         if not self.authorize():                                 # S1: re-verified on every key-down, fail closed
-            raise InputRefused(f"key-down '{key}' refused: the foreground window is not the authorized Cosmic lab "
-                               f"client (or the environment is not the Cosmic lab)")
+            raise InputRefused(f"key-down '{key}' refused: the foreground window is not the authorized Cosmic or "
+                               f"Classic client")
         self._send(key, False)
 
     def up(self, key):
@@ -826,7 +836,7 @@ class InputEngine:
                     except Exception as e:
                         err = e
                     fg1, after = self._front()
-                    reason = RAISED if err is not None else CHANGED if not after else None
+                    reason = RAISED if err is not None else (AWAY if not before else (CHANGED if not after else None))
                     reg._released(k, self._token, reason, pid)
                     if reason == CHANGED:
                         self._episode = False                    # the game left the front during the send
@@ -1052,7 +1062,7 @@ class InputEngine:
                 finally:
                     self._held.discard(key)
                 fg1, after = self._front()
-                reason = RAISED if err is not None else AWAY if not before else CHANGED if not after else None
+                reason = RAISED if err is not None else (AWAY if not before else (CHANGED if not after else None))
                 reg._released(key, self._token, reason, self._gpid())
                 if reason in (AWAY, CHANGED):
                     self._episode = False                        # the game left the front (MINOR-2: a new episode)
@@ -1131,16 +1141,27 @@ def input_blocked_reason(hwnd, process_name=None):
     try:
         if process_name is None:
             from ..capture import window_process_name as process_name
-        name = process_name(hwnd)
+        name = (process_name(hwnd) or "").strip().lower()
     except Exception:
         log.exception("process lookup failed")
         name = None
+    classic = name == CLASSIC_GAME_EXE and classic_input_authorized()
+    if classic:
+        from .. import release
+        if release.is_release():
+            from . import lab_verification
+            if lab_verification.active_client() != "classic" or lab_verification.blocked_reason() is not None:
+                return lab_verification.blocked_reason() or "Classic input verification is not active"
+    else:
+        reason = environment_blocked_reason()
+        if reason:
+            return reason
     reason = target_blocked_reason(name)
     if reason:
-        return reason + ". Start the Cosmic lab client, then press STOP and START (capture) so its window is selected."
+        return reason + ". Start an authorized Cosmic or Classic game client, then press STOP and START (capture) so its window is selected."
     pid = wintypes.DWORD(); ctypes.WinDLL("user32").GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     game, me = _elevated_pid(pid.value), _elevated_pid(ctypes.WinDLL("kernel32").GetCurrentProcessId())
     if game and not me:
-        return ("The Cosmic lab client runs as administrator but this bot does not: Windows silently blocks its key "
+        return ("The authorized game client runs as administrator but this bot does not: Windows silently blocks its key "
                 "presses. Close the bot and start it with administrator rights.")
     return None

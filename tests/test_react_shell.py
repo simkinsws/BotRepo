@@ -440,6 +440,39 @@ class TestShellSession(unittest.TestCase):
             self.assertEqual(kw["default_key"], "save")
             self.assertEqual(self.s.window is not None, keeps, answer)        # closed / unanswered = cancel
 
+    def test_customer_presentation_hides_lab_title(self):
+        self.s.customerPresentation = True
+        with mock.patch("msbot.maplib.lab_mode", return_value=True):
+            self.s.open_choice("m1")
+        title = self.shell.calls[-1][4]
+        self.assertNotIn("COSMIC LAB", title)
+        self.assertIn("VORQETIX", title)
+
+    def test_customer_presentation_hides_rb8_settings_data(self):
+        from msbot.ui.page_data import PageData
+        pd = PageData(SimpleNamespace(), None, customerPresentation=True)
+        pd.w = SimpleNamespace(classic=SimpleNamespace(rb8_chk=object(), rb8=None))
+        self.assertIsNone(pd.rb8())
+
+    def test_lab_presentation_keeps_rb8_settings_data_available(self):
+        from msbot.ui.page_data import PageData
+        class RB8:
+            running = False
+        pd = PageData(SimpleNamespace(), None, customerPresentation=False)
+        pd.w = SimpleNamespace(classic=SimpleNamespace(rb8_chk=object(), rb8=RB8()))
+        self.assertIsNotNone(pd.rb8())
+
+    def test_customer_presentation_lab_no_game_uses_catalog_rows(self):
+        self.frame = None
+        self.s.customerPresentation = True
+        self.s.catalog = SimpleNamespace(valid=lambda: ["m1"])
+        with mock.patch("msbot.maplib.lab_mode", return_value=True), \
+                mock.patch.object(self.s, "cosmic_catalog", return_value=False), \
+                mock.patch.object(self.s, "catalog_rows", return_value=[{"id": "m1", "kind": "catalog"}]) as catalog:
+            rows = self.s.chooser_rows()
+        self.assertEqual(rows, [{"id": "m1", "kind": "catalog"}])
+        catalog.assert_called_once_with()
+
 
 # ------------------------------------------------------------------------------------------ the window (subprocess)
 class TestShellWindow(unittest.TestCase):

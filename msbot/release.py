@@ -85,6 +85,7 @@ WEB_UI = "msbot/ui/web"                                 # the React interface (w
 BUNDLED_RESOURCES = ("maps", "library", "lab_titles", "geometry_catalog", "msbot/assets",
                      "msbot/native/rb8_norm2.dll", RB8_CATALOG, WEB_UI)
 RELEASE_ENV = "MSBOT_RELEASE"
+CUSTOMER_UI_ENV = "MSBOT_CUSTOMER_UI"            # source-only presentation flag: never changes release or authorization
 RECORDING_ENV = "MSBOT_DIAGNOSTIC_RECORDING"     # development / lab only: "0" switches the recordings off
 
 
@@ -444,3 +445,17 @@ def save_detailed(store, on):
         value["consent"] = DETAILED_CONSENT
     store.set_app_value(DETAILED_KEY, value)
     log.info("detailed diagnostics: %s (your setting; used from the next Start)", "on" if on else "off")
+
+
+def customer_ui(env=None, frozen=None):
+    """Source-only customer-presentation mode. It affects only the interface host: never release mode,
+    authorization, lab mode, logging, licensing or data configuration."""
+    env = os.environ if env is None else env
+    return not is_release(env, frozen) and env.get(CUSTOMER_UI_ENV) == "1"
+
+
+def customer_presentation(env=None, frozen=None):
+    """The presentation mode sent to the React shell: actual customer/release builds or the source-only flag.
+    It never changes is_release(), lab_mode(), authorization or data configuration."""
+    env = os.environ if env is None else env
+    return is_release(env, frozen) or customer_ui(env, frozen)

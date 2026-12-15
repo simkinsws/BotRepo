@@ -79,7 +79,9 @@ export function normalizeApp(raw: unknown): AppInfo | null {
   const cm = raw.current_map;
   const current = typeof cm === "string" && cm ? cm : isObj(cm) && typeof cm.id === "string" && cm.id ? cm.id : null;
   // release fails closed (F-13 review minor 2): only an explicit false (development / lab) is not the customer build
+  const release = raw.release !== false;
+  const customerPresentation = typeof raw.customerPresentation === "boolean" ? raw.customerPresentation : release;
   return { phase: raw.phase as AppPhase, title: str(raw.title), version: str(raw.version), lab: raw.lab === true,
-           release: raw.release !== false, maps, current_map: current, note: optStr(raw.note),
+           release, customerPresentation, maps, current_map: current, note: optStr(raw.note),
            summary: optStr(raw.summary), no_game: raw.no_game === true };
 }

@@ -654,7 +654,12 @@ class MainWindow(QMainWindow):
             self.rb8.presented(res, time.monotonic())
         return MS.from_rb8(res)
 
-    GEO_CLIENT = "cosmic"                                # the client of the title identity and the geometry layer
+    GEO_CLIENT = "cosmic"                                # fallback/default client
+
+    def _geo_client(self):
+        """The client whose catalog identity and titles apply now."""
+        from .. import client as game_client
+        return game_client.client() or self.GEO_CLIENT
 
     def set_geometry(self, on):
         """Geometry toggle. Switching ON re-opens the catalog and regenerates its index if the files changed (refresh
@@ -706,38 +711,33 @@ class MainWindow(QMainWindow):
         return dlg
 
     def titles_on(self):
-        """F-13 completion: the live title identity runs for the Cosmic lab launcher or an identified Cosmic client
-        (msbot.client), in every configuration; never for Classic or an unidentified client. The lab part is decided
-        once, when the window is built (_titles_lab); the client part per call, since the client is identified only
-        after connecting."""
+        """Live title identity runs for Cosmic or identified, verified-client Classic windows."""
         from .. import client as game_client
-        return self.geo_title is not None and self.geometry is not None and (self._titles_lab or game_client.is_cosmic())
+        client = game_client.client()
+        return (self.geo_title is not None and self.geometry is not None
+                and (self._titles_lab or client in (game_client.COSMIC, game_client.CLASSIC)))
 
     def live_map(self):
-        """F-13 completion, Smart Patrol's generic map identity (FarmPanel.sp_identity): (title status, map id - only
-        when VERIFIED -, the ids that HAVE a recognition title) of the live title check, or None when it does not run
-        (titles_on is False: Classic, not identified, or not connected)."""
+        """Smart Patrol identity: (title status, verified map id, titled map ids) for the active client."""
         if not self.titles_on() or self.worker is None or not self.worker.running:
             return None
         from ..geometry_catalog import recognition_titles
         st = self.geo_title.state
-        titled = frozenset(m for m, _ in recognition_titles(self.geometry.catalog, self.GEO_CLIENT))
+        titled = frozenset(m for m, _ in recognition_titles(self.geometry.catalog, self._geo_client()))
         return st.status, (st.map_id if st.verified else None), titled
 
     def _observe_map(self, r):
-        """The OBSERVED map identity (client, catalog map id) from the title check on every new picture (title_check
-        throttles itself to CHECK_S), while titles_on(). Display, and since F-13 completion Smart Patrol's map identity
-        (FarmPanel.sp_identity); the FarmLoop map guard does not use it."""
+        """Observed identity from the active client's catalog title set; display-only."""
         if not self.titles_on():
             if self.geo_title is not None and self.geo_title.state.status != "NONE":
-                self.geo_title.reset("not a Cosmic client")
+                self.geo_title.reset("not a recognised game client")
             return
         mm = r.obs.minimap; rect = mm.rect if mm is not None else None
         if rect is None:
             self.geo_title.reset("minimap not found")                    # no minimap: nothing to identify
             return
         from ..geometry_catalog import recognition_titles                # D56: no map pack is loaded here
-        self.geo_title.update(r.image, recognition_titles(self.geometry.catalog, self.GEO_CLIENT), rect)
+        self.geo_title.update(r.image, recognition_titles(self.geometry.catalog, self._geo_client()), rect)
 
     def map_observed(self):
         """{client, id, label, status, reason, geometry} of the observed map (titles_on: the lab or an identified Cosmic
@@ -748,10 +748,10 @@ class MainWindow(QMainWindow):
         st, cat = self.geo_title.state, self.geometry.catalog
         mid = st.map_id if st.verified else None
         if mid is None:
-            return {"client": self.GEO_CLIENT, "id": None, "label": None, "status": st.status, "reason": st.reason,
+            return {"client": self._geo_client(), "id": None, "label": None, "status": st.status, "reason": st.reason,
                     "geometry": None}
         from .. import map_names as MN
-        return {"client": self.GEO_CLIENT, "id": mid, "status": st.status, "reason": st.reason,
+        return {"client": self._geo_client(), "id": mid, "status": st.status, "reason": st.reason,
                 "label": cat.label(mid) if mid in cat.maps else MN.label(mid),
                 "geometry": "VALID" if cat.has(mid) else "none"}
 
